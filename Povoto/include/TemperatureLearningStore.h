@@ -74,11 +74,13 @@ class Keeper {
     if (!in.allowed) { eraseIfNeeded(storage, in.now); return; }
 
     if (pending_) {
+      // Missing startup NTP says nothing about age. Keep the complete disk
+      // checkpoint untouched, including while new observations collect in RAM.
+      if (!clockKnown(in.epoch)) return;
       // Prefer new measurements if the startup has already produced learning.
       if (AdaptiveTemperature::hasLearning(c.learned())) pending_ = false;
       else {
-        if (in.now - stableSince_ < 10000 ||
-            (!clockKnown(in.epoch) && in.now - bootSince_ < 60000)) return;
+        if (in.now - stableSince_ < 10000) return;
         const bool dated = clockKnown(in.epoch) && clockKnown(saved_.savedAt);
         const bool recent = !dated || (in.epoch >= saved_.savedAt && in.epoch - saved_.savedAt <= 86400);
         pending_ = false;

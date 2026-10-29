@@ -175,11 +175,19 @@ Com horário NTP válido nos dois lados, aceita um registro de até 24 horas e
 rejeita registros futuros. São limites conservadores da política, não uma
 medida exata do tempo desligado: o horário salvo é o do último checkpoint.
 
-Se o NTP ainda não estiver disponível, aguarda até 60 segundos desde o início
-do acompanhamento. Sem conseguir datar o registro, recupera **apenas a queda**,
-com uma observação de confiança; subida, centro e tempo de recuperação ficam
-zerados. Um registro salvo sem NTP usa essa mesma recuperação reduzida. Se só
-havia aprendizado de subida/centro, começa do zero. O estado de aproximação ou
+Se o NTP ainda não estiver disponível, mantém o registro completo **pendente e
+intacto na NVS**, sem prazo de redução ou descarte por idade. Não restaura nem
+sobrescreve o registro durante essa espera, inclusive se novas observações
+produzirem aprendizado em RAM. O controle continua operando e coletando essas
+observações. Ao chegar um horário válido, prefere o aprendizado novo se ele já
+existir; caso contrário, confere a idade do registro e tenta recuperá-lo. As
+invalidações por contexto, sensor, modo ou reset continuam valendo sem NTP.
+
+Se o registro tiver sido **salvo sem horário**, esperar pelo NTP atual não
+permite reconstruir sua idade. Nesse caso, depois que o NTP atual chegar,
+recupera apenas a queda, com uma observação de confiança; subida, centro e tempo
+de recuperação ficam zerados. Se só havia aprendizado de subida/centro, começa
+do zero. O estado de aproximação ou
 regulação é preservado, sem promover uma estimativa da aproximação a um ciclo
 de regulação. A temperatura precisa estar a até 2,5 °C do alvo; um registro da
 aproximação também exige temperatura maior ou igual a alvo − 0,3 °C.

@@ -15,8 +15,12 @@ RAM. Context changes and control resets invalidate it; factory reset and schema
 rewrite explicitly clear it. Saves are limited to once per minute, with hourly
 freshness checkpoints; failed invalidations retry every five seconds. Startup
 restores once after stable sensor readings, rejects dated records older than
-24 hours/future records, and restores only drop with reduced confidence when
-the age is unknown. See docs/adaptive-temperature.md for the full policy.
+24 hours/future records, and keeps the complete checkpoint pending and untouched
+while startup NTP is unavailable (including when new learning collects in RAM).
+Once NTP arrives, new learning takes precedence; otherwise the dated checkpoint
+is validated and restored. Only a checkpoint originally saved without a valid
+timestamp uses drop-only recovery with reduced confidence after NTP arrives.
+See docs/adaptive-temperature.md for the full policy.
 
 FMTData.heater contains enabled, onMinutes and offMinutes and is stored as one
 blob. FMTData.coolingCycle is also one blob. Counters are individual values;

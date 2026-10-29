@@ -76,10 +76,50 @@ int main() {
     assert(r.c.riseSamples() == 0 && r.c.center() == 0);
   }
   {
-    Rig r; r.in.epoch = 0; r.hold(60); assert(r.c.dropSamples() == 0);
-    r.tick(); assert(r.c.dropSamples() == 1 && r.c.drop() == .22f);
-    assert(r.c.riseSamples() == 0 && r.c.rise() == 0 && r.c.center() == 0);
-    assert(!strcmp(r.keeper.status(), "restored (drop only)"));
+    Rig r; const Snapshot original = r.storage.saved;
+    r.in.epoch = 0; r.hold(7200);
+    assert(r.c.dropSamples() == 0 && r.c.riseSamples() == 0 && r.c.center() == 0);
+    assert(!strcmp(r.keeper.status(), "pending restore"));
+    assert(r.storage.reads == 1 && r.storage.writes == 0 && r.storage.clears == 0);
+    assert(!memcmp(&original, &r.storage.saved, sizeof(original)));
+    r.in.epoch = 1700007200; r.tick();
+    assert(r.c.dropSamples() == 4 && r.c.riseSamples() == 3 && r.c.center() == .03f);
+    assert(!strcmp(r.keeper.status(), "restored"));
+  }
+  {
+    Rig r; r.storage.saved.savedAt -= 86400; r.storage.saved.seal();
+    const Snapshot original = r.storage.saved;
+    r.in.epoch = 0; r.hold(120);
+    assert(!memcmp(&original, &r.storage.saved, sizeof(original)) && r.storage.clears == 0);
+    r.in.epoch = 1700000120; r.tick();
+    assert(!r.storage.present && r.c.dropSamples() == 0); // Age rejection waits for NTP.
+  }
+  {
+    Rig r; const Snapshot original = r.storage.saved;
+    r.in.epoch = 0; r.hold(120);
+    auto fresh = original.learned; fresh.drop = .3f; fresh.dropSamples = 5;
+    assert(r.c.restore(fresh, r.in.now, r.in.temperature, r.in.context.target, Idle));
+    r.hold(3600);
+    assert(r.c.dropSamples() == 5 && r.storage.writes == 0 && r.storage.clears == 0);
+    assert(!memcmp(&original, &r.storage.saved, sizeof(original)));
+    r.in.epoch = 1700003720; r.tick();
+    assert(r.c.dropSamples() == 5 && r.c.drop() == .3f);
+    assert(r.storage.writes == 1 && r.storage.saved.learned.dropSamples == 5);
+  }
+  {
+    Rig r; r.storage.saved.savedAt = 0; r.storage.saved.seal();
+    r.in.epoch = 0; r.hold(120);
+    assert(r.c.dropSamples() == 0 && r.storage.writes == 0);
+    r.in.epoch = 1700000120; r.tick();
+    assert(r.c.dropSamples() == 1 && r.c.center() == 0); // Undated saved records remain a separate case.
+  }
+  {
+    Rig r; r.in.epoch = 0; r.hold(120); r.in.context.target = 8; r.tick();
+    assert(!r.storage.present); // Context invalidation must not wait for NTP.
+  }
+  {
+    Rig r; r.in.epoch = 0; r.hold(120); r.in.sensorValid = false; r.tick();
+    assert(!r.storage.present); // Nor should sensor failures.
   }
   {
     Rig r; r.storage.saved.savedAt = 0; r.storage.saved.seal(); r.hold(11);
