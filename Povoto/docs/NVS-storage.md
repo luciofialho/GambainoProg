@@ -6,8 +6,17 @@ registration tables or access dispatch functions.
 
 `FMTData.adaptiveTemperature` is the boolean key `adaptiveTemp` in pvt_settings
 (default false). JSON backup field: `adaptiveTemperature`; an older backup
-keeps the current option. Learned response, center and trend are RAM-only,
-never an NVS blob. See docs/adaptive-temperature.md.
+keeps the current option. Learned response and center have a separate versioned,
+checksummed 104-byte checkpoint in `pvt_temp/learn`, outside the Settings JSON
+backup. It includes confidence, regulation phase, recovery duration, context
+(target, mode, batch identity/volumes, sensor ROM and cooling/heating settings)
+and local NTP checkpoint time. Trend, active events and millis clocks stay in
+RAM. Context changes and control resets invalidate it; factory reset and schema
+rewrite explicitly clear it. Saves are limited to once per minute, with hourly
+freshness checkpoints; failed invalidations retry every five seconds. Startup
+restores once after stable sensor readings, rejects dated records older than
+24 hours/future records, and restores only drop with reduced confidence when
+the age is unknown. See docs/adaptive-temperature.md for the full policy.
 
 FMTData.heater contains enabled, onMinutes and offMinutes and is stored as one
 blob. FMTData.coolingCycle is also one blob. Counters are individual values;

@@ -7,6 +7,7 @@
 #include "AutoSetpoints.h"
 #include "PovotoTasks.h"
 #include "TemperatureControl.h"
+#include "TemperatureLearning.h"
 #include "datalog.h"
 #include "GraphHistory.h"
 #include "Feedback.h"
@@ -563,6 +564,7 @@ bool resetPovotoDataToFactoryDefaults() {
   saved = clearPovotoNamespace("pvt_autosp") && saved;
   saved = clearPovotoNamespace("pvt_wifi") && saved;
   saved = clearPovotoNamespace("pvt_feedback") && saved;
+  saved = invalidateTemperatureLearning() && saved;
   feedbackFactoryReset();
 
   saved = writeFMTDataToNIV() && saved;
@@ -637,6 +639,7 @@ static void rewriteNVSIfSchemaChanged() {
   saved = clearPovotoNamespace("pvt_calib") && saved; // Retired namespace.
   saved = clearPovotoNamespace("pvt_counters") && saved;
   saved = clearPovotoNamespace("pvt_autosp") && saved;
+  saved = invalidateTemperatureLearning() && saved;
 
   saved = writeFMTDataToNIV() && saved;
   saved = writeUserConfigurationDataToNIV() && saved;
@@ -687,6 +690,7 @@ void povotoDataInit() {
 }
 
 void resetCountersForNewBatch() {
+  invalidateTemperatureLearning();
   graphHistoryResetForNewBatch();
   //zera totalbubblecount 
   CountersData.totalReliefCount = 0;

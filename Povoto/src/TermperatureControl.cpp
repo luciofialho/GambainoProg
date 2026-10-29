@@ -11,6 +11,7 @@
 #include "DallasSensors.h"
 #include "AdaptiveTemperature.h"
 #include "TemperatureControl.h"
+#include "TemperatureLearning.h"
 
 static AdaptiveTemperature::Controller adaptiveTemperature;
 static float lastChillOn = NAN, lastChillOff = NAN;
@@ -113,6 +114,7 @@ unsigned long int holdPressureDueToTemperatureRelays() {
 
 void resetChillHeatCycle() {
   adaptiveTemperature.reset(true);
+  invalidateTemperatureLearning();
   mode = FMTIDLE;
   ChillHeatMode = FMTIDLE;
   lastModeChange = 1; // 1 is to avoid immediate mode change at startup due to invalid initial value
@@ -408,18 +410,22 @@ void temperatureControl() {
   updateTemperatureStability();
 
 
-  const bool adaptiveEligible =
+  const bool adaptiveAllowed =
       (SetPointData.mode == MODE_FERMENTING || SetPointData.mode == MODE_CONDITIONING ||
        SetPointData.mode == MODE_MANUAL) && SetPointData.setPointSlowTemp == NOTaTEMP &&
       ControlData.chillerOverride == 0 && ControlData.heaterOverride == 0 &&
-      isfinite(dallasTemperature) && dallasTemperature != NOTaTEMP &&
-      dallasTemperature != 85 && dallasTemperature != -127 &&
       SetPointData.setPointTemp != NOTaTEMP;
+  const bool adaptiveSensorValid = isfinite(dallasTemperature) && dallasTemperature != NOTaTEMP &&
+      dallasTemperature != 85 && dallasTemperature != -127;
+  const bool adaptiveEligible = adaptiveAllowed && adaptiveSensorValid;
   const auto relayState = digitalRead(PINHEATER) ? AdaptiveTemperature::Heating :
       digitalRead(PINCHILLER) ? AdaptiveTemperature::Cooling : AdaptiveTemperature::Idle;
   adaptiveTemperature.observe(millis(), ControlData.temperature, SetPointData.setPointTemp,
       FMTData.adaptiveTemperature, adaptiveEligible, relayState, interruptedCooling,
       debugging || debugTemperatureOverride);
+  updateTemperatureLearning(adaptiveTemperature,
+      FMTData.adaptiveTemperature && adaptiveAllowed && !debugging && !debugTemperatureOverride,
+      adaptiveSensorValid, relayState, interruptedCooling);
   bool anticipatedStop = false;
   lastChillOn = lastChillOff = lastLegacyOn = lastLegacyOff = NAN;
   lastHeatBlocked = false;
@@ -637,7 +643,7 @@ TemperatureControlLogData getTemperatureControlLogData() {
 
 void getAdaptiveTemperatureStatus(char *out, size_t size) {
   snprintf(out, size,
-      "Adaptive hysteresis control: %s\nState: %s\n"
+      "Adaptive hysteresis control: %s\nState: %s\nLearning storage: %s\n"
       "Learned residual drop: %.3f C (%u observations)\n"
       "Learned startup rise: %.3f C (%u observations)\n"
       "Center correction: %.3f C\nTrend: %s (%.4f C/min)\n"
@@ -645,6 +651,7 @@ void getAdaptiveTemperatureStatus(char *out, size_t size) {
       FMTData.adaptiveTemperature ? "enabled" : "disabled",
       debugging || debugTemperatureOverride ? "suspended (debug)" :
           adaptiveTemperature.active() ? (adaptiveTemperature.learning() ? "learning" : "regulating") : "waiting",
+      temperatureLearningStorageStatus(),
       adaptiveTemperature.drop(), unsigned(adaptiveTemperature.dropSamples()),
       adaptiveTemperature.rise(), unsigned(adaptiveTemperature.riseSamples()), adaptiveTemperature.center(),
       adaptiveTemperature.trendKnown() ? "confirmed" : "unknown", adaptiveTemperature.velocity());

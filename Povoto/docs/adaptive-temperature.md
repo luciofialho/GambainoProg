@@ -111,12 +111,14 @@ na faixa descrita acima; chegar a ±0,3 °C durante esse pulso não o transforma
 um ciclo de regulação. A oscilação normal ao redor de um alvo constante não
 apaga o aprendizado.
 
-O aprendizado é RAM-only: reinício, falha de sensor, salto superior a 0,5 °C
-entre observações ou interrupção do acompanhamento superior a cinco segundos
-reiniciam a confiança. Modo Off, transferência, rampas e overrides das saídas
-suspendem o recurso e descartam observações. Retomar o automático começa pela
-regra anterior. Fermenting, Conditioning e Manual control sem overrides podem
-usar o adaptativo. Não modifica pressão, headspace, CO2 ou SG.
+Falha de sensor, salto superior a 0,5 °C entre observações ou interrupção do
+acompanhamento superior a cinco segundos reiniciam a confiança e invalidam a
+cópia persistida. Modo Off, transferência, rampas e overrides das saídas
+suspendem o recurso e descartam aprendizado e observações, inclusive na NVS.
+Retomar o automático começa pela regra anterior. Fermenting, Conditioning e
+Manual control sem overrides podem usar o adaptativo. Não modifica pressão,
+headspace, CO2 ou SG. Um reinício pode recuperar as estimativas conforme os
+critérios de persistência abaixo.
 
 No modo debug (`debugging`) ou com override artificial da temperatura, o
 adaptativo fica totalmente suspenso, mesmo que a opção esteja habilitada.
@@ -150,11 +152,57 @@ aprendizado de inércia do aquecedor.
 
 ## Persistência, diagnóstico e testes
 
-Somente a opção `FMTData.adaptiveTemperature` é persistida: chave booleana
-`adaptiveTemp` em `pvt_settings`, ausente = false. Backup JSON inclui
-`adaptiveTemperature`; arquivos antigos mantêm a opção atual. Não muda schema,
-partições ou formato de arquivo da persist. Estimativas não são gravadas na NVS
-a cada ciclo.
+A opção `FMTData.adaptiveTemperature` continua na chave booleana `adaptiveTemp`
+em `pvt_settings`, ausente = false. Backup JSON inclui `adaptiveTemperature`;
+arquivos antigos mantêm a opção atual. O aprendizado tem um registro separado,
+`pvt_temp/learn`, de 104 bytes, com versão e checksum. Não faz parte do backup
+de Settings, não muda schema, partições nem arquivos da partição persist.
+
+O registro guarda queda, subida, centro, contagens, confirmações da subida,
+tempo estimado de recuperação e se já entrou em regulação. Também guarda alvo,
+modo, identidade do lote (número, data e nome), volume do tanque, volume inicial,
+volume removido por Dump, ROM do termômetro do fermentador e configurações dos
+ciclos de frio/calor. Qualquer diferença nesse contexto descarta a cópia e o
+aprendizado em RAM. Novo lote, reset do ciclo de controle, factory reset e
+reescrita de schema também invalidam o registro. Voltar ao alvo anterior não
+recupera um aprendizado já descartado.
+
+Após reiniciar, lê o registro **uma única vez** e exige dez segundos de leituras
+válidas, sem saltos maiores que 0,5 °C ou lacunas maiores que cinco segundos.
+O boot concede até dois minutos para a primeira leitura do Dallas; depois da
+primeira leitura válida, uma falha invalida também a recuperação pendente.
+Com horário NTP válido nos dois lados, aceita um registro de até 24 horas e
+rejeita registros futuros. São limites conservadores da política, não uma
+medida exata do tempo desligado: o horário salvo é o do último checkpoint.
+
+Se o NTP ainda não estiver disponível, aguarda até 60 segundos desde o início
+do acompanhamento. Sem conseguir datar o registro, recupera **apenas a queda**,
+com uma observação de confiança; subida, centro e tempo de recuperação ficam
+zerados. Um registro salvo sem NTP usa essa mesma recuperação reduzida. Se só
+havia aprendizado de subida/centro, começa do zero. O estado de aproximação ou
+regulação é preservado, sem promover uma estimativa da aproximação a um ciclo
+de regulação. A temperatura precisa estar a até 2,5 °C do alvo; um registro da
+aproximação também exige temperatura maior ou igual a alvo − 0,3 °C.
+
+Um registro de regulação compatível pode voltar a atuar abaixo da faixa de
+±0,3 °C, sem esperar um novo cruzamento. Tendência, pico/vale pendente, média do
+ciclo incompleto, estado dos relés, esperas em andamento e relógios de millis
+não são restaurados. O pulso eventualmente ligado durante a recuperação não
+é tratado como um pulso completo observado. Os limites originais continuam
+valendo; não se reconstrói a trajetória ocorrida enquanto o equipamento estava
+desligado.
+
+Grava depois de uma atualização efetiva, no máximo uma vez por minuto, e renova
+o horário a cada hora de acompanhamento válido mesmo se as estimativas não
+mudarem. A primeira estimativa é gravada sem esperar esse minuto. Uma falha na
+gravação mantém a atualização pendente para nova tentativa; uma falha ao apagar
+é repetida com intervalo de cinco segundos. Alterações nos últimos 60 segundos
+podem não ter sido gravadas antes de uma interrupção. A invalidação não espera
+o intervalo das gravações normais. Na ausência de registro válido, o controle
+reaprende normalmente.
+
+`/temperaturestatus` acrescenta `Learning storage`: `pending restore`,
+`restored`, `restored (drop only)`, `saved`, `empty` ou `invalidating`.
 
 O diagnóstico separado `/temperaturestatus` mantém o orçamento de `/getstatus`
 sem acrescentar campos nessa página. Valores **unknown** de velocidade são diagnósticos sem
@@ -204,5 +252,10 @@ suspensão, oscilação de um degrau, tendência em todos os estados, dados
 interrompidos, recuperação com saída do modo adaptativo, falhas e rollover de
 millis. Também verifica pausas na aproximação até 2,5 °C acima do alvo,
 observações parciais, exclusão de IDLE comum e separação de subida/centro.
+`tests/temperature_learning_store_test.hpp`, compilado da mesma forma, exercita
+a política real com armazenamento simulado: recuperação abaixo do alvo,
+confiança reduzida, idade/contexto/checksum/versão, invalidações, falhas e
+repetições de escrita, cadência e rollover. Não substitui uma verificação de
+reinício na placa.
 Compilar o firmware com `pio run -e Povoto`; nenhuma gravação em placa
 é parte dessa verificação.

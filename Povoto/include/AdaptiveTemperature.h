@@ -9,6 +9,30 @@ namespace AdaptiveTemperature {
 enum State : uint8_t { Idle, Cooling, Heating };
 inline float bound(float x, float lo, float hi) { return fmaxf(lo, fminf(hi, x)); }
 
+// Only established estimates cross a reboot; no relay state or millis clocks.
+struct Learned {
+  float drop = 0, rise = 0, center = 0;
+  uint32_t recoveryMs = 0;
+  uint16_t dropSamples = 0;
+  uint8_t riseSamples = 0, risePositive = 0, regulated = 0;
+  uint8_t reserved[3] = {};
+};
+static_assert(sizeof(Learned) == 24, "Learned storage layout changed");
+
+inline bool hasLearning(const Learned &v) {
+  return v.dropSamples || v.riseSamples || v.center != 0;
+}
+inline bool validLearning(const Learned &v) {
+  return isfinite(v.drop) && v.drop >= 0 && v.drop <= 0.6f &&
+      isfinite(v.rise) && v.rise >= 0 && v.rise <= 0.15f &&
+      isfinite(v.center) && fabsf(v.center) <= 0.2f &&
+      (v.recoveryMs == 0 || (v.recoveryMs >= 120000 && v.recoveryMs <= 3480000)) &&
+      v.regulated <= 1 && v.risePositive <= 3 && v.risePositive <= v.riseSamples &&
+      (v.dropSamples || v.drop == 0) && (v.riseSamples || v.rise == 0) &&
+      (v.regulated || (v.center == 0 && v.riseSamples == 0)) &&
+      !v.reserved[0] && !v.reserved[1] && !v.reserved[2];
+}
+
 class Controller {
  public:
   static constexpr float Quantum = 0.0625f;
@@ -154,6 +178,36 @@ class Controller {
   bool trendKnown() const { return trendKnown_; }
   uint16_t dropSamples() const { return dropSamples_; }
   uint8_t riseSamples() const { return riseSamples_; }
+
+  Learned learned() const {
+    Learned v;
+    v.drop = drop_; v.rise = rise_; v.center = center_;
+    v.recoveryMs = recoveryMs_; v.dropSamples = dropSamples_;
+    v.riseSamples = riseSamples_; v.risePositive = risePositive_; v.regulated = ready_;
+    return v;
+  }
+  bool restore(const Learned &saved, uint32_t now, float temperature, float target,
+               State state, bool reduced = false, bool timedPause = false) {
+    if (!validLearning(saved) || !hasLearning(saved) || !isfinite(target) ||
+        !isfinite(temperature) || fabsf(temperature - target) > 2.5f ||
+        (!saved.regulated && temperature < target - 0.3f)) return false;
+    Learned v = saved;
+    if (reduced) {
+      // Unknown outage duration: keep only a provisional drop, with one sample.
+      v.rise = v.center = 0; v.riseSamples = v.risePositive = 0; v.recoveryMs = 0;
+      v.dropSamples = saved.dropSamples ? 1 : 0;
+      if (!hasLearning(v)) return false;
+    }
+    *this = Controller();
+    targetKnown_ = available_ = tracking_ = true; target_ = target;
+    ready_ = v.regulated; state_ = state;
+    lastTimedPause_ = timedPause;
+    drop_ = v.drop; rise_ = v.rise; center_ = v.center; recoveryMs_ = v.recoveryMs;
+    dropSamples_ = v.dropSamples; riseSamples_ = v.riseSamples; risePositive_ = v.risePositive;
+    lastSample_ = now; lastTemperature_ = temperature;
+    clearTrend(now, temperature);
+    return true;
+  }
 
  private:
   void learnDrop(float value) {

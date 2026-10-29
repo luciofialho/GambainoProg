@@ -1,0 +1,8 @@
+#pragma once
+
+#include "AdaptiveTemperature.h"
+
+void updateTemperatureLearning(AdaptiveTemperature::Controller &controller,
+    bool allowed, bool sensorValid, AdaptiveTemperature::State state, bool timedPause);
+bool invalidateTemperatureLearning();
+const char *temperatureLearningStorageStatus();
