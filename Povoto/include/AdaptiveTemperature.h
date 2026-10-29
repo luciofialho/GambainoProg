@@ -2,12 +2,48 @@
 
 #include <stdint.h>
 #include <math.h>
+#include "TemperatureOffset.h"
 
 // Independent of Arduino: the exact controller is exercised by the host bench.
 // Temperatures in C, trend in C/min; all clocks are wrap-safe uint32_t millis.
 namespace AdaptiveTemperature {
 enum State : uint8_t { Idle, Cooling, Heating };
 inline float bound(float x, float lo, float hi) { return fmaxf(lo, fminf(hi, x)); }
+
+// Invalid readings tolerated before the estimates are discarded: the legacy
+// control holds the last temperature for the same 60 s.
+constexpr uint32_t SensorToleranceMs = 60000;
+
+// Why learned estimates were discarded (Reset) or only the observations in
+// progress (Break, estimates kept). Diagnostics for /temperaturestatus.
+enum class Reset : uint8_t { None, Target, Disabled, NotAllowed, SensorFault, Context, Explicit };
+enum class Break : uint8_t { None, Sensor, Gap, Jump, Suspended };
+inline const char *resetName(Reset r) {
+  switch (r) {
+    case Reset::Target: return "target change";
+    case Reset::Disabled: return "option disabled";
+    case Reset::NotAllowed: return "mode, ramp or no target";
+    case Reset::SensorFault: return "sensor fault over 60 s";
+    case Reset::Context: return "batch or settings change";
+    case Reset::Explicit: return "batch or cycle reset";
+    default: return "-";
+  }
+}
+inline const char *breakName(Break b) {
+  switch (b) {
+    case Break::Sensor: return "invalid sensor reading";
+    case Break::Gap: return "control gap over 5 s";
+    case Break::Jump: return "jump over 0.5 C";
+    case Break::Suspended: return "override or debug";
+    default: return "-";
+  }
+}
+struct Events {
+  uint16_t resets = 0, breaks = 0;
+  Reset lastReset = Reset::None;
+  Break lastBreak = Break::None;
+  uint32_t resetAt = 0, breakAt = 0;   // millis
+};
 
 // Only established estimates cross a reboot; no relay state or millis clocks.
 struct Learned {
@@ -36,43 +72,73 @@ inline bool validLearning(const Learned &v) {
 class Controller {
  public:
   static constexpr float Quantum = 0.0625f;
+  static constexpr float Band = FMTOFFSET;
   static constexpr uint32_t Minute = 60000;
 
-  void reset(bool keepRecovery = false) {
+  // Discards the estimates; counted in events() when there was learning.
+  void reset(Reset reason, bool keepRecovery = false) {
+    Events events = events_;
+    if (reason != Reset::None && hasLearning(learned())) {
+      if (events.resets < 65535) ++events.resets;
+      events.lastReset = reason; events.resetAt = now_;
+    }
     const bool known = targetKnown_;
     const float target = target_;
     const State state = state_;
     const bool guard = keepRecovery && guard_;
     const uint32_t guardSince = guardSince_;
     const uint32_t guardDuration = guardDuration_;
+    const bool faulty = faulty_, suspended = suspended_;
+    const uint32_t faultSince = faultSince_, now = now_;
     *this = Controller();
     targetKnown_ = known; target_ = target; state_ = state;
     guard_ = guard; guardSince_ = guardSince; guardDuration_ = guardDuration;
+    faulty_ = faulty; faultSince_ = faultSince; suspended_ = suspended;
+    events_ = events; now_ = now;
   }
 
+  // eligible: mode, constant target (no ramp). suspended: overrides or debug,
+  // estimates kept but not used. sensorValid: Dallas reading of this call.
   void observe(uint32_t now, float temperature, float target, bool enabled,
-               bool eligible, State state, bool timedPause, bool simulated = false) {
-    if (simulated || !enabled) {
-      // Debug and an unchecked Settings option are complete bypasses, including
-      // pending recovery gates. Neither may affect the legacy controller.
-      reset(); state_ = state; return;
+               bool eligible, State state, bool timedPause, bool suspended = false,
+               bool sensorValid = true) {
+    now_ = now;
+    if (!enabled) {
+      // An unchecked Settings option is a complete bypass, including pending
+      // recovery gates. It may not affect the legacy controller.
+      reset(Reset::Disabled); state_ = state; return;
     }
-    if (!isfinite(target) || !isfinite(temperature)) {
-      reset(true); available_ = false; return;
+    if (!isfinite(target)) {
+      reset(Reset::NotAllowed, true); available_ = false; state_ = state; return;
     }
     if (!targetKnown_ || target != target_) {
-      reset(); targetKnown_ = true; target_ = target; state_ = state;
+      reset(Reset::Target); targetKnown_ = true; target_ = target; state_ = state;
     }
     if (!eligible) {
-      if (available_) reset(true);
+      reset(Reset::NotAllowed, true);
       state_ = state; available_ = false; return;
     }
+    if (suspended) {
+      // Overrides and debug (possibly artificial temperatures): nothing is
+      // observed or applied, and no recovery gate outlives the intervention.
+      if (!suspended_) { interrupt(Break::Suspended); guard_ = false; suspended_ = true; }
+      state_ = state; return;
+    }
+    suspended_ = false;
+    if (!sensorValid || !isfinite(temperature)) {
+      // A short fault interrupts only the observations in progress; the legacy
+      // hold time without a valid reading discards the estimates.
+      if (!faulty_) { faulty_ = true; faultSince_ = now; interrupt(Break::Sensor); }
+      else if (now - faultSince_ >= SensorToleranceMs) reset(Reset::SensorFault, true);
+      state_ = state; return;
+    }
+    faulty_ = false;
     available_ = true;
     // Approach pauses can teach residual drop before regulation is reached.
     // A pulse already on when entering this band may teach only at a timed stop.
     if (!tracking_) {
       state_ = state;
-      ready_ = fabsf(temperature - target) <= 0.3f;
+      ready_ = fabsf(temperature - target) <= Band;
       if (ready_ || (temperature >= target && temperature <= target + 2.5f)) {
         tracking_ = true; lastSample_ = now; lastTemperature_ = temperature;
         pulseObserved_ = state == Cooling;
@@ -82,11 +148,13 @@ class Controller {
       }
       return;
     }
+    if (paused_) { resume(now, temperature, state, timedPause); return; }
     const uint32_t elapsed = now - lastSample_;
     if (elapsed > 5000 || fabsf(temperature - lastTemperature_) > 0.5f) {
-      reset(true); state_ = state; return;
+      interrupt(elapsed > 5000 ? Break::Gap : Break::Jump);
+      resume(now, temperature, state, timedPause); return;
     }
-    if (fabsf(temperature - target) <= 0.3f) ready_ = true;
+    if (fabsf(temperature - target) <= Band) ready_ = true;
     if (state != state_) {
       transition(now, temperature, state, timedPause);
       state_ = state;
@@ -147,12 +215,12 @@ class Controller {
     const float rise = riseSamples_ >= 3 && risePositive_ >= 2 ? rise_ : 0;
     // Never postpone a legacy start, and keep two thermometer steps of separation.
     return fminf(legacyUpper, fmaxf(legacyLower + 2 * Quantum,
-                                 target_ + center_ + 0.3f - rise));
+                                 target_ + center_ + Band - rise));
   }
   float offThreshold(float legacyLower, float legacyUpper) const {
     if (!active()) return legacyLower;
     const float upper = onThreshold(legacyUpper, legacyLower) - 2 * Quantum;
-    return fmaxf(legacyLower, fminf(upper, target_ + center_ - 0.3f + drop_));
+    return fmaxf(legacyLower, fminf(upper, target_ + center_ - Band + drop_));
   }
   void coolingStopped(uint32_t now, bool anticipated) {
     if ((!active() || !ready_) && !anticipated) return;
@@ -160,16 +228,20 @@ class Controller {
     guardDuration_ = uint32_t(bound(float(recoveryMs_ + 2 * Minute), float(20 * Minute), float(60 * Minute)));
   }
   bool allowHeat(uint32_t now, float temperature, float target) const {
+    // 3 * Band: the legacy heat restart right after cooling.
     if (!guard_ || target != target_ || now - guardSince_ >= 60 * Minute ||
-        temperature < target - 0.9f) return true;
+        temperature < target - 3 * Band) return true;
     const uint32_t elapsed = now - guardSince_;
     if (elapsed < guardDuration_) return false;
     if (active() && coast_ && elapsed < 30 * Minute) return false;
     // A warming recovery can proceed naturally for up to an hour; severe or
     // persistent cold is allowed to heat. Unknown/negative trend is not warming.
-    return !(trendKnown_ && velocity_ > 0 && temperature >= target - 0.6f);
+    return !(trendKnown_ && velocity_ > 0 && temperature >= target - 2 * Band);
   }
-  bool active() const { return available_ && tracking_; }
+  bool active() const { return available_ && tracking_ && !paused_; }
+  // Interrupted (sensor fault, override, debug): estimates kept, legacy limits.
+  bool paused() const { return tracking_ && paused_; }
+  const Events &events() const { return events_; }
   bool learning() const { return active() && (!ready_ || !dropSamples_); }
   float drop() const { return drop_; }
   float rise() const { return rise_; }
@@ -190,7 +262,7 @@ class Controller {
                State state, bool reduced = false, bool timedPause = false) {
     if (!validLearning(saved) || !hasLearning(saved) || !isfinite(target) ||
         !isfinite(temperature) || fabsf(temperature - target) > 2.5f ||
-        (!saved.regulated && temperature < target - 0.3f)) return false;
+        (!saved.regulated && temperature < target - Band)) return false;
     Learned v = saved;
     if (reduced) {
       // Unknown outage duration: keep only a provisional drop, with one sample.
@@ -198,7 +270,9 @@ class Controller {
       v.dropSamples = saved.dropSamples ? 1 : 0;
       if (!hasLearning(v)) return false;
     }
+    const Events events = events_;
     *this = Controller();
+    events_ = events; now_ = now;
     targetKnown_ = available_ = tracking_ = true; target_ = target;
     ready_ = v.regulated; state_ = state;
     lastTimedPause_ = timedPause;
@@ -210,6 +284,25 @@ class Controller {
   }
 
  private:
+  // Drops the observations in progress (peak, valley, cycle mean, trend) and
+  // the pulse being followed; the estimates stay. resume() re-anchors.
+  void interrupt(Break reason) {
+    if (!tracking_) return;
+    if (!paused_) {
+      if (events_.breaks < 65535) ++events_.breaks;
+      events_.lastBreak = reason; events_.breakAt = now_;
+    }
+    paused_ = true;
+    peakPending_ = coast_ = cycle_ = cycleValid_ = false;
+    pulseObserved_ = approachPulse_ = false;
+    binCount_ = trendCount_ = 0; trendKnown_ = false; velocity_ = 0;
+  }
+  void resume(uint32_t now, float temperature, State state, bool timedPause) {
+    // A pulse already on was not seen starting: it teaches nothing.
+    paused_ = false; state_ = state; lastTimedPause_ = timedPause;
+    lastSample_ = now; lastTemperature_ = temperature;
+    clearTrend(now, temperature);
+  }
   void learnDrop(float value) {
     // A large drift/intervention is not a valid cycle observation.
     if (value < -Quantum || value > 0.6f) return;
@@ -282,6 +375,9 @@ class Controller {
   }
 
   bool targetKnown_ = false, available_ = false, tracking_ = false, ready_ = false;
+  bool paused_ = false, suspended_ = false, faulty_ = false;
+  uint32_t faultSince_ = 0, now_ = 0;
+  Events events_;
   float target_ = 0, lastTemperature_ = 0;
   State state_ = Idle;
   uint32_t lastSample_ = 0, binSince_ = 0;

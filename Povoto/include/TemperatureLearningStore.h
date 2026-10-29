@@ -6,38 +6,41 @@
 
 // Pure persistence policy, shared by the firmware and the host tests.
 namespace TemperatureLearning {
+// Beer volumes (initial, dumped) are not part of it: a yeast dump or a
+// corrected initial volume does not change the response enough to relearn.
 struct Context {
-  float target = 0, vesselVolume = 0, initialVolume = 0, dumpedVolume = 0;
+  float target = 0, vesselVolume = 0;
   uint32_t batch = 0, mode = 0;
   uint8_t sensor[8] = {};
   float cooling[6] = {}, heaterOn = 0, heaterOff = 0;
   uint32_t heaterEnabled = 0;
 };
-static_assert(sizeof(Context) == 68, "Temperature context layout changed");
+static_assert(sizeof(Context) == 60, "Temperature context layout changed");
 inline uint32_t hashBytes(const void *data, size_t size, uint32_t hash = 2166136261UL) {
   const auto bytes = static_cast<const uint8_t *>(data);
   for (size_t i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 16777619UL;
   return hash;
 }
 struct Snapshot {
-  uint32_t version = 1, savedAt = 0;
+  uint32_t version = 2, savedAt = 0;   // 2: context without beer volumes
   Context context;
   AdaptiveTemperature::Learned learned;
   uint32_t checksum = 0;
   void seal() { checksum = hashBytes(this, offsetof(Snapshot, checksum)); }
   bool valid() const {
-    return version == 1 && checksum == hashBytes(this, offsetof(Snapshot, checksum)) &&
+    return version == 2 && checksum == hashBytes(this, offsetof(Snapshot, checksum)) &&
         isfinite(context.target) && AdaptiveTemperature::validLearning(learned) &&
         AdaptiveTemperature::hasLearning(learned);
   }
 };
-static_assert(sizeof(Snapshot) == 104, "Temperature snapshot layout changed");
+static_assert(sizeof(Snapshot) == 96, "Temperature snapshot layout changed");
 struct Input {
   Context context;
   uint32_t now = 0, epoch = 0;
   float temperature = 0;
   AdaptiveTemperature::State state = AdaptiveTemperature::Idle;
-  bool allowed = false, sensorValid = false, timedPause = false;
+  // suspended: overrides or debug; the checkpoint is neither used nor changed.
+  bool allowed = false, suspended = false, sensorValid = false, timedPause = false;
 };
 
 class Keeper {
@@ -51,27 +54,35 @@ class Keeper {
       pending_ = storage.read(saved_, present) && saved_.valid();
       disk_ = present; erase_ = present && !pending_; loaded_ = true; bootSince_ = in.now;
     }
-    if (resetRequested_) { c.reset(true); resetRequested_ = false; }
+    using AdaptiveTemperature::Reset;
+    if (resetRequested_) { c.reset(Reset::Explicit, true); resetRequested_ = false; }
     if (!contextKnown_) { context_ = in.context; contextKnown_ = true; }
     else if (memcmp(&context_, &in.context, sizeof(Context)) != 0) {
-      c.reset(true); context_ = in.context; discard();
+      c.reset(Reset::Context, true); context_ = in.context; discard();
     }
-    if (!in.allowed || (pending_ && memcmp(&saved_.context, &in.context, sizeof(Context)))) {
-      c.reset(true); discard();
+    if (!in.allowed) { c.reset(Reset::NotAllowed, true); discard(); }
+    if (pending_ && memcmp(&saved_.context, &in.context, sizeof(Context))) {
+      c.reset(Reset::Context, true); discard();
     }
     if (!in.sensorValid) {
       stable_ = false;
-      // Give Dallas its initial conversion time, but never reload after a fault.
-      if (seenSensor_ || in.now - bootSince_ >= 120000) { c.reset(true); discard(); }
+      if (!faulty_) { faulty_ = true; faultSince_ = in.now; }
+      // Dallas initial conversion time at boot; afterwards the legacy hold
+      // time. A short fault keeps both the estimates and a pending restore.
+      if (seenSensor_ ? in.now - faultSince_ >= AdaptiveTemperature::SensorToleranceMs
+                      : in.now - bootSince_ >= 120000) {
+        c.reset(Reset::SensorFault, true); discard();
+      }
       eraseIfNeeded(storage, in.now);
       return;
     }
+    faulty_ = false;
     seenSensor_ = true;
     if (!stable_ || in.now - lastSensorAt_ > 5000 || fabsf(in.temperature - lastTemperature_) > 0.5f) {
       stableSince_ = in.now; stable_ = true;
     }
     lastSensorAt_ = in.now; lastTemperature_ = in.temperature;
-    if (!in.allowed) { eraseIfNeeded(storage, in.now); return; }
+    if (!in.allowed || in.suspended) { eraseIfNeeded(storage, in.now); return; }
 
     if (pending_) {
       // Missing startup NTP says nothing about age. Keep the complete disk
@@ -137,6 +148,8 @@ class Keeper {
   bool resetRequested_ = false;
   bool restored_ = false, reduced_ = false;
   bool seenSensor_ = false, stable_ = false, saveAttempted_ = false, eraseAttempted_ = false;
+  bool faulty_ = false;
+  uint32_t faultSince_ = 0;
   uint32_t bootSince_ = 0, stableSince_ = 0, lastSensorAt_ = 0, lastSaveAt_ = 0;
   uint32_t lastSaveAttempt_ = 0, lastEraseAttempt_ = 0;
   float lastTemperature_ = 0;

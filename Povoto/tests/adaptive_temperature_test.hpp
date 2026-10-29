@@ -10,10 +10,10 @@ struct Rig {
   uint32_t now = 1000;
   float temperature = 13, target = 13;
   State state = Idle;
-  bool enabled = true, eligible = true, timed = false, simulated = false;
+  bool enabled = true, eligible = true, timed = false, suspended = false, sensor = true;
   void tick(float t) {
     now += 1000; temperature = t;
-    c.observe(now, t, target, enabled, eligible, state, timed, simulated);
+    c.observe(now, t, target, enabled, eligible, state, timed, suspended, sensor);
   }
   void hold(unsigned seconds, float t) { for (unsigned i = 0; i < seconds; ++i) tick(t); }
   void ramp(unsigned seconds, float to) {
@@ -68,11 +68,13 @@ int main() {
     r.state = Cooling; r.timed = false; r.tick(14.75f);
     assert(r.c.dropSamples() == 1 && r.c.drop() > 0); // Partial drop can raise the estimate.
     assert(r.c.riseSamples() == 0 && r.c.center() == 0);
-    r.simulated = true; r.tick(14.75f);
-    assert(!r.c.active() && r.c.dropSamples() == 0); // Debug also clears approach learning.
-    r.simulated = false; r.tick(14.75f);
+    r.suspended = true; r.tick(14.75f);
+    assert(!r.c.active() && r.c.paused() && r.c.dropSamples() == 1); // Debug/override keeps it.
+    r.suspended = false; r.tick(14.75f);
+    assert(r.c.active() && r.c.dropSamples() == 1);
     r.eligible = false; r.tick(14.75f);
     assert(!r.c.active() && r.c.dropSamples() == 0);
+    assert(r.c.events().resets == 1 && r.c.events().lastReset == Reset::NotAllowed);
   }
   {
     // Merely being idle in the wider band does not supply a cooling event.
@@ -174,9 +176,31 @@ int main() {
     assert(r.c.center() == 0); // A timed pulse is not a complete thermal cycle.
   }
   {
-    Rig r; r.cycle(); r.tick(20);
-    assert(!r.c.active() && r.c.drop() == 0); // Intervention discards confidence.
-    r.tick(NAN); assert(!r.c.active());
+    Rig r; r.cycle();
+    const float drop = r.c.drop();
+    const uint16_t samples = r.c.dropSamples();
+    r.tick(20); // A jump interrupts the observations in progress, not the estimates.
+    assert(r.c.active() && r.c.drop() == drop && r.c.events().breaks == 1);
+    assert(r.c.events().lastBreak == Break::Jump);
+    r.tick(13.25f); assert(r.c.events().breaks == 2);
+    r.now += 6000; r.tick(13.25f); // Control loop gap.
+    assert(r.c.events().lastBreak == Break::Gap && r.c.dropSamples() == samples);
+    r.sensor = false; r.hold(59, 13.25f); // Short fault: legacy limits, estimates kept.
+    assert(!r.c.active() && r.c.paused() && r.c.dropSamples() == samples);
+    r.sensor = true; r.tick(13.25f);
+    assert(r.c.active() && r.c.dropSamples() == samples && r.c.events().resets == 0);
+    r.sensor = false; r.hold(61, 13.25f); // The legacy hold time discards them.
+    assert(!r.c.active() && r.c.dropSamples() == 0);
+    assert(r.c.events().resets == 1 && r.c.events().lastReset == Reset::SensorFault);
+    r.sensor = true; r.tick(NAN); assert(!r.c.active());
+  }
+  {
+    // An interruption drops the valley in progress: no drop from a broken coast.
+    Rig r; r.hold(30, 13); r.state = Cooling; r.tick(13);
+    r.hold(120, 13); r.state = Idle; r.tick(13); r.c.coolingStopped(r.now, false);
+    r.ramp(60, 12.9f); r.now += 6000; r.tick(12.9f);
+    r.ramp(120, 12.8f); r.hold(60, 12.8f); r.ramp(120, 12.95f);
+    assert(r.c.dropSamples() == 0 && r.c.events().lastBreak == Break::Gap);
   }
   {
     Rig r; r.hold(30, 13);
@@ -197,18 +221,22 @@ int main() {
   }
   {
     Rig r; r.cycle(); r.c.coolingStopped(r.now, true);
+    const uint16_t drops = r.c.dropSamples();
+    const uint8_t rises = r.c.riseSamples();
+    const float center = r.c.center();
     assert(r.c.drop() > 0 && !r.c.allowHeat(r.now, 12.6f, 13));
-    r.simulated = true; r.tick(13);
-    assert(!r.c.active() && r.c.drop() == 0 && r.c.center() == 0);
-    assert(r.c.allowHeat(r.now, 12.6f, 13)); // Debug clears an old recovery gate.
+    r.suspended = true; r.tick(13);
+    assert(!r.c.active() && r.c.paused() && r.c.dropSamples() == drops && r.c.center() == center);
+    assert(r.c.allowHeat(r.now, 12.6f, 13)); // Debug/override clears an old recovery gate.
     assert(r.c.onThreshold(13.3f, 12.7f) == 13.3f);
     assert(r.c.offThreshold(12.8f, 13.3f) == 12.8f);
-    for (unsigned i = 0; i < 10; ++i) {
+    for (unsigned i = 0; i < 10; ++i) { // Artificial temperatures teach nothing.
       r.state = i & 1 ? Cooling : Idle; r.hold(30, i & 1 ? 12.5f : 13.5f);
     }
-    assert(r.c.dropSamples() == 0 && r.c.riseSamples() == 0);
-    r.simulated = false; r.tick(13);
-    assert(r.c.active() && r.c.dropSamples() == 0 && r.c.riseSamples() == 0);
+    assert(r.c.dropSamples() == drops && r.c.riseSamples() == rises && r.c.center() == center);
+    r.suspended = false; r.tick(13);
+    assert(r.c.active() && r.c.dropSamples() == drops && r.c.riseSamples() == rises);
+    assert(r.c.events().resets == 0 && r.c.events().lastBreak == Break::Suspended);
   }
   puts("Adaptive temperature: cutoffs, learning, noise, state changes, recovery and rollover passed.");
 }

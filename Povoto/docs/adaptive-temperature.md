@@ -14,7 +14,9 @@ segunda derivada: nos registros 999, 159 e 160 ele não melhorou consistentement
 a previsão. Planilhas e análises: `A:\Nuvem\Povoto\Calibracoes\Histerese`.
 
 Para o alvo S e correção do centro C, a proposta é ligar em
-`S + C + 0,3 − subida` e desligar em `S + C − 0,3 + queda`. As propostas são
+`S + C + FMTOFFSET − subida` e desligar em `S + C − FMTOFFSET + queda`
+(`FMTOFFSET` = 0,3 °C, em `include/TemperatureOffset.h`, a mesma meia-faixa da
+regra original; as faixas de ±0,3 °C deste documento são esse valor). As propostas são
 limitadas, em cada chamada, pelos limiares do controle original:
 
 - O limiar de acionamento nunca fica acima do original. Permanece o descanso
@@ -111,22 +113,29 @@ na faixa descrita acima; chegar a ±0,3 °C durante esse pulso não o transforma
 um ciclo de regulação. A oscilação normal ao redor de um alvo constante não
 apaga o aprendizado.
 
-Falha de sensor, salto superior a 0,5 °C entre observações ou interrupção do
-acompanhamento superior a cinco segundos reiniciam a confiança e invalidam a
-cópia persistida. Modo Off, transferência, rampas e overrides das saídas
-suspendem o recurso e descartam aprendizado e observações, inclusive na NVS.
-Retomar o automático começa pela regra anterior. Fermenting, Conditioning e
-Manual control sem overrides podem usar o adaptativo. Não modifica pressão,
-headspace, CO2 ou SG. Um reinício pode recuperar as estimativas conforme os
-critérios de persistência abaixo.
+Leitura inválida do sensor, salto superior a 0,5 °C entre observações ou
+interrupção do acompanhamento superior a cinco segundos **interrompem** apenas o
+que estava em observação (pico, vale, média do ciclo, tendência e o pulso em
+andamento); as estimativas e a cópia na NVS são mantidas. O acompanhamento
+recomeça na leitura válida seguinte; um pulso já ligado nesse instante não
+ensina nada. Durante a falha do sensor valem os limiares originais. Só uma
+falha que dure 60 s, o mesmo tempo em que a regra original mantém a última
+temperatura, descarta as estimativas, inclusive na NVS.
 
-No modo debug (`debugging`) ou com override artificial da temperatura, o
-adaptativo fica totalmente suspenso, mesmo que a opção esteja habilitada.
-Apaga estimativas, tendência e a espera adaptativa de recuperação; os critérios
-originais de controle de debug são usados. `/temperaturestatus` informa
-`suspended (debug)`. A opção persistida é preservada: ao sair do debug, o
-aprendizado recomeça do zero, podendo observar pausas na aproximação ao alvo. Temperaturas
-artificiais nunca são reutilizadas na operação normal.
+Overrides das saídas, modo debug (`debugging`) e override artificial da
+temperatura **suspendem** o adaptativo, mesmo com a opção habilitada: nada é
+observado nem aplicado, valem os critérios originais e a espera adaptativa de
+recuperação é cancelada. As estimativas e a cópia na NVS são mantidas, sem
+gravações durante a suspensão; temperaturas artificiais nunca entram no
+aprendizado. Ao final, o acompanhamento recomeça como depois de uma
+interrupção. `/temperaturestatus` informa `suspended (debug)` ou
+`paused (estimates kept)`.
+
+Modo Off, transferência, rampas e opção desabilitada descartam aprendizado e
+observações, inclusive na NVS. Retomar o automático começa pela regra anterior.
+Fermenting, Conditioning e Manual control podem usar o adaptativo. Não modifica
+pressão, headspace, CO2 ou SG. Um reinício pode recuperar as estimativas
+conforme os critérios de persistência abaixo.
 
 ## Evitar a alternância frio/calor
 
@@ -137,7 +146,8 @@ Uma observação de vale ainda em andamento pode estender a espera até 30 min.
 Uma tendência positiva confirmada, a até 0,6 °C abaixo do alvo, permite aguardar
 a recuperação natural até o limite de uma hora.
 
-Um desvio maior que 0,9 °C abaixo do alvo libera essa espera adaptativa; as
+Um desvio maior que 3 × FMTOFFSET (0,9 °C) abaixo do alvo libera essa espera
+adaptativa (o limite de 0,6 °C acima é 2 × FMTOFFSET); as
 regras originais de aquecimento e descanso ainda precisam permitir aquecer.
 Após uma hora a espera adaptativa sempre termina, mesmo sem tendência confiável.
 Assim, ambiente frio persistente pode exigir calor. Se ele ligar, a observação
@@ -155,22 +165,25 @@ aprendizado de inércia do aquecedor.
 A opção `FMTData.adaptiveTemperature` continua na chave booleana `adaptiveTemp`
 em `pvt_settings`, ausente = false. Backup JSON inclui `adaptiveTemperature`;
 arquivos antigos mantêm a opção atual. O aprendizado tem um registro separado,
-`pvt_temp/learn`, de 104 bytes, com versão e checksum. Não faz parte do backup
+`pvt_temp/learn`, de 96 bytes, com versão (2) e checksum; um registro da
+versão 1 (104 bytes) é descartado. Não faz parte do backup
 de Settings, não muda schema, partições nem arquivos da partição persist.
 
 O registro guarda queda, subida, centro, contagens, confirmações da subida,
 tempo estimado de recuperação e se já entrou em regulação. Também guarda alvo,
-modo, identidade do lote (número, data e nome), volume do tanque, volume inicial,
-volume removido por Dump, ROM do termômetro do fermentador e configurações dos
-ciclos de frio/calor. Qualquer diferença nesse contexto descarta a cópia e o
-aprendizado em RAM. Novo lote, reset do ciclo de controle, factory reset e
+modo, identidade do lote (número, data e nome), volume do tanque, ROM do
+termômetro do fermentador e configurações dos ciclos de frio/calor. Qualquer
+diferença nesse contexto descarta a cópia e o aprendizado em RAM. Volume inicial
+e volume removido por Dump não fazem parte: um Dump ou a correção do volume
+inicial não alteram a resposta o bastante para reaprender. Novo lote, reset do ciclo de controle, factory reset e
 reescrita de schema também invalidam o registro. Voltar ao alvo anterior não
 recupera um aprendizado já descartado.
 
 Após reiniciar, lê o registro **uma única vez** e exige dez segundos de leituras
 válidas, sem saltos maiores que 0,5 °C ou lacunas maiores que cinco segundos.
 O boot concede até dois minutos para a primeira leitura do Dallas; depois da
-primeira leitura válida, uma falha invalida também a recuperação pendente.
+primeira leitura válida, uma falha de 60 s invalida também a recuperação
+pendente. Durante uma suspensão (override ou debug) a recuperação espera.
 Com horário NTP válido nos dois lados, aceita um registro de até 24 horas e
 rejeita registros futuros. São limites conservadores da política, não uma
 medida exata do tempo desligado: o horário salvo é o do último checkpoint.
@@ -212,6 +225,15 @@ reaprende normalmente.
 `/temperaturestatus` acrescenta `Learning storage`: `pending restore`,
 `restored`, `restored (drop only)`, `saved`, `empty` ou `invalidating`.
 
+Também informa quantas vezes as estimativas foram descartadas desde o boot, com
+o último motivo e há quanto tempo (`Learning discarded`: mudança de alvo, opção
+desabilitada, modo/rampa/sem alvo, falha de sensor acima de 60 s, mudança de
+lote ou Settings, reset de lote ou ciclo), e quantas vezes as observações foram
+interrompidas mantendo as estimativas (`Observations interrupted`: leitura
+inválida, intervalo do controle acima de 5 s, salto acima de 0,5 °C, override
+ou debug). Só contam descartes em que havia aprendizado. Os contadores ficam em
+RAM.
+
 O diagnóstico separado `/temperaturestatus` mantém o orçamento de `/getstatus`
 sem acrescentar campos nessa página. Valores **unknown** de velocidade são diagnósticos sem
 autorização de tendência para o controle. Os ganhos são conferíveis em
@@ -223,7 +245,7 @@ configurada para o log; não é um registro de cada transição do relé.
 
 | Coluna | Significado |
 |---|---|
-| TempAdaptiveState | `disabled`, `debug`, `waiting`, `learning` ou `regulating` |
+| TempAdaptiveState | `disabled`, `debug`, `paused` (falha curta do sensor ou override; estimativas mantidas), `waiting`, `learning` ou `regulating` |
 | TempAdaptiveDrop / TempAdaptiveRise | Estimativas aprendidas em °C; vazio antes da primeira observação ou sem atuação adaptativa |
 | TempAdaptiveCenter | Correção atual do centro em °C; vazio se o recurso não está apto |
 | TempTrend | Velocidade em °C/min, positiva aquecendo e negativa resfriando; vazia sem tendência confirmada |
@@ -235,7 +257,8 @@ configurada para o log; não é um registro de cada transição do relé.
 `TempChillOn` é o limiar para novas demandas. Retomadas de `CHILL (paused)`
 continuam usando o limiar inferior e o descanso da regra original. Os limiares
 são os avaliados pelo controle automático, mesmo quando um override posterior
-força a saída; nesse caso o aprendizado fica em `waiting`.
+força a saída; nesse caso o adaptativo fica suspenso (`paused`) e os pares de
+limiares coincidem.
 
 `TempAdaptiveRise` mostra a estimativa, que ainda pode estar aguardando a
 confirmação de repetição para antecipar a partida. Os limiares mostram a ação
@@ -254,6 +277,9 @@ ao firmware. Compilar com C++11 ou superior, por exemplo:
 c++ -std=c++11 -x c++ tests/adaptive_temperature_test.hpp -o adaptive-test
 ./adaptive-test
 ```
+
+No Windows sem compilador nativo, `pip install ziglang` e
+`python -m ziglang c++` no lugar de `c++`.
 
 O teste verifica limites originais, aprendizado e centro, mudanças de alvo,
 suspensão, oscilação de um degrau, tendência em todos os estados, dados

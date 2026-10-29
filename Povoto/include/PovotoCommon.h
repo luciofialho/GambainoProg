@@ -27,7 +27,7 @@ void statusLedWrite(uint8_t red, uint8_t green, uint8_t blue);
 #define FMTIDLE 1
 #define FMTHEAT 2
 
-#define FMTOFFSET 0.3
+#include "TemperatureOffset.h"
 extern float dallasTemperature;
 extern bool  debugTemperatureOverride;
 extern float environmentTemp;

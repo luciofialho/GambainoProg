@@ -38,16 +38,16 @@ TemperatureLearning::Keeper keeper;
 }
 
 void updateTemperatureLearning(AdaptiveTemperature::Controller &controller,
-    bool allowed, bool sensorValid, AdaptiveTemperature::State state, bool timedPause) {
+    bool allowed, bool suspended, bool sensorValid, AdaptiveTemperature::State state,
+    bool timedPause) {
   TemperatureLearning::Input in;
   in.now = millis(); in.epoch = NTPEpoch();
   in.temperature = ControlData.temperature; in.state = state;
-  in.allowed = allowed; in.sensorValid = sensorValid;
+  in.allowed = allowed; in.suspended = suspended; in.sensorValid = sensorValid;
   in.timedPause = timedPause;
   auto &context = in.context;
   context.target = SetPointData.setPointTemp; context.mode = SetPointData.mode;
   context.vesselVolume = FMTData.FMTVolume;
-  context.initialVolume = BatchData.initialBeerVolume; context.dumpedVolume = CountersData.dumpedVolume;
   context.batch = TemperatureLearning::hashBytes(&BatchData.batchNumber, sizeof(BatchData.batchNumber));
   context.batch = TemperatureLearning::hashBytes(BatchData.batchDate, sizeof(BatchData.batchDate), context.batch);
   context.batch = TemperatureLearning::hashBytes(BatchData.batchName, sizeof(BatchData.batchName), context.batch);

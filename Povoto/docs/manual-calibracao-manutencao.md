@@ -543,7 +543,7 @@ envio (`AAAA-MM-DDThh:mm:ss`, local).
 | gCO2Source | Origem de `gCO2/L/d`: `calculated`, `held` (valor retido depois de um reboot) ou `transition` (pressão ou temperatura em transição) |
 | GasCO2Rate | Taxa da fase gasosa que decide o estado do dissolvido (g/L/d); vazia sem decisão |
 | HeadspaceTemperature | Temperatura do termômetro do headspace; vazia sem sensor ou sem leitura |
-| TempAdaptiveState | Estado do controle adaptativo: `disabled`, `debug`, `waiting`, `learning` ou `regulating` |
+| TempAdaptiveState | Estado do controle adaptativo: `disabled`, `debug`, `paused`, `waiting`, `learning` ou `regulating` |
 | TempAdaptiveDrop / TempAdaptiveRise / TempAdaptiveCenter | Queda/subida aprendidas e correção do centro, em °C; estimativas indisponíveis ficam vazias |
 | TempTrend | Tendência confirmada em °C/min; vazia se indefinida ou adaptativo inativo |
 | TempChillOn / TempChillOff | Limiares de acionamento/corte realmente usados na última decisão do controle (°C) |

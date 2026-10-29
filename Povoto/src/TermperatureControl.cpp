@@ -113,7 +113,7 @@ unsigned long int holdPressureDueToTemperatureRelays() {
 }
 
 void resetChillHeatCycle() {
-  adaptiveTemperature.reset(true);
+  adaptiveTemperature.reset(AdaptiveTemperature::Reset::Explicit, true);
   invalidateTemperatureLearning();
   mode = FMTIDLE;
   ChillHeatMode = FMTIDLE;
@@ -413,19 +413,19 @@ void temperatureControl() {
   const bool adaptiveAllowed =
       (SetPointData.mode == MODE_FERMENTING || SetPointData.mode == MODE_CONDITIONING ||
        SetPointData.mode == MODE_MANUAL) && SetPointData.setPointSlowTemp == NOTaTEMP &&
-      ControlData.chillerOverride == 0 && ControlData.heaterOverride == 0 &&
       SetPointData.setPointTemp != NOTaTEMP;
+  // Overrides and debug suspend the adaptive control; the estimates are kept.
+  const bool adaptiveSuspended = debugging || debugTemperatureOverride ||
+      ControlData.chillerOverride != 0 || ControlData.heaterOverride != 0;
   const bool adaptiveSensorValid = isfinite(dallasTemperature) && dallasTemperature != NOTaTEMP &&
       dallasTemperature != 85 && dallasTemperature != -127;
-  const bool adaptiveEligible = adaptiveAllowed && adaptiveSensorValid;
   const auto relayState = digitalRead(PINHEATER) ? AdaptiveTemperature::Heating :
       digitalRead(PINCHILLER) ? AdaptiveTemperature::Cooling : AdaptiveTemperature::Idle;
   adaptiveTemperature.observe(millis(), ControlData.temperature, SetPointData.setPointTemp,
-      FMTData.adaptiveTemperature, adaptiveEligible, relayState, interruptedCooling,
-      debugging || debugTemperatureOverride);
-  updateTemperatureLearning(adaptiveTemperature,
-      FMTData.adaptiveTemperature && adaptiveAllowed && !debugging && !debugTemperatureOverride,
-      adaptiveSensorValid, relayState, interruptedCooling);
+      FMTData.adaptiveTemperature, adaptiveAllowed, relayState, interruptedCooling,
+      adaptiveSuspended, adaptiveSensorValid);
+  updateTemperatureLearning(adaptiveTemperature, FMTData.adaptiveTemperature && adaptiveAllowed,
+      adaptiveSuspended, adaptiveSensorValid, relayState, interruptedCooling);
   bool anticipatedStop = false;
   lastChillOn = lastChillOff = lastLegacyOn = lastLegacyOff = NAN;
   lastHeatBlocked = false;
@@ -628,7 +628,8 @@ TemperatureControlLogData getTemperatureControlLogData() {
   const bool debug = debugging || debugTemperatureOverride;
   const bool active = enabled && !debug && adaptiveTemperature.active();
   return {
-    !enabled ? "disabled" : debug ? "debug" : !active ? "waiting" :
+    !enabled ? "disabled" : debug ? "debug" : adaptiveTemperature.paused() ? "paused" :
+        !active ? "waiting" :
         adaptiveTemperature.learning() ? "learning" : "regulating",
     active && adaptiveTemperature.dropSamples() ? adaptiveTemperature.drop() : NAN,
     active && adaptiveTemperature.riseSamples() ? adaptiveTemperature.rise() : NAN,
@@ -641,20 +642,39 @@ TemperatureControlLogData getTemperatureControlLogData() {
   };
 }
 
+// "never" or the age of a millis stamp, for the reset/interruption lines.
+static const char *eventAge(char *out, size_t size, unsigned count, uint32_t at) {
+  if (!count) return "never";
+  const unsigned long seconds = (millis() - at) / 1000UL;
+  if (seconds < 120) snprintf(out, size, "%lu s ago", seconds);
+  else if (seconds < 7200) snprintf(out, size, "%lu min ago", seconds / 60);
+  else snprintf(out, size, "%lu h ago", seconds / 3600);
+  return out;
+}
+
 void getAdaptiveTemperatureStatus(char *out, size_t size) {
+  const AdaptiveTemperature::Events &events = adaptiveTemperature.events();
+  char resetAge[16], breakAge[16];
   snprintf(out, size,
       "Adaptive hysteresis control: %s\nState: %s\nLearning storage: %s\n"
       "Learned residual drop: %.3f C (%u observations)\n"
       "Learned startup rise: %.3f C (%u observations)\n"
       "Center correction: %.3f C\nTrend: %s (%.4f C/min)\n"
+      "Learning discarded: %u times (last: %s, %s)\n"
+      "Observations interrupted, estimates kept: %u times (last: %s, %s)\n"
       "A target change discards learning. Existing cooling cutoffs and rest times remain limits.\n",
       FMTData.adaptiveTemperature ? "enabled" : "disabled",
       debugging || debugTemperatureOverride ? "suspended (debug)" :
+          adaptiveTemperature.paused() ? "paused (estimates kept)" :
           adaptiveTemperature.active() ? (adaptiveTemperature.learning() ? "learning" : "regulating") : "waiting",
       temperatureLearningStorageStatus(),
       adaptiveTemperature.drop(), unsigned(adaptiveTemperature.dropSamples()),
       adaptiveTemperature.rise(), unsigned(adaptiveTemperature.riseSamples()), adaptiveTemperature.center(),
-      adaptiveTemperature.trendKnown() ? "confirmed" : "unknown", adaptiveTemperature.velocity());
+      adaptiveTemperature.trendKnown() ? "confirmed" : "unknown", adaptiveTemperature.velocity(),
+      unsigned(events.resets), AdaptiveTemperature::resetName(events.lastReset),
+      eventAge(resetAge, sizeof(resetAge), events.resets, events.resetAt),
+      unsigned(events.breaks), AdaptiveTemperature::breakName(events.lastBreak),
+      eventAge(breakAge, sizeof(breakAge), events.breaks, events.breakAt));
 }
 
 char *getTemperatureControlStatus(char *st) {

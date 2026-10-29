@@ -33,7 +33,7 @@ struct Rig {
   Rig() {
     in.allowed = in.sensorValid = true; in.temperature = 12.5f;
     in.context.target = 13; in.context.mode = 2; in.context.batch = 42;
-    in.context.vesselVolume = 200; in.context.initialVolume = 100;
+    in.context.vesselVolume = 200;
     in.context.sensor[0] = 0x28; in.context.cooling[0] = 15;
     in.epoch = 1700000000;
     storage.present = true; storage.saved.context = in.context;
@@ -46,8 +46,8 @@ struct Rig {
   void tick(uint32_t step = 1000) {
     in.now += step;
     if (in.epoch) in.epoch += step / 1000;
-    c.observe(in.now, in.temperature, in.context.target, in.allowed,
-              in.sensorValid && in.allowed, in.state, in.timedPause);
+    c.observe(in.now, in.temperature, in.context.target, in.allowed, in.allowed,
+              in.state, in.timedPause, in.suspended, in.sensorValid);
     keeper.update(storage, c, in);
   }
   void hold(unsigned seconds) { for (unsigned i = 0; i < seconds; ++i) tick(); }
@@ -119,7 +119,8 @@ int main() {
   }
   {
     Rig r; r.in.epoch = 0; r.hold(120); r.in.sensorValid = false; r.tick();
-    assert(!r.storage.present); // Nor should sensor failures.
+    assert(r.storage.present); // A short fault keeps the pending checkpoint.
+    r.hold(60); assert(!r.storage.present); // A long one does not wait for NTP either.
   }
   {
     Rig r; r.storage.saved.savedAt = 0; r.storage.saved.seal(); r.hold(11);
@@ -139,7 +140,7 @@ int main() {
     r.hold(11); assert(r.c.dropSamples() == 0 && !r.storage.present);
   }
   {
-    Rig r; r.storage.saved.version = 2; r.storage.saved.seal(); r.hold(11);
+    Rig r; r.storage.saved.version = 1; r.storage.saved.seal(); r.hold(11);
     assert(r.c.dropSamples() == 0 && !r.storage.present);
   }
   {
@@ -147,16 +148,15 @@ int main() {
     r.storage.saved.seal(); r.hold(11);
     assert(r.c.dropSamples() == 0 && !r.storage.present);
   }
-  for (unsigned field = 0; field < 8; ++field) {
+  for (unsigned field = 0; field < 7; ++field) {
     Rig r; r.hold(11); assert(r.c.dropSamples() == 4);
     if (field == 0) r.in.context.target = 8;
     if (field == 1) ++r.in.context.batch;
     if (field == 2) ++r.in.context.sensor[0];
     if (field == 3) r.in.context.cooling[0] = 20;
     if (field == 4) r.in.context.heaterEnabled = 1;
-    if (field == 5) r.in.context.dumpedVolume = 10;
+    if (field == 5) r.in.context.vesselVolume = 150;
     if (field == 6) ++r.in.context.mode;
-    if (field == 7) r.in.context.initialVolume = 90;
     r.tick(); assert(!r.storage.present && r.c.dropSamples() == 0);
   }
   {
@@ -168,8 +168,12 @@ int main() {
     Rig r; r.in.sensorValid = false; r.hold(5);
     assert(r.storage.present); // Dallas conversion grace at boot.
     r.in.sensorValid = true; r.hold(11); assert(r.c.dropSamples() == 4);
-    r.in.sensorValid = false; r.tick();
+    r.in.sensorValid = false; r.hold(30); // Short fault: kept, legacy limits meanwhile.
+    assert(r.storage.present && r.c.dropSamples() == 4 && !r.c.active());
+    r.in.sensorValid = true; r.tick(); assert(r.c.active() && r.c.dropSamples() == 4);
+    r.in.sensorValid = false; r.hold(61);
     assert(!r.storage.present && r.c.dropSamples() == 0);
+    assert(r.c.events().lastReset == Reset::SensorFault);
     r.in.sensorValid = true; r.hold(11); assert(r.c.dropSamples() == 0);
     assert(r.storage.reads == 1);
   }
@@ -179,15 +183,31 @@ int main() {
   }
   {
     Rig r; r.hold(11); r.tick(6000);
-    assert(!r.storage.present && r.c.dropSamples() == 0); // Long loop gap.
+    assert(r.storage.present && r.c.dropSamples() == 4); // Long loop gap keeps the estimates.
+    assert(r.c.events().lastBreak == Break::Gap);
   }
   {
     Rig r; r.hold(11); r.in.temperature = 15; r.tick();
-    assert(!r.storage.present && r.c.dropSamples() == 0); // Sudden sensor intervention.
+    assert(r.storage.present && r.c.dropSamples() == 4); // So does a sudden jump.
+    assert(r.c.events().lastBreak == Break::Jump);
   }
   {
     Rig r; r.in.allowed = false; r.tick(); r.in.allowed = true; r.hold(11);
-    assert(!r.storage.present && r.c.dropSamples() == 0); // Debug/off/ramp/override bypass.
+    assert(!r.storage.present && r.c.dropSamples() == 0); // Off/ramp/disabled bypass.
+  }
+  {
+    Rig r; r.hold(11);
+    r.in.suspended = true; r.in.temperature = 18; r.hold(600); // Override or debug.
+    assert(r.storage.present && r.storage.writes == 0 && r.storage.clears == 0);
+    assert(r.c.dropSamples() == 4 && !r.c.active());
+    r.in.suspended = false; r.in.temperature = 12.5f; r.hold(2);
+    assert(r.c.active() && r.c.dropSamples() == 4 && r.c.events().resets == 0);
+  }
+  {
+    Rig r; r.in.suspended = true; r.hold(30);
+    assert(!strcmp(r.keeper.status(), "pending restore") && r.c.dropSamples() == 0);
+    r.in.suspended = false; r.hold(1); // Restored only after the suspension.
+    assert(r.c.active() && r.c.dropSamples() == 4);
   }
   {
     Rig r; assert(r.keeper.invalidate(r.storage, 0)); r.hold(11);
