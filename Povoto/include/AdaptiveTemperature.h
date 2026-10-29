@@ -13,6 +13,9 @@ inline float bound(float x, float lo, float hi) { return fmaxf(lo, fminf(hi, x))
 // Invalid readings tolerated before the estimates are discarded: the legacy
 // control holds the last temperature for the same 60 s.
 constexpr uint32_t SensorToleranceMs = 60000;
+// Shorter faults (relay switching noise) are skipped: the observations go on
+// with the last valid reading. Longer ones interrupt them.
+constexpr uint32_t SensorGlitchMs = 5000;
 
 // Why learned estimates were discarded (Reset) or only the observations in
 // progress (Break, estimates kept). Diagnostics for /temperaturestatus.
@@ -126,10 +129,19 @@ class Controller {
     }
     suspended_ = false;
     if (!sensorValid || !isfinite(temperature)) {
-      // A short fault interrupts only the observations in progress; the legacy
+      // A glitch is skipped (a relay change uses the last valid reading); a
+      // longer fault interrupts the observations in progress, and the legacy
       // hold time without a valid reading discards the estimates.
-      if (!faulty_) { faulty_ = true; faultSince_ = now; interrupt(Break::Sensor); }
-      else if (now - faultSince_ >= SensorToleranceMs) reset(Reset::SensorFault, true);
+      if (!faulty_) { faulty_ = true; faultSince_ = now; }
+      if (now - faultSince_ >= SensorToleranceMs) reset(Reset::SensorFault, true);
+      else if (now - faultSince_ >= SensorGlitchMs) interrupt(Break::Sensor);
+      else if (tracking_ && !paused_) {
+        if (state != state_) {
+          transition(now, lastTemperature_, state, timedPause);
+          clearTrend(now, lastTemperature_);
+        }
+        lastSample_ = now;
+      }
       state_ = state; return;
     }
     faulty_ = false;
@@ -181,10 +193,13 @@ class Controller {
     const float filtered = binCount_ & 1 ? sorted[binCount_ / 2]
         : 0.5f * (sorted[binCount_ / 2 - 1] + sorted[binCount_ / 2]);
     binCount_ = 0; binSince_ = now;
+    filtered_ = filtered; filteredAt_ = now; filteredKnown_ = true;
     addTrend(now, filtered);
+    // Peak and valley need two thermometer steps: one-step flicker of the
+    // medians is not a turn.
     if (peakPending_) {
       if (filtered > peak_) { peak_ = filtered; peakConfirm_ = 0; }
-      if (filtered <= peak_ - Quantum + 0.001f) ++peakConfirm_;
+      if (filtered <= peak_ - 2 * Quantum + 0.001f) ++peakConfirm_;
       else peakConfirm_ = 0;
       if (peakConfirm_ >= 2) {
         const float rise = bound(peak_ - onTemperature_, 0, 0.15f);
@@ -196,7 +211,7 @@ class Controller {
     }
     if (coast_) {
       if (filtered < valley_) { valley_ = filtered; valleySince_ = now; valleyConfirm_ = 0; }
-      if (filtered >= valley_ + Quantum - 0.001f) ++valleyConfirm_;
+      if (filtered >= valley_ + 2 * Quantum - 0.001f) ++valleyConfirm_;
       else valleyConfirm_ = 0;
       if (valleyConfirm_ >= 2) {
         learnDrop(offTemperature_ - valley_);
@@ -294,7 +309,7 @@ class Controller {
     }
     paused_ = true;
     peakPending_ = coast_ = cycle_ = cycleValid_ = false;
-    pulseObserved_ = approachPulse_ = false;
+    pulseObserved_ = approachPulse_ = onKnown_ = filteredKnown_ = false;
     binCount_ = trendCount_ = 0; trendKnown_ = false; velocity_ = 0;
   }
   void resume(uint32_t now, float temperature, State state, bool timedPause) {
@@ -316,17 +331,25 @@ class Controller {
     if (coast_ && now - offSince_ <= 15 * Minute && partial > drop_) learnDrop(partial);
     coast_ = false;
   }
+  // Median of the last 15 s: a single reading may sit on a flicker step.
+  float anchor(uint32_t now, float temperature) const {
+    return filteredKnown_ && now - filteredAt_ <= 30000 ? filtered_ : temperature;
+  }
   void transition(uint32_t now, float temperature, State next, bool timedPause) {
+    const float level = anchor(now, temperature);
     if (state_ == Cooling) {
       // Do not treat a timeout/restart as a complete demand for center/rise.
       lastTimedPause_ = timedPause;
       const bool approachPause = next == Idle && timedPause &&
           temperature >= target_ && temperature <= target_ + 2.5f;
-      if (next == Idle && pulseObserved_ && (!approachPulse_ || approachPause)) {
-        coast_ = true; offTemperature_ = valley_ = temperature;
+      // A pulse under a minute (relay blip) teaches neither rise nor drop.
+      const bool brief = onKnown_ && now - onSince_ < Minute;
+      if (brief) peakPending_ = false;
+      if (next == Idle && pulseObserved_ && !brief && (!approachPulse_ || approachPause)) {
+        coast_ = true; offTemperature_ = valley_ = level;
         offSince_ = valleySince_ = now; valleyConfirm_ = 0;
       }
-      pulseObserved_ = false;
+      pulseObserved_ = onKnown_ = false;
     }
     if (next == Heating) {
       interruptCoast(now); peakPending_ = false; cycleValid_ = false;
@@ -342,7 +365,7 @@ class Controller {
         cycle_ = cycleValid_ = true; integral_ = 0; duration_ = 0;
       }
       peakPending_ = fresh; peakConfirm_ = 0;
-      peak_ = onTemperature_ = temperature; onSince_ = now;
+      peak_ = onTemperature_ = level; onSince_ = now; onKnown_ = true;
       pulseObserved_ = true; approachPulse_ = !ready_; lastTimedPause_ = false;
     }
     if (state_ == Heating && next == Idle) cycleValid_ = false;
@@ -393,6 +416,9 @@ class Controller {
   float peak_ = 0, onTemperature_ = 0;
   uint8_t peakConfirm_ = 0;
   uint32_t onSince_ = 0;
+  bool onKnown_ = false, filteredKnown_ = false;
+  float filtered_ = 0;
+  uint32_t filteredAt_ = 0;
   bool coast_ = false;
   float offTemperature_ = 0, valley_ = 0;
   uint8_t valleyConfirm_ = 0;

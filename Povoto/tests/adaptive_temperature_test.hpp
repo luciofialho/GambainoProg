@@ -24,7 +24,7 @@ struct Rig {
     hold(30, 13); ramp(300, 13.25f);
     state = Cooling; tick(13.25f); ramp(600, 12.8f);
     state = Idle; tick(12.8f); c.coolingStopped(now, false);
-    ramp(480, 12.45f); hold(120, 12.45f); ramp(120, 12.6f);
+    ramp(480, 12.45f); hold(120, 12.45f); ramp(120, 12.6f); hold(30, 12.6f);
     assert(c.dropSamples() > 0);
     ramp(1800, 13.25f); state = Cooling; tick(13.25f);
   }
@@ -38,7 +38,7 @@ int main() {
     r.hold(30, 15.5f); r.state = Idle; r.timed = true; r.tick(15.5f);
     r.c.coolingStopped(r.now, false);
     assert(r.c.allowHeat(r.now, 12.6f, 13)); // Observation alone adds no recovery gate.
-    r.ramp(180, 15.2f); r.hold(60, 15.2f); r.ramp(120, 15.35f);
+    r.ramp(180, 15.2f); r.hold(60, 15.2f); r.ramp(120, 15.35f); r.hold(30, 15.35f);
     assert(r.c.dropSamples() == 1 && r.c.drop() > 0);
     assert(r.c.learning()); // A provisional drop is not yet a regulation cycle.
     assert(r.c.riseSamples() == 0 && r.c.center() == 0);
@@ -169,9 +169,9 @@ int main() {
   {
     Rig r; r.hold(30, 13); r.state = Cooling; r.tick(13);
     r.hold(120, 13); r.state = Idle; r.timed = true; r.tick(13);
-    r.ramp(90, 12.85f); r.state = Cooling; r.timed = false; r.tick(12.85f);
+    r.ramp(90, 12.8f); r.state = Cooling; r.timed = false; r.tick(12.8f);
     assert(r.c.drop() > 0 && r.c.riseSamples() == 1);
-    r.hold(120, 12.85f);
+    r.hold(120, 12.8f);
     assert(r.c.riseSamples() == 1); // A restart does not contaminate startup-rise learning.
     assert(r.c.center() == 0); // A timed pulse is not a complete thermal cycle.
   }
@@ -237,6 +237,35 @@ int main() {
     r.suspended = false; r.tick(13);
     assert(r.c.active() && r.c.dropSamples() == drops && r.c.riseSamples() == rises);
     assert(r.c.events().resets == 0 && r.c.events().lastBreak == Break::Suspended);
+  }
+  for (unsigned fault : {3u, 6u}) {
+    // Field 29/10: invalid Dallas reading as the relay stops for a pause.
+    Rig r; r.state = Cooling; r.tick(15); r.ramp(120, 14.8f); r.hold(30, 14.8f);
+    r.sensor = false; r.state = Idle; r.timed = true; r.hold(fault, 14.8f);
+    r.sensor = true; r.ramp(180, 14.55f); r.hold(60, 14.55f); r.ramp(120, 14.7f); r.hold(30, 14.7f);
+    if (fault < 5) {
+      // A glitch is skipped: the stop is seen with the last valid reading.
+      assert(r.c.dropSamples() == 1 && r.c.drop() > 0 && r.c.events().breaks == 0);
+    } else {
+      assert(r.c.dropSamples() == 0 && r.c.events().lastBreak == Break::Sensor);
+    }
+  }
+  {
+    // Field 29/10: start on the upper flicker step, medians on the lower one.
+    Rig r; r.hold(30, 13);
+    for (unsigned i = 0; i < 60; ++i) r.tick(i % 3 ? 13.25f : 13.3125f);
+    r.state = Cooling; r.tick(13.3125f);
+    for (unsigned i = 0; i < 40; ++i) r.tick(i % 3 ? 13.25f : 13.3125f);
+    assert(r.c.riseSamples() == 0); // Flicker is not the startup peak.
+    r.ramp(30, 13.375f); r.hold(60, 13.375f); r.ramp(300, 13.0f);
+    assert(r.c.riseSamples() == 1 && r.c.rise() > .03f);
+  }
+  {
+    // Field 29/10: a relay blip (pulse under a minute) teaches nothing.
+    Rig r; r.hold(30, 13);
+    r.state = Cooling; r.tick(13.0625f); r.state = Idle; r.tick(13);
+    r.hold(60, 13); r.ramp(120, 12.9f); r.hold(60, 12.9f); r.ramp(120, 13.1f);
+    assert(r.c.dropSamples() == 0 && r.c.riseSamples() == 0);
   }
   puts("Adaptive temperature: cutoffs, learning, noise, state changes, recovery and rollover passed.");
 }

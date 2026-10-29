@@ -21,6 +21,11 @@ limitadas, em cada chamada, pelos limiares do controle original:
 
 - O limiar de acionamento nunca fica acima do original. Permanece o descanso
   mínimo, inclusive nas retomadas de `CHILL (paused)`.
+- Uma pausa (`CHILL (paused)`) só retoma o frio com a temperatura pelo menos um
+  degrau acima do corte em uso, com ou sem o adaptativo. Antes retomava acima do
+  corte original e desligava ao chegar nele: a oscilação de um degrau do Dallas
+  ligava o relé por cerca de 1 s (log 999, 29/10/2026, 17:44). Sem retomada, o
+  frio volta pelo limiar normal de acionamento.
 - O limiar de desligamento nunca fica abaixo do original. Inclui a alteração
   original do limiar depois de cinco minutos ligado e os limites especiais de
   temperatura baixa. Qualquer corte por temperatura que o controle anterior
@@ -57,17 +62,22 @@ líquido, fermentação e equipamento; não identifica suas contribuições isol
 
 ## Aprendizado por eventos
 
-O controlador observa os níveis efetivos dos pinos de saída. A leitura existente
-no instante observado da transição ancora cada evento, em vez da primeira linha
-CHILL/IDLE do log de 30–60 s. As medianas seguintes fornecem extremos robustos.
+O controlador observa os níveis efetivos dos pinos de saída. A mediana do último
+bloco de 15 s (até 30 s antes; sem ela, a leitura do instante) ancora cada
+evento, em vez da primeira linha CHILL/IDLE do log de 30–60 s. Uma leitura
+isolada não serve: a partida ocorre justamente na leitura do degrau de cima da
+oscilação, e no log 999 de 29/10/2026 isso fez a subida ser aprendida como zero
+em todas as partidas. As medianas seguintes fornecem extremos robustos; pico e
+vale exigem dois degraus (0,125 °C) para serem confirmados. Um pulso de frio com
+menos de um minuto (piscada do relé) não ensina subida nem queda.
 
 - **Subida:** observa o pico após uma nova demanda, até dois blocos seguidos pelo
-  menos um degrau abaixo dele. Média móvel exponencial de peso 0,5, com variação
+  menos dois degraus abaixo dele. Média móvel exponencial de peso 0,5, com variação
   máxima de um degrau por atualização e compensação limitada a 0,15 °C. Só aplica
   a antecipação de partida após três observações completas e duas positivas
   consecutivas. Retomadas de uma pausa temporizada não treinam esse valor.
 - **Queda:** depois de um pulso completo observado, acompanha o vale até dois
-  blocos seguidos um degrau acima. Peso 0,5, atualização limitada a ±0,1 °C por
+  blocos seguidos dois degraus acima. Peso 0,5, atualização limitada a ±0,1 °C por
   observação; são aceitas respostas entre zero e 0,6 °C. Uma nova ação antes da
   recuperação fornece apenas um limite inferior: nos primeiros 15 min ele pode
   aumentar a estimativa, nunca diminuí-la como se fosse resposta completa.
@@ -113,7 +123,11 @@ na faixa descrita acima; chegar a ±0,3 °C durante esse pulso não o transforma
 um ciclo de regulação. A oscilação normal ao redor de um alvo constante não
 apaga o aprendizado.
 
-Leitura inválida do sensor, salto superior a 0,5 °C entre observações ou
+Leituras inválidas do sensor por menos de 5 s são ignoradas: o acompanhamento
+continua com a última leitura válida, inclusive se o relé mudar nesse intervalo.
+No log 999 de 29/10/2026 a leitura falhava justamente ao desligar o frio para a
+pausa (ruído do relé), e as quedas das pausas eram perdidas.
+Leitura inválida por 5 s ou mais, salto superior a 0,5 °C entre observações ou
 interrupção do acompanhamento superior a cinco segundos **interrompem** apenas o
 que estava em observação (pico, vale, média do ciclo, tendência e o pulso em
 andamento); as estimativas e a cópia na NVS são mantidas. O acompanhamento
@@ -245,7 +259,7 @@ configurada para o log; não é um registro de cada transição do relé.
 
 | Coluna | Significado |
 |---|---|
-| TempAdaptiveState | `disabled`, `debug`, `paused` (falha curta do sensor ou override; estimativas mantidas), `waiting`, `learning` ou `regulating` |
+| TempAdaptiveState | `disabled`, `debug`, `paused` (falha do sensor de 5 s ou mais, ou override; estimativas mantidas), `waiting`, `learning` ou `regulating` |
 | TempAdaptiveDrop / TempAdaptiveRise | Estimativas aprendidas em °C; vazio antes da primeira observação ou sem atuação adaptativa |
 | TempAdaptiveCenter | Correção atual do centro em °C; vazio se o recurso não está apto |
 | TempTrend | Velocidade em °C/min, positiva aquecendo e negativa resfriando; vazia sem tendência confirmada |
@@ -255,7 +269,7 @@ configurada para o log; não é um registro de cada transição do relé.
 | TempDropSamples / TempRiseSamples | Contagem das atualizações do aprendizado de queda/subida; zero se inativo |
 
 `TempChillOn` é o limiar para novas demandas. Retomadas de `CHILL (paused)`
-continuam usando o limiar inferior e o descanso da regra original. Os limiares
+usam o descanso da regra original e exigem um degrau acima de `TempChillOff`. Os limiares
 são os avaliados pelo controle automático, mesmo quando um override posterior
 força a saída; nesse caso o adaptativo fica suspenso (`paused`) e os pares de
 limiares coincidem.
@@ -274,12 +288,14 @@ Teste do mesmo C++ usado no firmware: `tests/adaptive_temperature_test.hpp`.
 ao firmware. Compilar com C++11 ou superior, por exemplo:
 
 ```text
-c++ -std=c++11 -x c++ tests/adaptive_temperature_test.hpp -o adaptive-test
+c++ -std=c++11 -UNDEBUG -x c++ tests/adaptive_temperature_test.hpp -o adaptive-test
 ./adaptive-test
 ```
 
 No Windows sem compilador nativo, `pip install ziglang` e
-`python -m ziglang c++` no lugar de `c++`.
+`python -m ziglang c++` no lugar de `c++`. O `-UNDEBUG` é obrigatório: com
+otimização (`-O1` ou mais) o zig define `NDEBUG` e os `assert` somem, e o teste
+"passa" sem verificar nada.
 
 O teste verifica limites originais, aprendizado e centro, mudanças de alvo,
 suspensão, oscilação de um degrau, tendência em todos os estados, dados

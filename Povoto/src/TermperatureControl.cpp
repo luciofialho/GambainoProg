@@ -457,7 +457,10 @@ void temperatureControl() {
     lastLegacyOn = maxTarget; lastLegacyOff = minTarget;
     switch (mode) {
       case FMTIDLE: {
-        if (ControlData.temperature > adaptiveUpper  || (ControlData.temperature>minTarget && interruptedCooling)) {
+        // A paused cooling resumes one thermometer step above the cut in use:
+        // at the cut itself, one-step flicker made a relay blip.
+        if (ControlData.temperature > adaptiveUpper  ||
+            (ControlData.temperature > adaptiveLower + AdaptiveTemperature::Controller::Quantum && interruptedCooling)) {
           if (!millisOverflowWindow && MILLISPAST(nextModeChange)) {
             newMode = FMTCHILL;
           }
