@@ -306,6 +306,7 @@ void setup() {
   server.on("/fmtsettings/load", HTTP_POST, handleFMTDataLoad);
   server.on("/fmtsettings/update", HTTP_POST, handleFMTDataUpdate);
   server.on("/fmtsettings/dallasscan", HTTP_GET, handleDallasScan);
+  server.on("/fmtsettings/dallasidentify", HTTP_GET | HTTP_POST, handleDallasIdentify);
   server.on("/fmtsettings", HTTP_GET, handleFMTDataPage);
   // Old name of the page (bookmarks).
   server.on("/fmtdata", HTTP_GET, [](AsyncWebServerRequest *request) { request->redirect("/fmtsettings"); });

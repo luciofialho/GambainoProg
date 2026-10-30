@@ -647,6 +647,12 @@ static void appendDallasRolesSection(char *html, size_t capacity) {
       if (memcmp(scan[i].address, address, 8) == 0) return true;
     return false;
   };
+  // A sensor with a role shows its live reading; the others, the reading of the last scan.
+  auto scanReading = [&](uint8_t i) {
+    for (uint8_t r = 0; r < DALLAS_ROLE_COUNT; ++r)
+      if (memcmp(FMTData.dallasAddress[r], scan[i].address, 8) == 0) return dallasRoleTemperature(r);
+    return scan[i].temperature;
+  };
 
   append("<hr><h2>Thermometers (Dallas)</h2><input type='hidden' name='dallasConfig' value='1'>"
          "<table style='width:100%'><thead><tr><th>ID</th><th>Reading</th><th>Role</th></tr></thead><tbody>");
@@ -655,7 +661,7 @@ static void appendDallasRolesSection(char *html, size_t capacity) {
     for (uint8_t r = 0; r < DALLAS_ROLE_COUNT; ++r)
       if (memcmp(FMTData.dallasAddress[r], scan[i].address, 8) == 0) role = DALLAS_ROLE_LABELS[r];
     formatDallasAddress(scan[i].address, id, sizeof(id));
-    dallasTemperatureText(scan[i].temperature, reading, sizeof(reading));
+    dallasTemperatureText(scanReading(i), reading, sizeof(reading));
     snprintf(buffer, sizeof(buffer), "<tr><td><code>%s</code></td><td>%s</td><td>%s</td></tr>", id, reading, role);
     append(buffer);
   }
@@ -678,11 +684,15 @@ static void appendDallasRolesSection(char *html, size_t capacity) {
   for (uint8_t r = 0; r < DALLAS_ROLE_COUNT; ++r) {
     dallasTemperatureText(current[r], reading, sizeof(reading));
     snprintf(buffer, sizeof(buffer),
-             "<div class='form-group'%s><label for='%s'>%s thermometer (now %s, %s):</label><select id='%s' name='%s'>"
-             "<option value=''%s>%s</option>",
+             "<div class='form-group'%s><label for='%s'>%s thermometer (now %s, %s):</label>",
              r == 0 ? " style='margin-top:20px'" : "",
-             DALLAS_ROLE_FIELDS[r], DALLAS_ROLE_LABELS[r], reading, source[r], DALLAS_ROLE_FIELDS[r],
-             DALLAS_ROLE_FIELDS[r], dallasRoleAssigned(r) ? "" : " selected", emptyOption[r]);
+             DALLAS_ROLE_FIELDS[r], DALLAS_ROLE_LABELS[r], reading, source[r]);
+    append(buffer);
+    if (r == DALLAS_ROLE_FERMENTER) append("<div style='display:flex;gap:8px;align-items:center'>");
+    snprintf(buffer, sizeof(buffer), "<select id='%s' name='%s'%s><option value=''%s>%s</option>",
+             DALLAS_ROLE_FIELDS[r], DALLAS_ROLE_FIELDS[r],
+             r == DALLAS_ROLE_FERMENTER ? " style='flex:1;min-width:0'" : "",
+             dallasRoleAssigned(r) ? "" : " selected", emptyOption[r]);
     append(buffer);
     // The sensors on the bus, plus the assigned one when it is missing, so
     // saving the page never drops it.
@@ -690,19 +700,58 @@ static void appendDallasRolesSection(char *html, size_t capacity) {
       const uint8_t *address = i < count ? scan[i].address : FMTData.dallasAddress[r];
       if (i == count && (!dallasRoleAssigned(r) || onBus(address))) break;
       formatDallasAddress(address, id, sizeof(id));
-      if (i < count) dallasTemperatureText(scan[i].temperature, reading, sizeof(reading));
+      if (i < count) dallasTemperatureText(scanReading(i), reading, sizeof(reading));
       else snprintf(reading, sizeof(reading), "not found");
       snprintf(buffer, sizeof(buffer), "<option value='%s'%s>%s (%s)</option>", id,
                memcmp(FMTData.dallasAddress[r], address, 8) == 0 ? " selected" : "", id, reading);
       append(buffer);
     }
     append("</select>");
+    if (r == DALLAS_ROLE_FERMENTER)
+      append("<button type='button' class='btn-secondary' style='margin-top:0;white-space:nowrap' "
+             "onclick='identifyThermometer()'>Identify</button></div>");
     if (r == DALLAS_ROLE_FERMENTER && !dallasRoleAssigned(r))
       append("<small><b>No fermenter thermometer: temperature control is idle.</b></small>");
     append("</div>");
   }
   append("<div style='margin-bottom:28px'><button type='button' class='btn-secondary' "
          "onclick='window.location=\"/fmtsettings/dallasscan\"'>Rescan bus</button></div>");
+  // Identify: read-only test in the main loop (handleDallasIdentify); the result comes in a message box.
+  append("<script>function identifyThermometer(){"
+         "const a=document.getElementById('dallasFermenter').value;"
+         "if(!a){alert('Select a thermometer.');return;}"
+         "const fail=e=>alert(typeof e==='string'?e:'Identify failed.');"
+         "let n=0;const poll=()=>fetch('/fmtsettings/dallasidentify').then(async r=>{"
+         "if(r.status==200){alert(await r.text());return;}"
+         "if(++n>20)throw 'No answer from the Povoto.';setTimeout(()=>poll().catch(fail),500);});"
+         "fetch('/fmtsettings/dallasidentify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},"
+         "body:'address='+encodeURIComponent(a)}).then(async r=>{if(!r.ok)throw await r.text();"
+         "setTimeout(()=>poll().catch(fail),300);}).catch(fail);}</script>");
+}
+
+void handleDallasIdentify(AsyncWebServerRequest *request) {
+  if (request->method() == HTTP_GET) {
+    char text[640];
+    if (dallasIdentifyResult(text, sizeof(text))) request->send(200, "text/plain", text);
+    else request->send(202, "text/plain", "pending");
+    return;
+  }
+  uint8_t address[8];
+  if (!request->hasParam("address", true) ||
+      !parseDallasAddress(request->getParam("address", true)->value().c_str(), address) ||
+      dallasAddressEmpty(address)) {
+    request->send(400, "text/plain", "Invalid thermometer.");
+    return;
+  }
+  if (!dallasOnBus(address)) {
+    request->send(400, "text/plain", "Thermometer not found on the bus (Rescan bus).");
+    return;
+  }
+  if (!requestDallasIdentify(address)) {
+    request->send(409, "text/plain", "Another identification is running.");
+    return;
+  }
+  request->send(202, "text/plain", "started");
 }
 
 void handleDallasScan(AsyncWebServerRequest *request) {

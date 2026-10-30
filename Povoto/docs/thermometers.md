@@ -61,6 +61,26 @@ página não apague a atribuição. O mesmo sensor não pode ter dois papéis.
 
 Para identificar um sensor: aqueça-o com a mão e use "Rescan bus".
 
+As leituras da tabela e das opções são ao vivo nos sensores com papel; nos
+outros, são as da última varredura (boot ou "Rescan bus").
+
+**Original ou clone** (botão "Identify", ao lado do seletor do fermentador): roda
+`identifyDallas()` da `IOTK_Dallas` no sensor selecionado, no loop principal
+(`POST /fmtsettings/dallasidentify`, resultado por `GET` na mesma rota, em caixa
+de mensagem). Só comandos documentados (ROM, scratchpad, alimentação), sem
+escrita nem espera de conversão (~10 ms). Critérios de
+[cpetrich/counterfeit_DS18B20](https://github.com/cpetrich/counterfeit_DS18B20)
+(nov/2024): padrão do ROM `28-xx-xx-xx-xx-00-00-xx` (A3: `…-00-00-00-xx`),
+prefixos dos clones e o byte 6 do scratchpad (`0x10 − (byte0 & 0x0F)` no
+original). O original e os clones A3/H só se separam por comandos não
+documentados, que podem danificar o sensor e não são usados (nem a
+`checkupDallas` antiga, que escreve nos registros de trim e bloqueia ~3 s por
+sensor). O offset típico da família a 0 °C é só informativo: não é aplicado.
+Última linha, "Rating": `Original` (A1); `Fair` (clone com offset médio pequeno
+e dispersão comum: A3, B1, B1v2, B2, C, E, F, G, H); `Unreliable` (A2, D1, D2,
+família desconhecida ou ROM de original com scratchpad de clone); `Unknown (try
+again)` quando a leitura do momento não decide.
+
 A varredura roda no loop principal (no boot e pelo botão "Rescan bus"), nunca no
 handler web, para não disputar o OneWire com `processDallas()`. Em modo
 parasita, a varredura no meio de uma conversão pode estragar uma leitura (85 °C

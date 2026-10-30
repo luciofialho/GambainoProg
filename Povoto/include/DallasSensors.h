@@ -32,6 +32,11 @@ size_t dallasFaultStatus(char *out, size_t outSize);
 
 bool dallasOnBus(const uint8_t *address); // found by the last scan
 
+// Read-only identification, genuine or clone (IOTK_Dallas identifyDallas), run in the main
+// loop. The request is refused while another one is pending; the result is text.
+bool requestDallasIdentify(const uint8_t *address);
+bool dallasIdentifyResult(char *out, size_t size); // true once the last request is done
+
 constexpr size_t DALLAS_ADDRESS_TEXT_SIZE = 24; // "XX-XX-XX-XX-XX-XX-XX-XX"
 bool dallasAddressEmpty(const uint8_t *address);
 void formatDallasAddress(const uint8_t *address, char *out, size_t outSize); // XX-...-XX, "" if empty

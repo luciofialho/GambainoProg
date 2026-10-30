@@ -33,6 +33,12 @@ static portMUX_TYPE dallasMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool scanRequested = false;
 static volatile bool rolesChanged = false;
 
+// Identification (IOTK_Dallas identifyDallas): requested by the page, run in the main loop.
+enum : uint8_t { IDENTIFY_IDLE, IDENTIFY_REQUESTED, IDENTIFY_READY };
+static volatile uint8_t identifyState = IDENTIFY_IDLE;
+static uint8_t identifyAddress[8];
+static char identifyText[640];
+
 static bool validReading(float t) {
   return isfinite(t) && t != DEVICE_DISCONNECTED_C && t != 85.0f && t > -55.0f && t < 125.0f;
 }
@@ -160,6 +166,43 @@ void applyDallasRoles() {
   rolesChanged = true;
 }
 
+bool requestDallasIdentify(const uint8_t *address) {
+  bool accepted = false;
+  portENTER_CRITICAL(&dallasMux);
+  if (identifyState != IDENTIFY_REQUESTED) {
+    memcpy(identifyAddress, address, 8);
+    identifyState = IDENTIFY_REQUESTED;
+    accepted = true;
+  }
+  portEXIT_CRITICAL(&dallasMux);
+  return accepted;
+}
+
+bool dallasIdentifyResult(char *out, size_t size) {
+  bool ready = false;
+  portENTER_CRITICAL(&dallasMux);
+  if (identifyState == IDENTIFY_READY) {
+    strlcpy(out, identifyText, size);
+    ready = true;
+  }
+  portEXIT_CRITICAL(&dallasMux);
+  return ready;
+}
+
+static void identifyProcess() {
+  if (identifyState != IDENTIFY_REQUESTED) return;
+  uint8_t address[8];
+  portENTER_CRITICAL(&dallasMux);
+  memcpy(address, identifyAddress, 8);
+  portEXIT_CRITICAL(&dallasMux);
+  const String text = identifyDallas(&oneWire, address);
+  Serial.printf("[DALLAS] identify:\n%s\n", text.c_str());
+  portENTER_CRITICAL(&dallasMux);
+  strlcpy(identifyText, text.c_str(), sizeof(identifyText));
+  identifyState = IDENTIFY_READY;
+  portEXIT_CRITICAL(&dallasMux);
+}
+
 // Fermenter thermometer faults (85 = power-on value, -127 = no answer). The
 // control and the alarm already tolerate them (TermperatureControl.cpp); this
 // counts them, records what the sensor and the bus looked like and, after a few
@@ -271,6 +314,7 @@ void dallasSensorsProcess() {
     rolesChanged = false;
     loadSlots();
   }
+  identifyProcess();
   const unsigned long now = millis();
   fermenterFaultProcess(now);
   for (uint8_t role = DALLAS_ROLE_ENVIRONMENT; role < DALLAS_ROLE_COUNT; ++role) {

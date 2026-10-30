@@ -19,6 +19,7 @@ void handleFMTDataUpdate(AsyncWebServerRequest *request);
 void handleFMTDataSave(AsyncWebServerRequest *request);
 void handleFMTDataLoad(AsyncWebServerRequest *request);
 void handleDallasScan(AsyncWebServerRequest *request);
+void handleDallasIdentify(AsyncWebServerRequest *request); // GET result, POST address= start
 
 void handleCalibrationDataPage(AsyncWebServerRequest *request);
 void handleCalibrationCurrentRefresh(AsyncWebServerRequest *request);
