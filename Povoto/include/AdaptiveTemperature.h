@@ -227,15 +227,15 @@ class Controller {
 
   float onThreshold(float legacyUpper, float legacyLower) const {
     if (!active()) return legacyUpper;
-    const float rise = riseSamples_ >= 3 && risePositive_ >= 2 ? rise_ : 0;
     // Never postpone a legacy start, and keep two thermometer steps of separation.
     return fminf(legacyUpper, fmaxf(legacyLower + 2 * Quantum,
-                                 target_ + center_ + Band - rise));
+                                 target_ + centerShift(legacyUpper, legacyLower) + Band - appliedRise()));
   }
   float offThreshold(float legacyLower, float legacyUpper) const {
     if (!active()) return legacyLower;
     const float upper = onThreshold(legacyUpper, legacyLower) - 2 * Quantum;
-    return fmaxf(legacyLower, fminf(upper, target_ + center_ - Band + drop_));
+    return fmaxf(legacyLower, fminf(upper,
+        target_ + centerShift(legacyUpper, legacyLower) - Band + drop_));
   }
   void coolingStopped(uint32_t now, bool anticipated) {
     if ((!active() || !ready_) && !anticipated) return;
@@ -330,6 +330,13 @@ class Controller {
     const float partial = offTemperature_ - valley_;
     if (coast_ && now - offSince_ <= 15 * Minute && partial > drop_) learnDrop(partial);
     coast_ = false;
+  }
+  float appliedRise() const { return riseSamples_ >= 3 && risePositive_ >= 2 ? rise_ : 0; }
+  // The center moves both thresholds together: where one would cross its
+  // legacy limit the shift stops, so the center never narrows the band.
+  float centerShift(float legacyUpper, float legacyLower) const {
+    if (center_ > 0) return fminf(center_, fmaxf(0, legacyUpper - (target_ + Band - appliedRise())));
+    return fmaxf(center_, fminf(0, legacyLower - (target_ - Band + drop_)));
   }
   // Median of the last 15 s: a single reading may sit on a flicker step.
   float anchor(uint32_t now, float temperature) const {

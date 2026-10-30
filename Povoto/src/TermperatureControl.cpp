@@ -437,7 +437,9 @@ void temperatureControl() {
     interruptedHeating = false;
   }
   else {
-    float minTarget = SetPointData.setPointTemp > 6 ? SetPointData.setPointTemp - FMTOFFSET : SetPointData.setPointTemp;
+    // Symmetric band at every target (it used to cut at the target up to 6 C,
+    // a rough allowance for the inertia the adaptive control now learns).
+    float minTarget = SetPointData.setPointTemp - FMTOFFSET;
     float maxTarget = SetPointData.setPointTemp + FMTOFFSET;
     if ((mode==FMTCHILL) && millis()-lastModeChange > 5*60000L && ControlData.temperature > 8) /*** constantes ****/
       minTarget += 0.1; // reduce histeresis 
@@ -457,27 +459,29 @@ void temperatureControl() {
     lastLegacyOn = maxTarget; lastLegacyOff = minTarget;
     switch (mode) {
       case FMTIDLE: {
-        // A paused cooling resumes one thermometer step above the cut in use:
-        // at the cut itself, one-step flicker made a relay blip.
+        // A paused cooling resumes only above the middle of the band in use: a
+        // temperature already settled near the cut waits for a normal start
+        // (no relay blip from one-step flicker, no start just to reach the cut).
         if (ControlData.temperature > adaptiveUpper  ||
-            (ControlData.temperature > adaptiveLower + AdaptiveTemperature::Controller::Quantum && interruptedCooling)) {
+            (ControlData.temperature > 0.5f * (adaptiveUpper + adaptiveLower) && interruptedCooling)) {
           if (!millisOverflowWindow && MILLISPAST(nextModeChange)) {
             newMode = FMTCHILL;
           }
         }
         // Avoid switching rapidly from cooling to heating: after a short idle
-        // period require a 3*OFFSET drop. Relax this linearly to OFFSET over
-        // twenty minutes of idle time.
+        // period require a 3*OFFSET drop. Relax this linearly to 2*OFFSET over
+        // twenty minutes of idle time: the valley after a cut at target-OFFSET
+        // goes below target-OFFSET.
         constexpr unsigned long shortIdleMs = 5UL * 60000UL;
         constexpr unsigned long longIdleMs = 20UL * 60000UL;
         const unsigned long idleElapsedMs = millis() - lastModeChange;
-        float heatRestartAlpha = 1.0f;
+        float heatRestartAlpha = 2.0f;
         if (idleElapsedMs <= shortIdleMs) {
           heatRestartAlpha = 3.0f;
         } else if (idleElapsedMs < longIdleMs) {
           const float progress = float(idleElapsedMs - shortIdleMs) /
               float(longIdleMs - shortIdleMs);
-          heatRestartAlpha = 3.0f - 2.0f * progress;
+          heatRestartAlpha = 3.0f - progress;
         }
         const float heatRestartThreshold = SetPointData.setPointTemp -
             heatRestartAlpha * FMTOFFSET;

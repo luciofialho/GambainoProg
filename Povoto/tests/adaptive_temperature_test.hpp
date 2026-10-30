@@ -267,5 +267,20 @@ int main() {
     r.hold(60, 13); r.ramp(120, 12.9f); r.hold(60, 12.9f); r.ramp(120, 13.1f);
     assert(r.c.dropSamples() == 0 && r.c.riseSamples() == 0);
   }
+  {
+    // The center never narrows the band where a legacy limit stops one side.
+    Learned v; v.drop = .05f; v.dropSamples = 3; v.regulated = 1;
+    for (float center : {-.1f, .1f}) {
+      v.center = center;
+      Controller c; assert(c.restore(v, 1000, 6, 6, Idle));
+      // Field 29/10 (cut at the target): the start may not drop alone.
+      const float on = c.onThreshold(6.3f, 6.0f), off = c.offThreshold(6.0f, 6.3f);
+      assert(fabsf(on - 6.3f) < 1e-5f && fabsf(off - 6.0f) < 1e-5f);
+      // Symmetric band: the shift goes as far as both sides can follow.
+      const float on2 = c.onThreshold(6.3f, 5.7f), off2 = c.offThreshold(5.7f, 6.3f);
+      if (center < 0) assert(fabsf(on2 - 6.25f) < 1e-5f && fabsf(off2 - 5.7f) < 1e-5f);
+      else assert(fabsf(on2 - 6.3f) < 1e-5f && fabsf(off2 - 5.75f) < 1e-5f);
+    }
+  }
   puts("Adaptive temperature: cutoffs, learning, noise, state changes, recovery and rollover passed.");
 }

@@ -21,15 +21,25 @@ limitadas, em cada chamada, pelos limiares do controle original:
 
 - O limiar de acionamento nunca fica acima do original. Permanece o descanso
   mínimo, inclusive nas retomadas de `CHILL (paused)`.
-- Uma pausa (`CHILL (paused)`) só retoma o frio com a temperatura pelo menos um
-  degrau acima do corte em uso, com ou sem o adaptativo. Antes retomava acima do
-  corte original e desligava ao chegar nele: a oscilação de um degrau do Dallas
-  ligava o relé por cerca de 1 s (log 999, 29/10/2026, 17:44). Sem retomada, o
-  frio volta pelo limiar normal de acionamento.
+- Uma pausa (`CHILL (paused)`) só retoma o frio acima do meio da faixa em uso,
+  `(partida + corte) / 2`, com ou sem o adaptativo (na regra original, o próprio
+  alvo). Antes retomava logo acima do corte: a oscilação de um degrau do Dallas
+  ligava o relé por cerca de 1 s (log 999, 29/10/2026, 17:44), e uma temperatura
+  já assentada perto do corte gastava uma partida só para chegar nele (21:17, vale
+  de 5,88 °C). Sem retomada, o frio volta pelo limiar normal de acionamento.
 - O limiar de desligamento nunca fica abaixo do original. Inclui a alteração
-  original do limiar depois de cinco minutos ligado e os limites especiais de
-  temperatura baixa. Qualquer corte por temperatura que o controle anterior
-  faria continua acontecendo. O prazo máximo ligado permanece o mesmo.
+  original do limiar depois de cinco minutos ligado. Qualquer corte por
+  temperatura que o controle anterior faria continua acontecendo. O prazo máximo
+  ligado permanece o mesmo.
+- A regra original corta em `alvo − FMTOFFSET` para qualquer alvo. Até 6 °C ela
+  cortava no próprio alvo (faixa de 6,0 a 6,3 com alvo de 6), uma compensação
+  grosseira da inércia que o adaptativo aprende como queda. Sem o adaptativo, ou
+  antes de aprender a queda, o vale em alvos baixos fica mais fundo que antes
+  (cerca de alvo − 0,45 com a queda de 0,144 °C medida no log 999).
+- A correção do centro desloca os dois limiares juntos. Onde um deles chegaria
+  ao limite original, o deslocamento para ali: o centro nunca estreita a faixa.
+  Sem isso, no log 999 (corte travado em 6,0) a média acima do alvo baixava só a
+  partida, e a faixa encolheria até 0,125 °C, com mais partidas.
 - Existem pelo menos dois degraus de termômetro (0,125 °C) entre os limiares
   adaptativos; se a regra original não permite antecipar, prevalece a original.
 - A faixa de ±0,3 °C é uma referência de regulação, não uma garantia de extremos.
@@ -153,12 +163,19 @@ conforme os critérios de persistência abaixo.
 
 ## Evitar a alternância frio/calor
 
+A regra original só religa o aquecedor abaixo de `alvo − α × FMTOFFSET`, com α
+de 3 nos primeiros 5 min sem frio, caindo linearmente até 2 aos 20 min (antes
+ia até 1). Com o corte em `alvo − FMTOFFSET` em qualquer alvo, o vale passa de
+`alvo − FMTOFFSET`; com α = 1 o aquecedor ligaria depois de quase todo ciclo.
+
 Depois de desligar o frio, além da regra original de descanso e tolerância do
 aquecedor, aplica-se uma espera de recuperação de no mínimo 20 min. Ela pode
 usar o tempo aprendido da recuperação mais dois minutos, limitada a uma hora.
 Uma observação de vale ainda em andamento pode estender a espera até 30 min.
 Uma tendência positiva confirmada, a até 0,6 °C abaixo do alvo, permite aguardar
-a recuperação natural até o limite de uma hora.
+a recuperação natural até o limite de uma hora. Com o piso de α = 2 da regra
+original, o aquecedor nunca é pedido acima de alvo − 0,6 °C, e essa condição
+deixou de atuar; fica no código como proteção.
 
 Um desvio maior que 3 × FMTOFFSET (0,9 °C) abaixo do alvo libera essa espera
 adaptativa (o limite de 0,6 °C acima é 2 × FMTOFFSET); as
@@ -269,7 +286,7 @@ configurada para o log; não é um registro de cada transição do relé.
 | TempDropSamples / TempRiseSamples | Contagem das atualizações do aprendizado de queda/subida; zero se inativo |
 
 `TempChillOn` é o limiar para novas demandas. Retomadas de `CHILL (paused)`
-usam o descanso da regra original e exigem um degrau acima de `TempChillOff`. Os limiares
+usam o descanso da regra original e exigem passar do meio entre `TempChillOn` e `TempChillOff`. Os limiares
 são os avaliados pelo controle automático, mesmo quando um override posterior
 força a saída; nesse caso o adaptativo fica suspenso (`paused`) e os pares de
 limiares coincidem.
