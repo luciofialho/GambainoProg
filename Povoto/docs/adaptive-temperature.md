@@ -276,26 +276,27 @@ configurada para o log; não é um registro de cada transição do relé.
 
 | Coluna | Significado |
 |---|---|
-| TempAdaptiveState | `disabled`, `debug`, `paused` (falha do sensor de 5 s ou mais, ou override; estimativas mantidas), `waiting`, `learning` ou `regulating` |
-| TempAdaptiveDrop / TempAdaptiveRise | Estimativas aprendidas em °C; vazio antes da primeira observação ou sem atuação adaptativa |
-| TempAdaptiveCenter | Correção atual do centro em °C; vazio se o recurso não está apto |
-| TempTrend | Velocidade em °C/min, positiva aquecendo e negativa resfriando; vazia sem tendência confirmada |
-| TempChillOn / TempChillOff | Limiares de acionamento e corte utilizados na última decisão, em °C |
-| TempLegacyOn / TempLegacyOff | Limiares que a regra original usaria naquela mesma decisão, em °C |
-| TempHeatBlocked | 1 quando o aquecimento seria permitido pelos critérios originais, mas foi bloqueado pela recuperação adaptativa; 0 nos demais casos |
-| TempDropSamples / TempRiseSamples | Contagem das atualizações do aprendizado de queda/subida; zero se inativo |
+| HystState | `disabled`, `debug`, `paused` (falha do sensor de 5 s ou mais, ou override; estimativas mantidas), `waiting`, `learning` ou `regulating`; acrescido de `, heat blocked` quando o aquecimento seria permitido pelos critérios originais, mas foi bloqueado pela recuperação adaptativa |
+| HystDrop / HystRise | Estimativas aprendidas em °C; vazio antes da primeira observação ou sem atuação adaptativa |
+| HystCenter | Correção atual do centro em °C; vazio se o recurso não está apto |
+| HystChillOn / HystChillOff | Limiares de acionamento e corte utilizados na última decisão, em °C |
+| HystLegacyOn / HystLegacyOff | Limiares que a regra original usaria naquela mesma decisão, em °C |
+| HystDropSamples / HystRiseSamples | Contagem das atualizações do aprendizado de queda/subida; zero se inativo |
+| DallasFaults | Falhas do termômetro do fermentador desde o boot (as mesmas de `/getstatus`); um degrau localiza a falha no tempo |
 
-`TempChillOn` é o limiar para novas demandas. Retomadas de `CHILL (paused)`
-usam o descanso da regra original e exigem passar do meio entre `TempChillOn` e `TempChillOff`. Os limiares
+A tendência (°C/min) não vai ao log; aparece em `/temperaturestatus`.
+
+`HystChillOn` é o limiar para novas demandas. Retomadas de `CHILL (paused)`
+usam o descanso da regra original e exigem passar do meio entre `HystChillOn` e `HystChillOff`. Os limiares
 são os avaliados pelo controle automático, mesmo quando um override posterior
 força a saída; nesse caso o adaptativo fica suspenso (`paused`) e os pares de
 limiares coincidem.
 
-`TempAdaptiveRise` mostra a estimativa, que ainda pode estar aguardando a
+`HystRise` mostra a estimativa, que ainda pode estar aguardando a
 confirmação de repetição para antecipar a partida. Os limiares mostram a ação
 efetiva e permitem essa distinção. O corte é sempre maior ou igual ao corte
 original, e o limiar de partida nunca é superior ao original. Com a opção
-desabilitada, os pares de limiares coincidem e `TempHeatBlocked` é zero.
+desabilitada, os pares de limiares coincidem e não há `heat blocked`.
 Temperatura/alvo inválidos deixam os limiares vazios, em vez de reutilizar uma
 decisão anterior. Essas comparações não reconstroem a temperatura que ocorreria
 com comandos diferentes, nem garantem menor tempo total ligado.

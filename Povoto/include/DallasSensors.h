@@ -29,6 +29,7 @@ float dallasRoleTemperature(uint8_t role);
 // Fermenter thermometer faults for /getstatus: count, last and longest, and
 // what the last retry saw (scratchpad, presence, VDD). Returns the length written.
 size_t dallasFaultStatus(char *out, size_t outSize);
+uint32_t dallasFaultCount(); // fermenter thermometer faults since boot (Cold log)
 
 bool dallasOnBus(const uint8_t *address); // found by the last scan
 

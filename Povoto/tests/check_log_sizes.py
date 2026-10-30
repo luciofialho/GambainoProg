@@ -16,7 +16,7 @@ src = (root / "src/datalog.cpp").read_text(encoding="utf-8").replace("\r\n", "\n
 # Longest possible text of the string-valued arguments (checked in the sources).
 STRING_MAX = {
     "getTemperatureModeLabel()": 14,              # "CHILL (paused)"
-    "tempControl.state": 10,                     # "regulating"
+    "tempControl.state": 24,                     # "regulating, heat blocked"
     "taskWindowTypeToText(taskWindowType)": 15,   # "Dynamic Hopping"
     "getTempStateLabel()": 15,                    # "CHANGING_DIRECT"
     "tempStableSinceText": 19,                    # ISO local time
@@ -44,7 +44,7 @@ STRING_MAX = {
 }
 UNSIGNED_HINTS = ("Millis", "millis()", "reliefNumber",
                   "totalReliefCount", "previousReliefNumber", "valveOpened",
-                  "polytropicSourceReliefNumber")
+                  "polytropicSourceReliefNumber", "dallasFaultCount")
 INT_WIDTH = 11          # int / long with sign
 ULONG_WIDTH = 10        # unsigned long
 FLOAT_INT_WIDTH = 6     # sign + 5 integer digits, generous for every logged float

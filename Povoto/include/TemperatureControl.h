@@ -17,10 +17,10 @@ String describeFermenterThermometer();  // several lines, for the alarm e-mail
 void resetChillHeatCycle();
 void getAdaptiveTemperatureStatus(char *out, size_t size);
 struct TemperatureControlLogData {
-  const char *state;
-  float drop, rise, center, trend;
+  const char *state; // ", heat blocked" appended when the recovery wait vetoed heating
+  float drop, rise, center;
   float chillOn, chillOff, legacyOn, legacyOff;
-  int heatBlocked, dropSamples, riseSamples;
+  int dropSamples, riseSamples;
 };
 TemperatureControlLogData getTemperatureControlLogData();
 char *getTemperatureModeLabel();

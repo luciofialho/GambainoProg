@@ -12,6 +12,7 @@
 #include <IOTK_NTP.h>
 #include <WiFi.h>
 #include "AtmosphericPressure.h"
+#include "DallasSensors.h"
 
 #define BREWFATHER_SEND_INTERVAL_MS 600000UL  // 10 minutos
 #define BREWFATHER_RETRY_INTERVAL_MS 30000UL  // 15 segundos entre tentativas
@@ -305,18 +306,17 @@ void doDataLog() {
     GLogAddData("gCO2Source"); // "calculated", "held" (after a reboot) or "transition"
     GLogAddData("GasCO2Rate"); // gas-phase g/L/d of the dissolved-CO2 state (empty = no decision)
     GLogAddData("HeadspaceTemperature");     // headspace Dallas (empty: none or no reading)
-    GLogAddData("TempAdaptiveState");
-    GLogAddData("TempAdaptiveDrop");
-    GLogAddData("TempAdaptiveRise");
-    GLogAddData("TempAdaptiveCenter");
-    GLogAddData("TempTrend");
-    GLogAddData("TempChillOn");
-    GLogAddData("TempChillOff");
-    GLogAddData("TempLegacyOn");
-    GLogAddData("TempLegacyOff");
-    GLogAddData("TempHeatBlocked");
-    GLogAddData("TempDropSamples");
-    GLogAddData("TempRiseSamples");
+    GLogAddData("HystState");      // adaptive hysteresis (docs/adaptive-temperature.md)
+    GLogAddData("HystDrop");
+    GLogAddData("HystRise");
+    GLogAddData("HystCenter");
+    GLogAddData("HystChillOn");
+    GLogAddData("HystChillOff");
+    GLogAddData("HystLegacyOn");
+    GLogAddData("HystLegacyOff");
+    GLogAddData("HystDropSamples");
+    GLogAddData("HystRiseSamples");
+    GLogAddData("DallasFaults");   // fermenter thermometer faults since boot
 
     headerWritten = sendLogHeader("Cold", headerAttempts);
   }
@@ -375,14 +375,13 @@ void doDataLog() {
     GLogAddData(tempControl.drop, 3);
     GLogAddData(tempControl.rise, 3);
     GLogAddData(tempControl.center, 3);
-    GLogAddData(tempControl.trend, 4);
     GLogAddData(tempControl.chillOn, 3);
     GLogAddData(tempControl.chillOff, 3);
     GLogAddData(tempControl.legacyOn, 3);
     GLogAddData(tempControl.legacyOff, 3);
-    GLogAddData(tempControl.heatBlocked);
     GLogAddData(tempControl.dropSamples);
     GLogAddData(tempControl.riseSamples);
+    GLogAddData((unsigned long)dallasFaultCount());
     GLogSend();
     if (SetPointData.mode == MODE_CONDITIONING) conditioningFinalColdPending = false;
   }

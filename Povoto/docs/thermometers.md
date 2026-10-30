@@ -102,6 +102,8 @@ controle segura a última leitura boa por 60 s e o alarme vem aos 2 min
   (`readPowerSupply`: sensor vivendo da linha de dados). Reescreve a resolução
   de 12 bits se o sensor a perdeu. Scratchpad `50 05 ...` = o sensor reiniciou
   (VDD caiu); `FF 07 ...` = conversão falhou; sem presença = barramento ou fio.
+- Log Cold, coluna `DallasFaults`: a mesma contagem desde o boot, para localizar
+  as falhas no tempo.
 - `/getstatus`: "Dallas fermenter faults: ..." e a "last diagnosis"; serial:
   `[DALLAS] fermenter thermometer invalid ...` e `... back after N ms`.
 - `/getstatus`, "Loop: ...": a maior passada do `loop()` desde o boot e quantas

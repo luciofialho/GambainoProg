@@ -632,16 +632,18 @@ TemperatureControlLogData getTemperatureControlLogData() {
   const bool enabled = FMTData.adaptiveTemperature;
   const bool debug = debugging || debugTemperatureOverride;
   const bool active = enabled && !debug && adaptiveTemperature.active();
+  const char *state = !enabled ? "disabled" : debug ? "debug" :
+      adaptiveTemperature.paused() ? "paused" : !active ? "waiting" :
+      adaptiveTemperature.learning() ? "learning" : "regulating";
+  static char stateText[32]; // the Cold log is the only caller
+  snprintf(stateText, sizeof(stateText), "%s%s", state,
+           enabled && !debug && lastHeatBlocked ? ", heat blocked" : "");
   return {
-    !enabled ? "disabled" : debug ? "debug" : adaptiveTemperature.paused() ? "paused" :
-        !active ? "waiting" :
-        adaptiveTemperature.learning() ? "learning" : "regulating",
+    stateText,
     active && adaptiveTemperature.dropSamples() ? adaptiveTemperature.drop() : NAN,
     active && adaptiveTemperature.riseSamples() ? adaptiveTemperature.rise() : NAN,
     active ? adaptiveTemperature.center() : NAN,
-    active && adaptiveTemperature.trendKnown() ? adaptiveTemperature.velocity() : NAN,
     lastChillOn, lastChillOff, lastLegacyOn, lastLegacyOff,
-    int(enabled && !debug && lastHeatBlocked),
     active ? int(adaptiveTemperature.dropSamples()) : 0,
     active ? int(adaptiveTemperature.riseSamples()) : 0
   };

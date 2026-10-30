@@ -283,6 +283,10 @@ static void fermenterFaultProcess(unsigned long now) {
     diagnoseFermenterThermometer(now);
 }
 
+uint32_t dallasFaultCount() {
+  return fault.events;
+}
+
 size_t dallasFaultStatus(char *out, size_t outSize) {
   char when[20] = "";
   if (fault.startEpoch) formatLocalEpochISO(fault.startEpoch, when, sizeof(when));
