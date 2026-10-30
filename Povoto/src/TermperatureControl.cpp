@@ -142,22 +142,17 @@ char *getTemperatureModeLabel() {
 }
 
 
-// Quadratic interpolation in log(T), through 20, 10 and 0.5 C.
+// Piecewise linear interpolation in T, through 20, 10 and 0.5 C.
 // The displayed 0 C row is anchored at 0.5 C for a continuous lower clamp.
+// Each segment stays between its two table values (a quadratic in log(T)
+// through the three points dipped below the 0.5 C values between 0.5 and 2 C).
 static float coolingCycleMinutes(float temperature, float at20, float at10, float at0) {
   if (!isfinite(temperature) || temperature <= 0.5f) return at0;
   if (temperature >= 20.0f) return at20;
-  const double x = log(double(temperature));
-  const double x0 = log(0.5);
-  const double x10 = log(10.0);
-  const double x20 = log(20.0);
-  const double minutes =
-    at0 * (x - x10) * (x - x20) / ((x0 - x10) * (x0 - x20)) +
-    at10 * (x - x0) * (x - x20) / ((x10 - x0) * (x10 - x20)) +
-    at20 * (x - x0) * (x - x10) / ((x20 - x0) * (x20 - x10));
-  // Arbitrary table values can overshoot between anchors. Keep durations
-  // positive and within the same range accepted by the settings page.
-  return float(fmax(0.01, fmin(1440.0, minutes)));
+  const float minutes = temperature < 10.0f
+    ? at0 + (at10 - at0) * (temperature - 0.5f) / 9.5f
+    : at10 + (at20 - at10) * (temperature - 10.0f) / 10.0f;
+  return fmaxf(0.01f, fminf(1440.0f, minutes));
 }
 
 static unsigned long slowTargetIncrementIntervalMs(float speedPerDay, float increment) {
@@ -501,7 +496,10 @@ void temperatureControl() {
           newMode = FMTIDLE;
           interruptedCooling = false;
         }
-        else if ((!millisOverflowWindow) && (MILLISPAST(nextModeChange))) {
+        // On time recalculated at the current temperature: a run that cools
+        // into the colder rows ends with their shorter limit.
+        else if (millis() - lastModeChange >=
+                 (unsigned long)fermenterOnOffCycle(ControlData.temperature, FMTCHILL)) {
           newMode = FMTIDLE;
           interruptedCooling = true;
         }

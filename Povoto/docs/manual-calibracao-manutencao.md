@@ -469,7 +469,7 @@ que define o valor.
 | Parâmetro | O que representa | Origem |
 |---|---|---|
 | Thermometers: fermentador, ambiente, headspace | Qual sonda Dallas tem cada papel; a do headspace é opcional | "Rescan bus" e atribuição; intercalibração das sondas (P2) |
-| Cooling cycle: tempo ligado e de descanso em 20, 10 e 0 °C | Cadência do chiller conforme a temperatura | Ajustado ao equipamento e à instalação |
+| Cooling cycle: tempo ligado e de descanso em 20, 10 e 0 °C | Cadência do chiller conforme a temperatura: interpolação linear entre os pontos (0 °C ancorado em 0,5 °C), constante fora deles; o tempo ligado é recalculado durante a rodada com a temperatura atual, o descanso é calculado no fim dela | Ajustado ao equipamento e à instalação |
 | Adaptive hysteresis control | Antecipa acionamento/corte do frio em °C, respeitando cortes e tempos originais; reaprende a cada alvo; diagnóstico `/temperaturestatus` | Opcional, desabilitado por padrão; [controle adaptativo](adaptive-temperature.md) |
 | Heating cycle: habilitar, tempo ligado e de descanso | Cadência do aquecedor | Ajustado ao equipamento e à instalação |
 
