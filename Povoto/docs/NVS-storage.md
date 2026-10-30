@@ -63,7 +63,9 @@ FMTData.dallasAddress holds the Dallas ROM address of each thermometer role,
 one 8-byte blob per role: `dallasFerm` (fermenter), `dallasEnv` (environment),
 `dallasHeadspace` (headspace); zeros = not assigned (`dallasExpTank` is kept, unused). A missing key or a
 different size reads as not assigned, so roles can be added or retired without
-touching the others. See docs/thermometers.md.
+touching the others. FMTData.fermenterThermometerOffset (key `fermOffset`,
+float, -3 to 3 C, missing or invalid = 0) is added to the fermenter reading and
+zeroed when its ROM changes. See docs/thermometers.md.
 CountersData.co2CorrectionDebt (key `co2Debt`, double) keeps the debt of the
 produced-CO2 integral across reboots; see docs/gco2-rate.md.
 CountersData.co2TransStart / co2TransDir / co2TransHenryRef / co2TransRate /

@@ -5,6 +5,7 @@
 
 #include "PovotoData.h"
 #include "DallasSensors.h"
+#include "TemperatureLearning.h"
 
 static void appendNumber(String &json, const char *name, double value,
                          uint8_t decimals, bool isLast = false) {
@@ -92,6 +93,7 @@ String savePovotoSettingsBackup() {
   }
   for (uint8_t role = 0; role < DALLAS_ROLE_COUNT; ++role)
     appendDallasAddress(json, DALLAS_BACKUP_KEYS[role], FMTData.dallasAddress[role]);
+  appendNumber(json, "fermenterThermometerOffset", FMTData.fermenterThermometerOffset, 2);
   appendNumber(json, "screensaverTime", UserConfigurationData.screensaverTime, 0);
   appendNumber(json, "keypadPin", UserConfigurationData.keypadPin, 0);
   appendNumber(json, "displayBrightness", UserConfigurationData.displayBrightness, 0);
@@ -287,6 +289,13 @@ bool loadPovotoSettingsBackup(const String &settings) {
     if (!readDallasAddress(json, DALLAS_BACKUP_KEYS[role], loadedFmt.dallasAddress[role])) return false;
   }
   if (!dallasRolesDistinct(loadedFmt.dallasAddress)) return false;
+  // The offset belongs to the sensor: another ROM without an offset in the file starts at zero.
+  if (memcmp(loadedFmt.dallasAddress[DALLAS_ROLE_FERMENTER], FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], 8) != 0)
+    loadedFmt.fermenterThermometerOffset = 0.0f;
+  READ_BACKUP_FLOAT("fermenterThermometerOffset", loadedFmt.fermenterThermometerOffset);
+  if (!isValidThermometerOffset(loadedFmt.fermenterThermometerOffset)) return false;
+  const bool fermenterOffsetChanged =
+      loadedFmt.fermenterThermometerOffset != FMTData.fermenterThermometerOffset;
 
 #undef READ_BACKUP_FLOAT
 #undef READ_BACKUP_INT
@@ -297,5 +306,6 @@ bool loadPovotoSettingsBackup(const String &settings) {
   UserConfigurationData = loadedUser;
   updatePatmFromFMTAltitude();
   applyDallasRoles();
+  if (fermenterOffsetChanged) invalidateTemperatureLearning();
   return writeFMTDataToNIV() && writeUserConfigurationDataToNIV();
 }

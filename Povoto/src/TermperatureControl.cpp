@@ -271,11 +271,11 @@ String describeFermenterThermometer() {
   formatDallasAddress(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], id, sizeof(id));
   char text[256];
   snprintf(text, sizeof(text),
-           "Fermenter thermometer: %s%s\nDallas reading: %.2f C\nConsidered temperature: %.2f C (target %.2f C)\n"
+           "Fermenter thermometer: %s%s\nDallas reading: %.2f C (offset %+.2f C)\nConsidered temperature: %.2f C (target %.2f C)\n"
            "Temperature control: idle while the thermometer is missing\n",
            id[0] ? id : "NOT ASSIGNED",
            id[0] && !dallasOnBus(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]) ? " (not found in last scan)" : "",
-           dallasTemperature, ControlData.temperature, SetPointData.setPointTemp);
+           dallasTemperature, FMTData.fermenterThermometerOffset, ControlData.temperature, SetPointData.setPointTemp);
   return String(text);
 }
 
@@ -338,7 +338,7 @@ void temperatureControl() {
   }
   else {
     if (!debugTemperatureOverride)
-      ControlData.temperature = dallasTemperature;
+      ControlData.temperature = dallasTemperature + FMTData.fermenterThermometerOffset;
     lastNoTemp = 0;
   }
 
@@ -699,10 +699,10 @@ char *getTemperatureControlStatus(char *st) {
       : "non-parasitic";
 
   char buf[2048];  
-    sprintf(buf, "<br>-------TEMPERATURE CONTROL<br>Dallas sensor: %s<br>Dallas power mode: %s<br>Temperature: %.2f C<br>Environment Temp: %.2f C (%s)<br>Target temp: %.2f C<br>Mode: %s<br>Chill: %s<br>Interrupted cooling: %s<br>Heat: %s<br>Interrupted heating: %s<br>Total chill time: %ld s<br>Total heat time: %ld s<br>",
+    sprintf(buf, "<br>-------TEMPERATURE CONTROL<br>Dallas sensor: %s<br>Dallas power mode: %s<br>Temperature: %.2f C (offset %+.2f C)<br>Environment Temp: %.2f C (%s)<br>Target temp: %.2f C<br>Mode: %s<br>Chill: %s<br>Interrupted cooling: %s<br>Heat: %s<br>Interrupted heating: %s<br>Total chill time: %ld s<br>Total heat time: %ld s<br>",
           (dallasTemperature == NOTaTEMP || dallasTemperature == 85) ? "NOT DETECTED" : "OK",
           dallasPowerMode,
-          ControlData.temperature,
+          ControlData.temperature, FMTData.fermenterThermometerOffset,
           environmentTemp, environmentTempSource(),
           SetPointData.setPointTemp,
           getTemperatureModeLabel(),

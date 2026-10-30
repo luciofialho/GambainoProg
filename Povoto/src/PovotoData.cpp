@@ -40,7 +40,8 @@ FMTData_t FMTData = {
   .adaptiveTemperature = false,
   .heater = {true, 0.5f, 2.0f},
   .coolingCycle = {{30.0f, 15.0f}, {20.0f, 10.0f}, {5.0f, 8.0f}},
-  .dallasAddress = {}
+  .dallasAddress = {},
+  .fermenterThermometerOffset = 0.0f
 };
 
 UserConfigurationData_t UserConfigurationData = {120, 6350, 10, 10};
@@ -206,6 +207,9 @@ bool readFMTDataFromEEPROM() {
     store.getBytes("dallasEnv", FMTData.dallasAddress[DALLAS_ROLE_ENVIRONMENT], 8);
   if (store.getBytesLength("dallasHeadspace") == 8)
     store.getBytes("dallasHeadspace", FMTData.dallasAddress[DALLAS_ROLE_HEADSPACE], 8);
+  FMTData.fermenterThermometerOffset = store.getFloat("fermOffset", defaultFMTData.fermenterThermometerOffset);
+  if (!isValidThermometerOffset(FMTData.fermenterThermometerOffset))
+    FMTData.fermenterThermometerOffset = defaultFMTData.fermenterThermometerOffset;
   store.end();
   return true;
 }
@@ -235,6 +239,8 @@ bool writeFMTDataToNIV() {
   saved = (store.putBytes("dallasFerm", FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], 8) == 8) && saved;
   saved = (store.putBytes("dallasEnv", FMTData.dallasAddress[DALLAS_ROLE_ENVIRONMENT], 8) == 8) && saved;
   saved = (store.putBytes("dallasHeadspace", FMTData.dallasAddress[DALLAS_ROLE_HEADSPACE], 8) == 8) && saved;
+  saved = (store.putFloat("fermOffset", FMTData.fermenterThermometerOffset) ==
+           sizeof(FMTData.fermenterThermometerOffset)) && saved;
   saved = (store.putFloat("p0Current", FMTData.pressure0Current) == sizeof(FMTData.pressure0Current)) && saved;
   saved = (store.putFloat("p1Bar", FMTData.pressure1Bar) == sizeof(FMTData.pressure1Bar)) && saved;
   saved = (store.putFloat("p1Current", FMTData.pressure1Current) == sizeof(FMTData.pressure1Current)) && saved;

@@ -28,6 +28,7 @@
 #include "Feedback.h"
 #include "VentingTest.h"
 #include "ValveCleaning.h"
+#include "TemperatureLearning.h"
 #include "ExpansionTank.h"
 #include "LeakHold.h"
 #include "HoldTest.h"
@@ -679,7 +680,11 @@ static void appendDallasRolesSection(char *html, size_t capacity) {
     "Not assigned (no temperature control)",
     "Broadcast by ESP-NOW (SideKick, else BrewCore)",
     "Not assigned (gas temperature = fermenter)"};
-  const float current[DALLAS_ROLE_COUNT] = {dallasTemperature, environmentTemp, gasTemperature()};
+  // The list above shows raw readings; the fermenter role shows its reading with the offset.
+  const bool fermenterValid = isfinite(dallasTemperature) && dallasTemperature != NOTaTEMP && dallasTemperature != 85.0f;
+  const float current[DALLAS_ROLE_COUNT] = {
+    fermenterValid ? dallasTemperature + FMTData.fermenterThermometerOffset : dallasTemperature,
+    environmentTemp, gasTemperature()};
   const char *source[DALLAS_ROLE_COUNT] = {"Dallas", environmentTempSource(), gasTemperatureSource()};
   for (uint8_t r = 0; r < DALLAS_ROLE_COUNT; ++r) {
     dallasTemperatureText(current[r], reading, sizeof(reading));
@@ -707,9 +712,15 @@ static void appendDallasRolesSection(char *html, size_t capacity) {
       append(buffer);
     }
     append("</select>");
-    if (r == DALLAS_ROLE_FERMENTER)
+    if (r == DALLAS_ROLE_FERMENTER) {
+      snprintf(buffer, sizeof(buffer),
+               "<label for='dallasFermenterOffset' style='margin:0;white-space:nowrap'>Offset (&deg;C):</label>"
+               "<input type='number' id='dallasFermenterOffset' name='dallasFermenterOffset' value='%.2f' "
+               "step='0.01' min='-3' max='3' style='width:80px'>", FMTData.fermenterThermometerOffset);
+      append(buffer);
       append("<button type='button' class='btn-secondary' style='margin-top:0;white-space:nowrap' "
              "onclick='identifyThermometer()'>Identify</button></div>");
+    }
     if (r == DALLAS_ROLE_FERMENTER && !dallasRoleAssigned(r))
       append("<small><b>No fermenter thermometer: temperature control is idle.</b></small>");
     append("</div>");
@@ -983,6 +994,19 @@ void handleFMTDataUpdate(AsyncWebServerRequest *request) {
       return;
     }
   }
+  float fermenterOffset = FMTData.fermenterThermometerOffset;
+  if (dallasConfig && request->hasParam("dallasFermenterOffset", true)) {
+    const String text = request->getParam("dallasFermenterOffset", true)->value();
+    fermenterOffset = text.length() ? roundf(text.toFloat() * 100.0f) / 100.0f : 0.0f;
+    if (!isValidThermometerOffset(fermenterOffset)) {
+      request->send(400, "text/plain", "Thermometer offset must be between -3 and 3 C.");
+      return;
+    }
+  }
+  // The offset belongs to the sensor: another ROM starts without it.
+  if (memcmp(dallasAddress[DALLAS_ROLE_FERMENTER], FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], 8) != 0)
+    fermenterOffset = 0.0f;
+  const bool fermenterOffsetChanged = fermenterOffset != FMTData.fermenterThermometerOffset;
   if (request->hasParam("heaterConfig", true))
     FMTData.heater.enabled = request->hasParam("enableHeater", true) &&
       request->getParam("enableHeater", true)->value() == "1";
@@ -1009,9 +1033,12 @@ void handleFMTDataUpdate(AsyncWebServerRequest *request) {
   FMTData.maxSetPointPressure = maxSetPointPressure;
   FMTData.ventTargetDropPercent = ventDrop;
   if (dallasConfig) memcpy(FMTData.dallasAddress, dallasAddress, sizeof(dallasAddress));
+  FMTData.fermenterThermometerOffset = fermenterOffset;
   writeFMTDataToNIV();
   updatePatmFromFMTAltitude();
   if (dallasConfig) applyDallasRoles();
+  // The readings step by the change: what was learned is in the old scale.
+  if (fermenterOffsetChanged) invalidateTemperatureLearning();
 
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
