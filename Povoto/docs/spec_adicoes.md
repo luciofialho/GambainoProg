@@ -85,7 +85,7 @@ enfileira) ou "Back". Massas em kg e volumes em L, com 3 casas.
 | Tincture or spirit | volume + ABV | açúcares (kg), massa | açúcares | — | 1,000 |
 | Beer, wine or cider | volume + densidade + ABV | massa | pela densidade (Tabarié) | — | 1,000 |
 | Water | volume | massa | 0 | — | — |
-| Other | volume | densidade **ou** extrato (kg), ABV, massa | densidade ou extrato | — | 1,000 |
+| Other | volume | extrato: combo None / SG / °P / kg e um valor; ABV | pela densidade, ou o kg | — | 1,000 |
 
 - **Brix** (entre parênteses, o valor que vem preenchido e o operador confere no rótulo): candi syrup 79
   (78,5–80,5 Brix do xarope mais escuro, Williams Brewing; as lojas dão 1,032 PPG, que equivaleria a
@@ -119,7 +119,7 @@ Quando massa e volume são digitados, `ρ = massa/Vₐ` é comparada com a densi
 xarope e fruta 1/L(Brix); líquido com densidade SG · 0,9982; água 0,9982; tintura: água-etanol (OIML)
 pelo ABV mais os açúcares a 0,62 L/kg (ponto fixo). Diferença até 5% (fruta 10%, pela polpa e o ar):
 passa; acima disso e até 15%: aviso na prévia; acima de 15%: recusa (provável erro de digitação). "Other"
-sem densidade não tem conferência. A razão `ρ/ρ_esperada` vai para o registro e o log.
+não tem massa nem conferência. A razão `ρ/ρ_esperada` vai para o registro e o log.
 
 ### 3.4 Volume da cerveja antes da adição (V)
 

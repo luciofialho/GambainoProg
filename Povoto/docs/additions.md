@@ -22,7 +22,7 @@ Implementação: `src/Additions.cpp` (`[ADDITIONS]`), cálculo em `calculateFerm
 | Tincture or spirit | volume e ABV (açúcares em kg, opcional) |
 | Beer, wine or cider | volume, densidade e ABV |
 | Water | volume |
-| Other | volume; densidade **ou** extrato (kg); ABV |
+| Other | volume; extrato (None / SG / °P / kg, depois o valor); ABV |
 
    Nos materiais com massa e volume opcionais, informar os dois confere um contra o outro.
 4. **Preview**: volume, extrato e etanol que vão entrar, conferência massa × volume, e OE equivalente,

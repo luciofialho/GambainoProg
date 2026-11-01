@@ -34,6 +34,7 @@ static constexpr float HEXOSE_FACTOR = GLUCOSE_CO2_PER_G / BALLING_CO2_PER_EXTRA
 
 // Fields of the form.
 static constexpr uint8_t F_MASS = 1, F_BRIX = 2, F_VOLUME = 4, F_SG = 8, F_ABV = 16, F_SUGARS = 32;
+static constexpr uint8_t F_EXTRACT = 64; // Other: None / SG / P / kg of extract, then one value
 
 struct MaterialInfo {
   const char *label;
@@ -74,7 +75,7 @@ static const MaterialInfo MATERIALS[ADDITION_MATERIAL_COUNT] = {
   {"Tincture or spirit", "tincture", F_VOLUME | F_ABV, F_SUGARS | F_MASS, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
   {"Beer, wine or cider", "blend", F_VOLUME | F_SG | F_ABV, F_MASS, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
   {"Water", "water", F_VOLUME, F_MASS, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
-  {"Other", "other", F_VOLUME, F_SG | F_SUGARS | F_ABV | F_MASS, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
+  {"Other", "other", F_VOLUME, F_EXTRACT | F_ABV, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
 };
 
 struct MaterialGroup {
@@ -293,6 +294,29 @@ static bool buildPlan(AsyncWebServerRequest *request, AdditionPlan &plan, char *
     }
     plan.sugarsKg = value;
   }
+  if (allowed & F_EXTRACT) {
+    const String kind = request->hasParam("ext", true) ? request->getParam("ext", true)->value() : String("none");
+    if (kind != "none") {
+      if (!readFloatParam(request, "extval", value) || !isfinite(value)) {
+        snprintf(error, errorSize, "Give the value of the extract.");
+        return false;
+      }
+      if (kind == "kg") {
+        if (!(value >= 0.0f && value <= MAX_ADDITION_MASS_KG)) {
+          snprintf(error, errorSize, "Invalid extract (kg).");
+          return false;
+        }
+        plan.sugarsKg = value;
+      } else {
+        const bool plato = kind == "plato";
+        if (plato ? (value < 0.0f || value > 80.0f) : (value < 0.98f || value > 1.5f)) {
+          snprintf(error, errorSize, "Gravity out of range (SG 0.980-1.500, or 0-80 P).");
+          return false;
+        }
+        plan.sg = plato ? ApparentPlatoToSG(value) : value;
+      }
+    }
+  }
 
   const struct { uint8_t flag; bool given; const char *name; } fields[] = {
     {F_MASS, isfinite(plan.massKg), "mass"}, {F_BRIX, isfinite(plan.brix), "Brix"},
@@ -306,10 +330,6 @@ static bool buildPlan(AsyncWebServerRequest *request, AdditionPlan &plan, char *
   }
   if ((info.required & F_ABV) && !(plan.abv > 0.0f)) {
     snprintf(error, errorSize, "Give the alcohol (%% ABV).");
-    return false;
-  }
-  if (isfinite(plan.sg) && isfinite(plan.sugarsKg) && plan.sugarsKg > 0.0f) {
-    snprintf(error, errorSize, "Give the extract or the gravity, not both.");
     return false;
   }
 
@@ -650,26 +670,30 @@ static void appendMaterialForm(String &html, uint8_t id, const char *description
   appendf(html, "<form action='/additions/preview' method='POST'><input type='hidden' name='m' value='%u'>"
                 "<input type='hidden' name='note' value='%s'>", (unsigned)id, description);
   if (all & F_MASS)
-    appendNumberInput(html, (info.required & F_MASS) ? "Mass (kg):" : "Mass (kg, optional: checks the volume):",
+    appendNumberInput(html, (info.required & F_MASS) ? "Mass (kg):" : "Mass (kg, optional):",
                       "mass", NAN, info.required & F_MASS);
   if (all & F_BRIX)
     appendNumberInput(html, "Brix (label or refractometer):", "brix", info.defaultBrix, true);
   if (all & F_VOLUME)
-    appendNumberInput(html, (info.required & F_VOLUME) ? "Volume (L):"
-                            : "Volume (L, optional: measured; otherwise estimated from the mass):",
-                      "va", NAN, info.required & F_VOLUME);
+    appendNumberInput(html, (info.required & F_VOLUME) ? "Volume (L):" : "Volume (L, optional):", "va", NAN,
+                      info.required & F_VOLUME);
   if (all & F_SG)
-    appendf(html, "<div class='form-group'><label>Gravity%s:</label><input type='number' name='gravity' "
-                  "step='any'%s><select name='unit'><option value='sg'>SG</option>"
-                  "<option value='plato'>&deg;P / &deg;Brix</option></select></div>",
-            (info.required & F_SG) ? "" : " (optional)", (info.required & F_SG) ? " required" : "");
+    html += "<div class='form-group'><label>Gravity:</label><select name='unit'><option value='sg'>SG</option>"
+            "<option value='plato'>&deg;P / &deg;Brix</option></select></div>"
+            "<div class='form-group'><input type='number' name='gravity' step='any' required></div>";
+  if (all & F_EXTRACT) // the value field shows once a unit is chosen
+    html += "<div class='form-group'><label>Extract:</label><select name='ext' onchange=\"var v=this.value;"
+            "document.getElementById('xv').style.display=v=='none'?'none':'';"
+            "document.getElementById('xl').textContent={sg:'SG:',plato:'\u00b0P / \u00b0Brix:',"
+            "kg:'kg of extract:'}[v]||'';\"><option value='none'>None</option><option value='sg'>SG</option>"
+            "<option value='plato'>&deg;P / &deg;Brix</option><option value='kg'>kg</option></select></div>"
+            "<div class='form-group' id='xv' style='display:none'><label id='xl'></label>"
+            "<input type='number' name='extval' step='any' min='0'></div>";
   if (all & F_ABV)
     appendNumberInput(html, (info.required & F_ABV) ? "Alcohol (% ABV):" : "Alcohol (% ABV, optional):", "abv",
                       NAN, info.required & F_ABV);
   if (all & F_SUGARS)
-    appendNumberInput(html, id == ADDITION_TINCTURE ? "Sugars (kg, optional):"
-                                                   : "Extract (kg, optional; or the gravity):",
-                      "sugars", NAN, false);
+    appendNumberInput(html, "Sugars (kg, optional):", "sugars", NAN, false);
   html += "<button type='submit'>Preview</button></form>";
   // Back to the choice of the material, keeping the description.
   appendf(html, "<form action='/additions' method='GET'><input type='hidden' name='note' value='%s'>"
@@ -823,9 +847,15 @@ void handleAdditionsPreview(AsyncWebServerRequest *request) {
   appendHidden(html, "mass", plan.massKg, "%.4f");
   appendHidden(html, "brix", plan.brix, "%.3f");
   if (plan.volumeTyped) appendHidden(html, "va", plan.volumeAdded, "%.4f");
-  appendHidden(html, "gravity", plan.sg, "%.5f");
+  if (info.optional & F_EXTRACT) {
+    if (isfinite(plan.sg)) html += "<input type='hidden' name='ext' value='sg'>";
+    else if (isfinite(plan.sugarsKg)) html += "<input type='hidden' name='ext' value='kg'>";
+    appendHidden(html, "extval", isfinite(plan.sg) ? plan.sg : plan.sugarsKg, "%.5f");
+  } else {
+    appendHidden(html, "gravity", plan.sg, "%.5f");
+    appendHidden(html, "sugars", plan.sugarsKg, "%.4f");
+  }
   appendHidden(html, "abv", plan.abv, "%.3f");
-  appendHidden(html, "sugars", plan.sugarsKg, "%.4f");
   appendf(html, "<input type='hidden' name='note' value='%s'>", plan.note);
   html += "<button type='submit'>Confirm</button>"
           "<button type='button' class='back' onclick='history.back()'>Back</button></form>";
