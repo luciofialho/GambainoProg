@@ -777,9 +777,11 @@ static void recomputeDissolvedCO2MolsFromCurrentState() {
   // current pressure.
   //   G rises:  first from the CO2 above H (release), the rest is production.
   //   G falls:  into the liquid up to H (absorption), the rest is debt.
-  // During dry/dynamic hopping (and their nucleation window) any gas that
-  // appears comes from the liquid, down to zero. Other tasks move gas or
-  // volume by unknown amounts: the dissolved CO2 is kept. Changes are applied
+  // During an addition and dry/dynamic hopping (and their nucleation window)
+  // any gas that appears comes from the liquid, down to zero; the compression
+  // of the headspace by an added liquid is given back when the addition is
+  // registered (shiftHeadspaceForAddition). Dump and Gas move gas or volume
+  // by unknown amounts: the dissolved CO2 is kept. Changes are applied
   // only beyond CO2_HALF_LIFE_GAS_DEADBAND_MOLS from the baseline.
   // Wait for pressure and headspace to settle after a boot.
   if (now < 120000UL) {
@@ -793,13 +795,14 @@ static void recomputeDissolvedCO2MolsFromCurrentState() {
     return;
   }
   const bool hopTask = taskWindowType == 4 || taskWindowType == 5;
-  const bool otherTask = taskWindowType != 0 && !hopTask;
+  const bool nucleationTask = hopTask || taskWindowType == 3; // [ADDITIONS] Addition
+  const bool otherTask = taskWindowType != 0 && !nucleationTask;
   if (co2GasBaselineValid && !otherTask) {
     const double deltaGas = gas - co2GasBaselineMols;
     if (fabs(deltaGas) < CO2_HALF_LIFE_GAS_DEADBAND_MOLS) return; // keep the baseline
     double dissolved = CountersData.CO2InSolution;
     if (deltaGas > 0.0) {
-      const double releasable = hopTask ? dissolved : fmax(0.0, dissolved - equilibrium);
+      const double releasable = nucleationTask ? dissolved : fmax(0.0, dissolved - equilibrium);
       const double released = fmin(deltaGas, releasable);
       dissolved -= released;
       if (hopTask) nucleationModelDrop += released;
@@ -875,11 +878,30 @@ static bool applyFilteredHeadspace(float headspace) {
 // [ADDITIONS] An addition registered before any relief measured it: the
 // applied headspace (and the EMA) move by the volume added (negative) or
 // taken back by an undo (positive).
+// Half-life: the liquid entered with the fermenter closed and compressed the
+// headspace; with the old volume that pressure rise looked like gas, and the
+// Addition window took it from the dissolved CO2. The headspace CO2 now falls
+// by that gas, which goes back to the dissolved CO2 (an undo takes it again):
+// the total does not jump, and the gas baseline stays valid.
 bool shiftHeadspaceForAddition(float deltaL) {
   const float before = CountersData.headSpaceVolume;
+  const bool baselineValid = co2GasBaselineValid;
+  recomputeHeadspaceCO2MolsFromCurrentState();
+  const double headspaceCO2Before = headSpaceCO2Mols;
   if (!isfinite(deltaL) || !isfinite(before) || before <= 0.0f ||
       !applyFilteredHeadspace(before + deltaL)) return false;
-  Serial.printf("[ADDITIONS] headspace %.3f -> %.3f L\n", before, CountersData.headSpaceVolume);
+  recomputeHeadspaceCO2MolsFromCurrentState();
+  const double jump = double(headSpaceCO2Mols) - headspaceCO2Before;
+  double toDissolved = 0.0;
+  if (co2StateIsHalfLife(co2DissolvedState) && isfinite(jump)) {
+    const double dissolvedBefore = CountersData.CO2InSolution;
+    CountersData.CO2InSolution = fmax(0.0, dissolvedBefore - jump);
+    toDissolved = CountersData.CO2InSolution - dissolvedBefore;
+    co2GasBaselineMols += jump;
+    co2GasBaselineValid = baselineValid;
+  }
+  Serial.printf("[ADDITIONS] headspace %.3f -> %.3f L, headspace CO2 %+.3f mol, dissolved %+.3f mol\n",
+                before, CountersData.headSpaceVolume, jump, toDissolved);
   return true;
 }
 

@@ -55,6 +55,23 @@ class Fermenter:
         # temperature, the gas follows the cooling cycles; plus sensor noise.
         self.gas_temp_offset = 0.0
         self.noise_bar = 0.0
+        self.hs_applied = None   # headspace the firmware uses (None = the real one)
+
+    def app_hs(self):
+        return self.vh if self.hs_applied is None else self.hs_applied
+
+    def app_v(self):
+        return self.v + self.vh - self.app_hs()
+
+    def add_liquid(self, liters):
+        # CO2-free liquid pushed in with the fermenter closed: the gas (absolute
+        # moles) is compressed; the firmware keeps the old headspace.
+        if self.hs_applied is None:
+            self.hs_applied = self.vh
+        n_abs = (self.p + PATM) * self.vh / (R * (self.t + 273.15))
+        self.vh -= liters
+        self.v += liters
+        self.p = n_abs * R * (self.t + 273.15) / self.vh - PATM
 
     @property
     def p(self):
@@ -84,7 +101,7 @@ class Fermenter:
     def measured_gas(self):
         tk = self.t + 273.15
         p_gas = self.n * R * (tk + self.gas_temp_offset) / self.vh + random.gauss(0.0, self.noise_bar)
-        return self.ejected + p_gas * self.vh / (R * tk)
+        return self.ejected + p_gas * self.app_hs() / (R * tk)
 
     def true_total(self):
         return self.ejected + self.gas_mols() + self.dissolved
@@ -144,9 +161,9 @@ class Firmware:
             self.base = None
             return
         gas = fer.measured_gas()
-        h = henry(fer.p, fer.t, fer.v)
-        hop = self.task in (4, 5)
-        other = self.task not in (0, 4, 5)
+        h = henry(fer.p, fer.t, fer.app_v())
+        hop = self.task in (3, 4, 5)         # Addition, dry and dynamic hopping
+        other = self.task not in (0, 3, 4, 5)
         if self.base is not None and not other:
             dg = gas - self.base
             if abs(dg) < DEADBAND:
@@ -158,6 +175,19 @@ class Firmware:
                 self.d += min(-dg, max(0.0, h - self.d))
             self.d = max(0.0, self.d)
         self.base = gas
+
+    def register_addition(self, liters):
+        # shiftHeadspaceForAddition: the headspace CO2 jump goes to D (half-life).
+        fer = self.fer
+        before = fer.measured_gas()
+        fer.hs_applied = fer.app_hs() - liters
+        jump = fer.measured_gas() - before
+        if self.state in (0, 3):
+            self.d = max(0.0, self.d - jump)
+            if self.base is not None:
+                self.base += jump
+        else:
+            self.base = None
 
     def events_check(self):
         if self.state == 2 and self.fer.reliefs >= 3:
@@ -178,7 +208,7 @@ class Firmware:
             ta = sum(t for t, _ in h[:k]) / k
             tb = sum(t for t, _ in h[-k:]) / k
             self.display = (b - a) * M * 86400 / (fer.v * (tb - ta))
-        self.hs.append((self.now, henry(fer.p, fer.t, fer.v)))
+        self.hs.append((self.now, henry(fer.p, fer.t, fer.app_v())))
         self.hs = self.hs[-HENRY_WIN:]
 
     def sample(self):
@@ -344,6 +374,61 @@ peak = fw.total() - t0
 run(fw, 2 * 86400)
 check("long nucleation: bounded, transient", pts(peak, fer.v) < 0.1 and fw.state == 0,
       f"counted at the end of nucleation {peak:+.3f} mol ({pts(peak, fer.v):+.3f} pt), after 2 days {fw.total() - t0:+.3f}")
+
+# 6b. Addition task in half-life: 4.78 L of CO2-free liquid (5 kg of fruit
+# puree) pushed in with the fermenter closed (min 2-8), 0.27 mol of nucleation
+# in 20 min, task 10 min + window 30 min, registered at min 15. The window
+# takes the gas that appears from the liquid (the compression included); the
+# registration gives the compression back. "Before": the Addition kept D.
+# The error is in the produced-CO2 integral (updateCO2MolsProducedPerLiter):
+# a rise of the total is credited, a fall becomes debt that only later
+# production pays. No production here: the credited CO2 must stay ~0.
+def addition_run(liters, nucleation, before=False, register_min=15):
+    fer = Fermenter(temp=20.0)
+    fw = Firmware(fer, state=0)
+    fw.d = fer.dissolved
+    run(fw, 3600)
+    acc = {"last": fw.total(), "credited": 0.0, "debt": 0.0}
+
+    def integral(f):
+        delta = f.total() - acc["last"]
+        acc["last"] = f.total()
+        if delta < 0:
+            acc["debt"] -= delta
+        else:
+            pay = min(delta, acc["debt"])
+            acc["debt"] -= pay
+            acc["credited"] += delta - pay
+
+    if before:
+        fw.task = 2                          # the old rule: D kept, baseline moves
+    else:
+        fw.task = 3
+    for minute in range(40):
+        if 2 <= minute < 8:
+            fer.add_liquid(liters / 6)
+        fer.extra_release = nucleation / 20 / 60 if 2 <= minute < 22 else 0.0
+        if minute == register_min:
+            if before:
+                fer.hs_applied -= liters
+                fw.base = None
+            else:
+                fw.register_addition(liters)
+        run(fw, 60, relief=False, each=integral)
+    fw.task, fw.last_task = 0, fw.now
+    run(fw, 2 * 86400, each=integral)
+    return acc["credited"], acc["debt"], fer.v
+
+
+old, old_debt, v_add = addition_run(4.78, 0.27, before=True)
+new, new_debt, _ = addition_run(4.78, 0.27)
+old_water, _, v_water = addition_run(10.0, 0.0, before=True)
+new_water, water_debt, _ = addition_run(10.0, 0.0)
+check("addition: nucleation and compression not production",
+      abs(pts(new, v_add)) < 0.03 and abs(pts(new_water, v_water)) < 0.03,
+      f"credited after 2 days, 4.78 L + 0.27 mol: {new:+.3f} mol ({pts(new, v_add):+.3f} pt), debt {new_debt:.3f} "
+      f"(before {old:+.3f} mol, {pts(old, v_add):+.3f} pt, debt {old_debt:.3f}); 10 L of water {new_water:+.3f} mol, "
+      f"debt {water_debt:.3f} (before {old_water:+.3f}, {pts(old_water, v_water):+.3f} pt)")
 
 # 7. Refermentation without addition: back to equilibrium after ~7 h.
 fer = Fermenter(temp=20.0)

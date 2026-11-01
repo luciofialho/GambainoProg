@@ -79,11 +79,36 @@ Consequências:
 
 | Task | No half-life / armado |
 |---|---|
-| Dry hopping (4), Dynamic hopping (5), inclusive a janela de nucleação | todo gás que aparece sai do líquido: `D −= ΔG` até 0 (a nucleação libera CO2 dissolvido, não é produção). Depois da janela, a reabsorção segue a seção 3. |
+| Addition (3, antiga Liquid), Dry hopping (4), Dynamic hopping (5), inclusive a janela de nucleação | todo gás que aparece sai do líquido: `D −= ΔG` até 0 (a nucleação libera CO2 dissolvido, não é produção); se G cai, a absorção vai até H. Depois da janela, a seção 3. Na Addition, o registro da adição devolve a compressão (abaixo). |
 | Dump (1) | D fica parado; no fim, D é escalado pelo volume de cerveja depois/antes (`scaleDissolvedCO2ForBeerVolume()`), com rebase do buffer do gCO2 |
-| Gas (2), Liquid (3) | D fica parado (gás/volume mudam de forma desconhecida), também durante a janela de nucleação (30 min por padrão: a janela vale para Gas, Liquid, Dry hopping e Dynamic hopping) |
+| Gas (2) | D fica parado (gás muda de forma desconhecida), também durante a janela de nucleação (30 min por padrão: a janela vale para Gas, Addition, Dry hopping e Dynamic hopping) |
 
 Nos estados de equilíbrio e inicial, D segue Henry durante as tasks, como antes.
+
+**Addition: nucleação e compressão.** Açúcar, fruta, mel e outros materiais são núcleos, como o lúpulo. Antes,
+a Addition deixava D parado e o CO2 liberado entrava duas vezes no total (no gás e em D). Há ainda a
+compressão: o líquido entra com o fermentador fechado, a pressão sobe sem gás novo, e o G calculado com o
+headspace antigo lê a subida como gás (`P·Vₐ/RT`, ≈ 0,4 mol para 5 L em 30 L de headspace a ~1 bar). Na janela,
+essa subida sai de D como a nucleação, e o total fica constante. Ao registrar a adição com o headspace
+provisório `H − Vₐ` (`shiftHeadspaceForAddition()`, docs/additions.md), o CO2 do headspace cai exatamente
+desse gás, que volta para D; a baseline de G é deslocada pelo mesmo salto e continua válida, então o total
+não salta. Desfazer a adição (com o headspace restaurado) faz o inverso. Só no half-life e no armado.
+
+A escolha "todo gás sai do líquido" (e não só o acima de Henry): o líquido adicionado entra sem CO2 e a
+mistura fica abaixo de Henry, então a regra do half-life contaria toda a nucleação como produção. A produção
+real na janela é pequena: no half-life fica abaixo de 0,3 g/L/d (0,019 mol em 40 min em 100 L; 0,063 mol a
+1 g/L/d), e o açúcar adicionado ainda passa pela latência da levedura.
+
+Bench (100 L, headspace 30 L, 20 °C, sem produção; integral do CO2 produzido depois de 2 dias): 4,78 L de
+purê sem CO2 com 0,27 mol de nucleação, +0,476 mol (+0,20 pt) creditados antes, 0 agora; 10 L de água,
++1,0 mol (+0,40 pt) antes, 0 agora. O erro de antes aparecia na integral (a subida da compressão era
+creditada e a queda no registro virava dívida, que só a produção futura paga), não no total.
+
+Limitações: sem registro, ou registrado depois de um relief que mediu o headspace (sem o headspace
+provisório), a compressão fica em D (≈ −0,44 mol em 5 L) até a volta ao equilíbrio; a SG não é afetada,
+mas a primeira produção desse tamanho paga a dívida da reconvergência do headspace. Adição sem task: como
+antes (o gás da compressão conta como produção). Vent pela válvula aberta à mão (Control → Valve Open)
+durante a task não é contado: a queda de G vai para D até H; use "Relief once".
 
 Reliefs abertos durante qualquer task (inclusive a janela de nucleação) não medem o headspace: nem a EMA nem a média de 24 h. Status `skipped_task_window` no log Relief.
 
@@ -122,10 +147,12 @@ Código: `include/NucleationEstimate.h` (núcleo puro, espelho `tests/nucleation
 - **Padrão**: `nucleationWindow` = **30 min** (era 5). Placas com a chave NVS `nucleation` gravada
   mantêm o valor gravado (sem migração). Não há faixa de validação do campo (página Calibration:
   `min=0`, `step=1`, sem máximo; o restore do backup lê o inteiro sem checar faixa).
-- **A janela vale para quatro tasks**: as que chamam `endTask(FMTData.nucleationWindow)` — Gas, Liquid,
-  Dry hopping e Dynamic hopping. Com 30 min, Gas e Liquid também ficam 30 min com D parado e sem medir o
-  headspace (comportamento mantido, só documentado). A estimativa roda **só** para Dry hopping (4) e
-  Dynamic hopping (5).
+- **A janela vale para quatro tasks**: as que chamam `endTask(FMTData.nucleationWindow)` — Gas, Addition,
+  Dry hopping e Dynamic hopping. Com 30 min, Gas fica 30 min com D parado, e a Addition 30 min com a regra
+  da lupulagem (seção 4); nas quatro o headspace não é medido. A estimativa roda **só** para Dry hopping (4)
+  e Dynamic hopping (5): depois de uma adição, G mistura a nucleação com a absorção pelo líquido adicionado
+  sem CO2 (`H·Vₐ/V`, ≈ 0,34 mol em 4,78 L, τ ≈ 2 h, do tamanho da nucleação e com o sinal oposto), e o
+  critério dos blocos não separa as duas.
 - **Grandeza**: a fase gasosa `G = totalMolsEjected + headSpaceCO2Mols` (`gasPhaseCO2Mols()`, a mesma do
   `GasCO2Rate`): subida de pressão mais mols ventados. Não é a SG nem o resultado do modelo de D.
   (Atualizações do volume do headspace somam saltos em G, como no `GasCO2Rate`: entram no σ da referência.)

@@ -136,8 +136,9 @@ P ← P · f ;  Pₑ ← Pₑ · f ;  Q ← Q · f
 se S > 0 e k ≠ 1:  P ← P + S/(V + Vₐ) ;  Pₑ ← Pₑ + S·(k − 1)/(V + Vₐ)
 ```
 
-- `co2CorrectionDebt` e a referência do acumulador **não** mudam; `CO2InSolution` (mols absolutos) também
-  não.
+- `co2CorrectionDebt` e a referência do acumulador **não** mudam. `CO2InSolution` (mols absolutos) só muda
+  no half-life/armado com o headspace provisório: recebe o gás da compressão (`docs/dissolved-co2.md`,
+  seção 4).
 - **Headspace provisório**: se `V` veio de uma task Liquid e nenhum relief aconteceu desde o início dela,
   o headspace aplicado passa a `H − Vₐ` (pelo mesmo caminho do EMA, que invalida a referência do gás);
   assim o volume e o CO₂ do headspace já usam a mistura. Com reliefs no meio, o EMA já começou a

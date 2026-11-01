@@ -50,6 +50,10 @@ produzido `c` e o pool de açúcar. O extrato original equivalente é `E = E₀(
 - **Headspace**: se a adição vem logo depois de uma task Liquid, sem relief no meio, o headspace aplicado
   passa a `H − Vₐ` na hora. Sem task Liquid, a média de 24 h é limpa e o EMA reconverge.
 - **Estado do CO₂ dissolvido**: uma adição com extrato arma o half-life (`docs/dissolved-co2.md`).
+- **Nucleação e compressão** (half-life e armado): durante a task Addition e a janela de nucleação, o gás
+  que aparece sai do CO₂ dissolvido, como no dry hopping. O líquido comprime o headspace e a pressão sobe
+  sem gás novo; com o headspace provisório `H − Vₐ`, esse gás volta para o dissolvido no registro
+  (`docs/dissolved-co2.md`, seção 4). Por isso registrar logo depois da task, antes do primeiro relief.
 
 ## Materiais
 
