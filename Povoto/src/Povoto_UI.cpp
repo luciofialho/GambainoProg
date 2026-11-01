@@ -153,6 +153,21 @@ void textOut(byte alignment, const GFXfont *font, int x, int y, const char *text
   }
 }
 
+// Small line-chart glyph (16 x 13) at the right of the batch name's space: the
+// name opens the graphs. Only a sign; the touch zone is the whole name (processTouch()).
+static void drawGraphIcon(int x, int yCenter, uint16_t color) {
+  const int top = yCenter - 6;
+  const int bottom = yCenter + 6;
+  tft.drawFastVLine(x, top, 13, color);          // axes
+  tft.drawFastHLine(x, bottom, 16, color);
+  const int px[4] = {x + 3, x + 7, x + 10, x + 15};
+  const int py[4] = {bottom - 3, top + 4, bottom - 6, top};
+  for (int i = 0; i < 3; ++i) {                  // 2 px trace
+    tft.drawLine(px[i], py[i], px[i + 1], py[i + 1], color);
+    tft.drawLine(px[i], py[i] + 1, px[i + 1], py[i + 1] + 1, color);
+  }
+}
+
 static uint8_t drawnRotation = 3; // rotation of the last main-screen redraw
 
 void screenBackground() {
@@ -250,8 +265,10 @@ void screenData() {
     textOut(CENTER, &Swiss_911_Extra_Compressed_Regular72pt7b, 63,150, "%d",FMTData.PovotoNum);
 
     tft.setTextColor(tft.color565(238,214,157),0);
-    textOut(CENTER,&Swiss_911_Extra_Compressed_Regular16pt7b,343,27, "   %s   ",
-            offMode ? "no batch" : noBatch ? "Manual control" : BatchData.batchName);
+    const char *nameText = offMode ? "no batch" : noBatch ? "Manual control" : BatchData.batchName;
+    textOut(CENTER,&Swiss_911_Extra_Compressed_Regular16pt7b,343,27, "   %s   ", nameText);
+    // The graph sign at the right end of the name's space (touch zone up to 470).
+    drawGraphIcon(470 - 16, 27, tft.color565(238,214,157));
     if (!noBatch) {
       tft.setTextColor(0);
       textOut(LEFT,&Swiss_911_Extra_Compressed_Regular12pt7b,320,176, "SG   [ OG=%.3f ]", BatchData.batchOG);

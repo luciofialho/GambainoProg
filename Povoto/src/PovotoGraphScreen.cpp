@@ -6,6 +6,7 @@
 #include <string.h>
 #include <IOTK_NTP.h>
 
+#include "BatchStats.h"
 #include "GraphHistory.h"
 #include "PovotoData.h"
 #include "Povoto_UI.h"
@@ -26,18 +27,25 @@ constexpr int16_t ATTENUATION_PLOT_W = 375;
 constexpr int16_t PLOT_H = 225;
 constexpr int16_t HEADER_Y = 7;
 constexpr int16_t HEADER_H = 26;
-constexpr int16_t BATCH_RIGHT = 294;
-constexpr int16_t TAB_X = 297;
+constexpr int16_t BATCH_RIGHT = 251;
+constexpr int16_t BATCH_NAME_W = 150;  // leaves room for the back sign
+constexpr int16_t TAB_X = 254;
 constexpr int16_t TAB_STEP = 43;
 constexpr int16_t TAB_W = 42;
+constexpr uint8_t TAB_COUNT = 5;
 constexpr uint32_t REFRESH_MS = 15000UL;
+constexpr uint32_t STATS_REFRESH_MS = 3000UL;  // the counters run by the second
 
 using View = GraphScreenView;
 enum class EvolutionSeries : uint8_t { SG, Temperature, Pressure, CO2Rate };
+const View TABS[TAB_COUNT] = {View::Evolution, View::Temperature,
+                              View::Pressure, View::Attenuation, View::Stats};
 
 bool active = false;
 View view = View::Temperature;
 EvolutionSeries evolutionSeries = EvolutionSeries::SG;
+uint8_t statsPage = 0;  // STAT tab: 0 or 1, always 0 when the tab is opened
+uint32_t lastStatsDrawAt = 0;
 GraphHistoryPoint *snapshot = nullptr;
 uint16_t pointCount = 0;
 uint16_t viewFirst = 0;
@@ -57,11 +65,20 @@ int16_t plotWidth() {
   return view == View::Attenuation ? ATTENUATION_PLOT_W : PLOT_W;
 }
 
+// Return arrow (14 x 11): head to the left, shaft, hook up at the right.
+void drawBackIcon(int16_t x, int16_t yCenter, uint16_t stroke) {
+  const int16_t shaftY = yCenter + 2;
+  tft.fillTriangle(x, shaftY, x + 5, shaftY - 4, x + 5, shaftY + 4, stroke);
+  tft.fillRect(x + 5, shaftY - 1, 8, 2, stroke);
+  tft.fillRect(x + 11, yCenter - 6, 2, 8 + 1, stroke);
+  tft.fillRect(x + 7, yCenter - 6, 4, 2, stroke);
+}
+
 void drawBars() {
   const uint16_t amber = color(255, 199, 125);
-  const uint16_t tabColors[4] = {
+  const uint16_t tabColors[TAB_COUNT] = {
     color(255, 199, 125), color(247, 228, 153),
-    color(238, 183, 210), color(194, 191, 247)
+    color(238, 183, 210), color(194, 191, 247), color(153, 204, 255)
   };
 
   tft.fillScreen(TFT_BLACK);
@@ -93,18 +110,20 @@ void drawBars() {
   tft.setFreeFont(&Swiss_911_Extra_Compressed_Regular12pt7b);
   tft.setTextColor(color(220, 222, 231));
   size_t nameLength = strlen(batchName);
-  while (nameLength && tft.textWidth(batchName) > 225)
+  while (nameLength && tft.textWidth(batchName) > BATCH_NAME_W)
     batchName[--nameLength] = '\0';
   tft.setTextDatum(ML_DATUM);
   tft.drawString(batchName, 65, HEADER_Y + HEADER_H / 2 - 1);
+  // Back sign at the right end of the capsule, before its rounded end; the
+  // whole capsule closes the screen.
+  drawBackIcon(BATCH_RIGHT - HEADER_H / 2 - 14, HEADER_Y + HEADER_H / 2,
+               color(220, 222, 231));
 
-  const char *labels[4] = {"EVOL", "TEMP", "PRESS", "ATTN"};
-  const View tabs[4] = {View::Evolution, View::Temperature,
-                        View::Pressure, View::Attenuation};
+  const char *labels[TAB_COUNT] = {"EVOL", "TEMP", "PRESS", "ATTN", "STAT"};
   tft.setTextDatum(MC_DATUM);
-  for (uint8_t i = 0; i < 4; ++i) {
+  for (uint8_t i = 0; i < TAB_COUNT; ++i) {
     const int16_t x = TAB_X + TAB_STEP * i;
-    const bool selected = tabs[i] == view;
+    const bool selected = TABS[i] == view;
     const uint16_t fill = tabColors[i];
     if (i == 0) {
       tft.fillRoundRect(x, HEADER_Y, TAB_W, HEADER_H, HEADER_H / 2, fill);
@@ -121,7 +140,7 @@ void drawBars() {
       tft.fillRect(x + 6, HEADER_Y + HEADER_H - 3, TAB_W - 12, 2, TFT_BLACK);
   }
   // Separate rounded end cap; leave a black gap after the last button.
-  const int16_t capX = TAB_X + 3 * TAB_STEP + TAB_W + 2;
+  const int16_t capX = TAB_X + (TAB_COUNT - 1) * TAB_STEP + TAB_W + 2;
   const int16_t capW = SCREEN_W - capX;
   const uint16_t capColor = color(242, 163, 171);
   tft.fillRoundRect(capX, HEADER_Y, capW, HEADER_H, capW / 2, capColor);
@@ -302,6 +321,97 @@ void drawLegend(TFT_eSprite &sprite, int16_t x, uint16_t stroke,
   sprite.drawString(label, x + 19, 2);
 }
 
+// STAT tab: the dashboard's statistics view (docs/web-dashboard.md) in two
+// pages, labels left and numbers right, an arrow at the bottom to the other
+// page (right on the first, left on the second). Sprite coordinates.
+constexpr int16_t STATS_TOP = 30;
+constexpr int16_t STATS_PITCH = 23;
+constexpr int16_t STATS_LABEL_X = 40;
+constexpr int16_t STATS_MOL_RIGHT = 330;  // CO2 rows: moles, then grams at STATS_RIGHT
+constexpr int16_t STATS_RIGHT = 440;
+constexpr int16_t ARROW_Y = 255;
+constexpr int16_t ARROW_RIGHT_TIP = 455;
+constexpr int16_t ARROW_LEFT_TIP = 25;
+constexpr int16_t ARROW_ZONE_W = 80;  // touch zone, from the screen edge
+constexpr int16_t ARROW_ZONE_TOP = 225;
+
+void drawStats(TFT_eSprite &sprite) {
+  BatchStatsTexts st;
+  batchStatsTexts(st);
+  const char *GAP = "";
+  struct Row { const char *label, *value, *grams; };
+  // nullptr label: the units line of the CO2 rows.
+  const Row page0[] = {
+    {"Temperature mode", st.tempMode, nullptr},
+    {"Total chilling time", st.chillTime, nullptr},
+    {"Total heating time", st.heatTime, nullptr},
+    {GAP, nullptr, nullptr},
+    {"Headspace volume (L)", st.headspaceVolume, nullptr},
+    {"Dumped volume (L)", st.dumpedVolume, nullptr},
+    {"Added volume (L)", st.addedVolume, nullptr},
+    {"Dumps", st.dumpCount, nullptr},
+    {"Additions", st.additionCount, nullptr},
+  };
+  const Row page1[] = {
+    {"Total reliefs", st.reliefCount, nullptr},
+    {GAP, nullptr, nullptr},
+    {nullptr, nullptr, nullptr},
+    {"CO2 headspace", st.co2Headspace[0], st.co2Headspace[1]},
+    {"CO2 in solution", st.co2Solution[0], st.co2Solution[1]},
+    {"CO2 vented", st.co2Vented[0], st.co2Vented[1]},
+    {GAP, nullptr, nullptr},
+    {"ABV fermentation (%)", st.abvFermentation, nullptr},
+    {"ABV added (%)", st.abvAdded, nullptr},
+    {"ABV total (%)", st.abvTotal, nullptr},
+  };
+  const Row *rows = statsPage == 0 ? page0 : page1;
+  const size_t count = statsPage == 0 ? sizeof(page0) / sizeof(page0[0])
+                                      : sizeof(page1) / sizeof(page1[0]);
+
+  sprite.setTextColor(TFT_WHITE, TFT_BLACK);
+  sprite.drawString("STATISTICS", 8, 2);
+  sprite.setTextDatum(TR_DATUM);
+  sprite.drawString(statsPage == 0 ? "1/2" : "2/2", SPRITE_W - 8, 2);
+
+  const uint16_t labelColor = color(238, 214, 157);
+  const uint16_t unitColor = color(214, 210, 214);
+  const auto valueText = [](const char *value) { return value && *value ? value : "-"; };
+  sprite.setFreeFont(&Swiss_911_Extra_Compressed_Regular12pt7b);
+  float slot = 0.0f;  // in rows, from STATS_TOP
+  for (size_t i = 0; i < count; ++i) {
+    const Row &row = rows[i];
+    if (row.label == GAP) {
+      slot += 0.5f;
+      continue;
+    }
+    const int16_t y = STATS_TOP + int16_t(STATS_PITCH * (slot + 0.5f));
+    slot += 1.0f;
+    sprite.setTextDatum(MR_DATUM);
+    if (!row.label) {
+      sprite.setTextColor(unitColor, TFT_BLACK);
+      sprite.drawString("mol", STATS_MOL_RIGHT, y);
+      sprite.drawString("g", STATS_RIGHT, y);
+      continue;
+    }
+    sprite.setTextColor(TFT_YELLOW, TFT_BLACK);
+    if (row.grams) {
+      sprite.drawString(valueText(row.value), STATS_MOL_RIGHT, y);
+      sprite.drawString(valueText(row.grams), STATS_RIGHT, y);
+    } else {
+      sprite.drawString(valueText(row.value), STATS_RIGHT, y);
+    }
+    sprite.setTextDatum(ML_DATUM);
+    sprite.setTextColor(labelColor, TFT_BLACK);
+    sprite.drawString(row.label, STATS_LABEL_X, y);
+  }
+  sprite.setFreeFont(nullptr);
+  sprite.setTextFont(2);
+
+  const int16_t tip = statsPage == 0 ? ARROW_RIGHT_TIP : ARROW_LEFT_TIP;
+  const int16_t base = statsPage == 0 ? tip - 18 : tip + 18;
+  sprite.fillTriangle(tip, ARROW_Y, base, ARROW_Y - 12, base, ARROW_Y + 12, labelColor);
+}
+
 void drawChart() {
   static TFT_eSprite sprite(&tft);
   static bool spriteAttempted = false;
@@ -320,6 +430,12 @@ void drawChart() {
   sprite.fillSprite(TFT_BLACK);
   sprite.setTextFont(2);
   sprite.setTextDatum(TL_DATUM);
+  if (view == View::Stats) {
+    drawStats(sprite);
+    sprite.pushSprite(SPRITE_X, SPRITE_Y);
+    lastStatsDrawAt = millis();
+    return;
+  }
   const bool temperature = view == View::Temperature;
   const bool pressure = view == View::Pressure;
   const bool attenuation = view == View::Attenuation;
@@ -566,6 +682,7 @@ bool showGraphScreen(GraphScreenView initial) {
   active = true;
   view = initial;
   evolutionSeries = EvolutionSeries::SG;
+  statsPage = 0;
   refreshSnapshot(true);
   lastTouchAt = millis();
   touchHeld = true; // Wait for release of the touch that opened this screen.
@@ -592,7 +709,10 @@ void dismissGraphScreenForScreenSaver() {
 }
 
 void updateGraphScreenIfNeeded() {
-  if (!active || isScreenSaverActive() || millis() - lastRefreshAt < REFRESH_MS) return;
+  if (!active || isScreenSaverActive()) return;
+  // STAT: only the sprite again (no flicker of the header).
+  if (view == View::Stats && millis() - lastStatsDrawAt >= STATS_REFRESH_MS) drawChart();
+  if (millis() - lastRefreshAt < REFRESH_MS) return;
   lastRefreshAt = millis();
   const uint16_t count = graphHistoryCount();
   GraphHistoryPoint newest = {};
@@ -618,20 +738,31 @@ void handleGraphScreenTouch(uint16_t x, uint16_t y) {
     return;
   }
   if (y >= HEADER_Y && y < HEADER_Y + HEADER_H &&
-      x >= TAB_X && x < TAB_X + 3 * TAB_STEP + TAB_W) {
+      x >= TAB_X && x < TAB_X + (TAB_COUNT - 1) * TAB_STEP + TAB_W) {
     if ((x - TAB_X) % TAB_STEP >= TAB_W) return;
     const uint8_t selected = (x - TAB_X) / TAB_STEP;
-    if (selected < 4) {
-      const View tabs[4] = {View::Evolution, View::Temperature,
-                            View::Pressure, View::Attenuation};
-      if (tabs[selected] == View::Evolution && view != View::Evolution)
+    if (selected < TAB_COUNT) {
+      if (TABS[selected] == View::Evolution && view != View::Evolution)
         evolutionSeries = EvolutionSeries::SG;
-      view = tabs[selected];
+      if (TABS[selected] == View::Stats && view != View::Stats)
+        statsPage = 0;
+      view = TABS[selected];
       if (pointCount) {
         viewFirst = 0;
         viewLast = pointCount - 1;
       }
       drawScreen();
+    }
+    return;
+  }
+  if (view == View::Stats) {
+    // Only the arrow: right at the bottom right on the first page, left at
+    // the bottom left on the second.
+    const bool inArrow = y >= SPRITE_Y + ARROW_ZONE_TOP &&
+        (statsPage == 0 ? x >= SCREEN_W - ARROW_ZONE_W : x < ARROW_ZONE_W);
+    if (inArrow) {
+      statsPage = 1 - statsPage;
+      drawChart();
     }
     return;
   }

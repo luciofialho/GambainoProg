@@ -78,8 +78,9 @@ export function dashboardStatus(log: LogRow, batch: BatchRow | null, num: number
 }
 
 // Statistics view of the dashboard, from the batch state line (every 5 min).
-// Temperature mode and headspace volume only from firmware that sends them
-// (otherwise "" and the page shows "-").
+// Temperature mode, headspace and added volume, the counts of dumps and
+// additions and the ABV split only from firmware that sends them (otherwise
+// "" and the page shows "-").
 const TEMP_MODES: Record<string, string> = { chill: 'Chill', heat: 'Heat', idle: 'Idle' };
 function batchStats(batch: BatchRow | null) {
   if (!batch || batch.state_epoch === null) return undefined;
@@ -90,16 +91,25 @@ function batchStats(batch: BatchRow | null) {
     return `${Math.trunc(s / 3600)}:${two(Math.trunc(s / 60) % 60)}:${two(s % 60)}`;
   };
   const co2 = (mols: number | null) => mols === null ? ['', ''] : [mols.toFixed(3), (mols * 44.01).toFixed(1)];
+  const count = (value: number | null) => value === null ? '' : String(value);
+  const abvFermentation = batch.abv_total === null || batch.abv_added === null
+    ? null : batch.abv_total - batch.abv_added;
   return {
     tempMode: TEMP_MODES[batch.temp_mode ?? ''] ?? '',
     chillTime: duration(batch.chill_seconds),
     heatTime: duration(batch.heat_seconds),
     headspaceVolume: fixed(batch.headspace_volume, 2, ''),
     dumpedVolume: fixed(batch.dumped_volume, 2, ''),
-    reliefCount: batch.reliefs === null ? '' : String(batch.reliefs),
+    addedVolume: fixed(batch.added_volume, 2, ''),
+    dumpCount: count(batch.dump_count),
+    additionCount: count(batch.addition_count),
+    reliefCount: count(batch.reliefs),
     co2Headspace: co2(batch.mol_headspace),
     co2Solution: co2(batch.mol_dissolved),
     co2Vented: co2(batch.mol_ejected),
+    abvFermentation: fixed(abvFermentation, 2, ''),
+    abvAdded: fixed(batch.abv_added, 2, ''),
+    abvTotal: fixed(batch.abv_total, 2, ''),
   };
 }
 

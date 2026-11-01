@@ -124,8 +124,10 @@
 
   let status = null;
   let online = false;
-  // Statistics view (icon at the top right); the page always opens without it.
+  // Statistics view (icon at the top right); the page always opens without it,
+  // and the view always opens on its first page.
   let showStats = false;
+  let statsPage = 0;
 
   // ----------------------------------------------------------- main screen
   function drawWifi() {
@@ -193,8 +195,9 @@
 
   // ------------------------------------------------------------ statistics
   // Replaces everything to the right of the value blocks (icons, targets,
-  // labels and the dividers between the blocks) with one panel of batch
-  // counters: same font and spacing on every row, numbers aligned right.
+  // labels and the dividers between the blocks) with a panel of batch
+  // counters in two pages: same font and spacing on every row, numbers
+  // aligned right; an arrow at the bottom goes to the other page.
   const LABEL = rgb(238, 214, 157);
   const UNIT = LIGHTGREY;
   // The purple bar on the left, x = 208..217 with its anti-aliased edges
@@ -206,6 +209,13 @@
   const MOL_RIGHT = 405;     // CO2 rows: moles, then grams at STATS_RIGHT
   const PANEL_TOP = 84;      // below the yellow curve
   const PANEL_BOTTOM = 292;  // the purple bar at the bottom
+  // Row pitch, the same on both pages; the last row of the second page
+  // must stay above the arrow.
+  const STATS_PITCH = 19.5;
+  // The page arrow: centered at ARROW_Y, at the right on the first page
+  // (next) and at the left on the second (back); ARROW_ZONE wide to click.
+  const ARROW_Y = 280;
+  const ARROW_ZONE = 50;
 
   function statsShown() {
     return showStats && !!(status && status.stats);
@@ -215,22 +225,56 @@
     return typeof value === 'string' && value ? value : '-';
   }
 
-  function drawStats(st) {
+  // null label: the units line of the CO2 rows; GAP: half a row of space.
+  const GAP = 'gap';
+  function statsRows(st) {
     const pair = (value) => (Array.isArray(value) ? value : []);
-    // null label: the units line of the CO2 rows.
-    const rows = [
-      ['Temperature mode', st.tempMode],
-      ['Total chilling time', st.chillTime],
-      ['Total heating time', st.heatTime],
-      ['Headspace volume (L)', st.headspaceVolume],
-      ['Dumped volume (L)', st.dumpedVolume],
-      ['Added volume (L)', st.addedVolume],
+    if (statsPage === 0) {
+      return [
+        ['Temperature mode', st.tempMode],
+        ['Total chilling time', st.chillTime],
+        ['Total heating time', st.heatTime],
+        [GAP],
+        ['Headspace volume (L)', st.headspaceVolume],
+        ['Dumped volume (L)', st.dumpedVolume],
+        ['Added volume (L)', st.addedVolume],
+        ['Dumps', st.dumpCount],
+        ['Additions', st.additionCount],
+      ];
+    }
+    return [
       ['Total reliefs', st.reliefCount],
+      [GAP],
       [null],
       ['CO2 headspace', ...pair(st.co2Headspace)],
       ['CO2 in solution', ...pair(st.co2Solution)],
       ['CO2 vented', ...pair(st.co2Vented)],
+      [GAP],
+      ['ABV fermentation (%)', st.abvFermentation],
+      ['ABV added (%)', st.abvAdded],
+      ['ABV total (%)', st.abvTotal],
     ];
+  }
+
+  function drawArrow() {
+    const tip = statsPage === 0 ? STATS_RIGHT : STATS_LEFT;
+    const base = statsPage === 0 ? tip - 12 : tip + 12;
+    ctx.fillStyle = LABEL;
+    ctx.beginPath();
+    ctx.moveTo(tip, ARROW_Y);
+    ctx.lineTo(base, ARROW_Y - 8);
+    ctx.lineTo(base, ARROW_Y + 8);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function inArrowZone(x, y) {
+    if (y < ARROW_Y - 11 || y >= PANEL_BOTTOM) return false;
+    return statsPage === 0 ? x >= W - ARROW_ZONE : x >= 218 && x < 218 + ARROW_ZONE;
+  }
+
+  function drawStats(st) {
+    const rows = statsRows(st);
     for (let i = 0; i < PURPLE_BAR.length; ++i) {
       const x = PURPLE_BAR[i][0];
       const width = (i + 1 < PURPLE_BAR.length ? PURPLE_BAR[i + 1][0] : x + 1) - x;
@@ -238,11 +282,14 @@
     }
     fillRect(218, PANEL_TOP, W - 218, 289 - PANEL_TOP, BLACK);
     fillRect(221, 289, W - 221, PANEL_BOTTOM - 289, BLACK);  // keeps the inner curve
-    // Half a row of extra space between the temperature rows and the rest.
-    const GAP_AFTER = 3;
-    const pitch = (PANEL_BOTTOM - PANEL_TOP) / (rows.length + 0.5);
-    rows.forEach(([label, value, grams], i) => {
-      const y = Math.round(PANEL_TOP + pitch * (i + 0.5 + (i >= GAP_AFTER ? 0.5 : 0)));
+    let slot = 0;  // in rows, from the panel top
+    rows.forEach(([label, value, grams]) => {
+      if (label === GAP) {
+        slot += 0.5;
+        return;
+      }
+      const y = Math.round(PANEL_TOP + STATS_PITCH * (slot + 0.5));
+      slot += 1;
       if (label === null) {
         // A little higher: the descender of "g" would touch the row below.
         textOut(RIGHT, 12, MOL_RIGHT, y - 4, 'mol', UNIT, '0');
@@ -257,6 +304,7 @@
         textOut(RIGHT, 12, STATS_RIGHT, y, statText(grams), YELLOW, '0');
       }
     });
+    drawArrow();
   }
 
   // Touch zones in displayUtils.cpp processTouch(). The TFT graph, keyboard,
@@ -264,8 +312,12 @@
   // relative so the page also works under the cloud's /p/<id>/dashboard/;
   // a read-only status (cloud) keeps only the graphs.
   function mainAction(x, y) {
-    // A click anywhere on the statistics panel goes back to the normal view.
-    if (statsShown() && x >= 218 && y >= PANEL_TOP && y < PANEL_BOTTOM) return () => setStats(false);
+    // The arrow changes the statistics page; a click anywhere else on the
+    // panel goes back to the normal view.
+    if (statsShown() && x >= 218 && y >= PANEL_TOP && y < PANEL_BOTTOM) {
+      if (inArrowZone(x, y)) return () => setStatsPage(1 - statsPage);
+      return () => setStats(false);
+    }
     const editable = !(status && status.readOnly);
     if (editable && x >= 45 && x <= 160 && y <= 50) return () => go('../batch');
     if (editable && x < 80) return () => go('../tasks');
@@ -318,7 +370,13 @@
 
   function setStats(on) {
     showStats = on;
+    statsPage = 0;
     statsButton.setAttribute('aria-pressed', String(statsShown()));
+    render();
+  }
+
+  function setStatsPage(index) {
+    statsPage = index;
     render();
   }
 

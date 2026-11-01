@@ -7,6 +7,7 @@
 #include <IOTK_ESPAsyncServer.h>
 #include <IOTK_NTP.h>
 #include <math.h>
+#include "Additions.h"
 #include "GambainoCommon.h"
 #include "GraphHistory.h"
 #include "PovotoCommon.h"
@@ -110,6 +111,15 @@ bool buildState(uint32_t epoch, char *out, size_t size) {
   // Dashboard statistics: temperature mode and headspace volume (L).
   json.string("tm", ChillHeatMode == FMTCHILL ? "chill" : ChillHeatMode == FMTHEAT ? "heat" : "idle");
   json.number("hv", CountersData.headSpaceVolume, 2);
+  // Also for the statistics: added volume (L), dumps, additions, total and
+  // added ABV (%).
+  json.number("av", additionsVolumeL(), 2);
+  json.integer("dc", (long)CountersData.dumpCount);
+  json.integer("ac", additionsTotals().count);
+  float sg, abv, addedAbv;
+  estimateFermentation(currentFermentationInputs(), sg, abv, &addedAbv);
+  json.number("ab", beerABV, 2);
+  json.number("aa", addedAbv, 2);
   // Phase 2: versions of the set point and rule snapshots, and whether the
   // Povoto accepts edits; the cloud asks for snapshots when its copy differs.
   char hash[9];

@@ -34,6 +34,12 @@ export interface BatchRow {
   // Migration 0005; null until a state line of firmware that sends them.
   temp_mode: string | null;
   headspace_volume: number | null;
+  // Migration 0007, the same.
+  added_volume: number | null;
+  dump_count: number | null;
+  addition_count: number | null;
+  abv_total: number | null;
+  abv_added: number | null;
 }
 
 export interface LogRow {
@@ -128,8 +134,10 @@ export async function storeRecords(db: D1Database, site: number, records: LogRec
   const upsertState = db.prepare(
     `INSERT INTO batches (povoto_id, batch, name, date, og, first_epoch, last_epoch, state_epoch,
        chill_seconds, heat_seconds, mol_headspace, mol_dissolved, mol_ejected, reliefs,
-       dumped_volume, temp_mode, headspace_volume)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+       dumped_volume, temp_mode, headspace_volume, added_volume, dump_count, addition_count,
+       abv_total, abv_added)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+       ?18, ?19, ?20)
      ON CONFLICT (povoto_id, batch) DO UPDATE SET
        name = excluded.name, date = excluded.date, og = excluded.og,
        state_epoch = excluded.state_epoch,
@@ -137,12 +145,16 @@ export async function storeRecords(db: D1Database, site: number, records: LogRec
        mol_headspace = excluded.mol_headspace, mol_dissolved = excluded.mol_dissolved,
        mol_ejected = excluded.mol_ejected, reliefs = excluded.reliefs,
        dumped_volume = excluded.dumped_volume,
-       temp_mode = excluded.temp_mode, headspace_volume = excluded.headspace_volume
+       temp_mode = excluded.temp_mode, headspace_volume = excluded.headspace_volume,
+       added_volume = excluded.added_volume, dump_count = excluded.dump_count,
+       addition_count = excluded.addition_count,
+       abv_total = excluded.abv_total, abv_added = excluded.abv_added
      WHERE excluded.state_epoch >= COALESCE(batches.state_epoch, 0)`);
   for (const s of states) {
     statements.push(upsertState.bind(site * 100 + s.num, s.batch, s.batchName, s.batchDate, s.og,
       s.epoch, s.chillSeconds, s.heatSeconds, s.molHeadspace, s.molDissolved, s.molEjected,
-      s.reliefs, s.dumpedVolume, s.tempMode, s.headspaceVolume));
+      s.reliefs, s.dumpedVolume, s.tempMode, s.headspaceVolume, s.addedVolume, s.dumpCount,
+      s.additionCount, s.abvTotal, s.abvAdded));
   }
   // Batch 0 (no batch open) only feeds the dashboard: two days of rows are kept.
   const pruneNoBatch = db.prepare('DELETE FROM logs WHERE povoto_id = ? AND batch = 0 AND epoch < ?');

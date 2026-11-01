@@ -62,6 +62,7 @@ Estado do batch (uma linha JSON, até ~330 bytes; o SideKick aceita até 400):
 | `rc` | reliefs (`totalReliefCount`); firmware before the rename sent `nx`, which the cloud still accepts |
 | `dv` | volume descartado por tarefas Dump (L) |
 | `tm`, `hv` | modo de temperatura (`"chill"`, `"heat"`, `"idle"`; `ChillHeatMode`: a pausa conta como o modo interrompido só enquanto corre o descanso, desde 31/10/2026) e volume do headspace (L), para as estatísticas do dashboard (desde 10/2026; ausentes = firmware anterior) |
+| `av`, `dc`, `ac`, `ab`, `aa` | volume adicionado (L), dumps (`dumpCount`), adições registradas, ABV total e ABV adicionado (%), para as duas páginas de estatísticas (desde 11/2026, migração 0007; ausentes = firmware anterior) |
 | `hs`, `hr`, `ae` | fase 2: versões dos snapshots de set points e regras, edições aceitas |
 
 ## Log sintético (modo debug)

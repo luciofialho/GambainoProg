@@ -95,6 +95,7 @@ CountersData_t CountersData = {
   .CO2MolsProducedPerLiter = 0.0,
   .headSpaceVolume = 0.0f,
   .dumpedVolume = 0.0f,
+  .dumpCount = 0,
   .correctionPlato = 0.0f,
   .totalChillTime = 0,
   .totalHeatTime = 0,
@@ -400,6 +401,7 @@ bool readCountersDataFromEEPROM() {
   CountersData.dumpedVolume = store.getFloat("dumpedVolume", defaultCountersData.dumpedVolume);
   if (!isfinite(CountersData.dumpedVolume) || CountersData.dumpedVolume < 0.0f)
     CountersData.dumpedVolume = defaultCountersData.dumpedVolume;
+  CountersData.dumpCount = store.getUInt("dumpCount", defaultCountersData.dumpCount);
   CountersData.correctionPlato = store.getFloat("correctPlato", defaultCountersData.correctionPlato);
   if (!isfinite(CountersData.correctionPlato)) CountersData.correctionPlato = defaultCountersData.correctionPlato;
   CountersData.totalChillTime = store.getInt("chillTime", defaultCountersData.totalChillTime);
@@ -484,6 +486,7 @@ bool writeCountersDataToNIV() {
     sizeof(CountersData.CO2MolsProducedPerLiter)) && saved;
   saved = (store.putFloat("headSpace", CountersData.headSpaceVolume) == sizeof(CountersData.headSpaceVolume)) && saved;
   saved = (store.putFloat("dumpedVolume", CountersData.dumpedVolume) == sizeof(CountersData.dumpedVolume)) && saved;
+  saved = (store.putUInt("dumpCount", CountersData.dumpCount) == sizeof(CountersData.dumpCount)) && saved;
   saved = (store.putFloat("correctPlato", CountersData.correctionPlato) == sizeof(CountersData.correctionPlato)) && saved;
   saved = (store.putInt("chillTime", CountersData.totalChillTime) == sizeof(CountersData.totalChillTime)) && saved;
   saved = (store.putInt("heatTime", CountersData.totalHeatTime) == sizeof(CountersData.totalHeatTime)) && saved;
@@ -765,6 +768,7 @@ void resetCountersForNewBatch() {
   CountersData.CO2MolsProducedPerLiter = 0.0;
   CountersData.headSpaceVolume = 0.0f;
   CountersData.dumpedVolume = 0.0f;
+  CountersData.dumpCount = 0;
   CountersData.totalChillTime = 0;
   CountersData.totalHeatTime = 0;
   CountersData.co2DissolvedMode = 2; // initial

@@ -215,6 +215,8 @@ struct CountersData_t {
   float headSpaceVolume;
   // Beer volume removed through completed manual Dump tasks (L).
   float dumpedVolume;
+  // Dump tasks that added to dumpedVolume.
+  uint32_t dumpCount;
   float correctionPlato;
   long int totalChillTime; // seconds
   long int totalHeatTime;  // seconds

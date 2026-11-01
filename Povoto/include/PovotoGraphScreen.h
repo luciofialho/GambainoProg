@@ -4,7 +4,8 @@
 #include <Arduino.h>
 
 enum class GraphScreenView : uint8_t {
-  Temperature, Pressure, Attenuation, Evolution
+  Temperature, Pressure, Attenuation, Evolution,
+  Stats  // batch statistics in two pages (BatchStats.h), no graph
 };
 
 bool isGraphScreenActive();

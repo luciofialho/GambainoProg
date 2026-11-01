@@ -99,7 +99,8 @@ struct FermentationInputs {
 };
 FermentationInputs currentFermentationInputs();
 // Pure: SG and ABV of a state (calculateFermentationState() with the current one).
-void estimateFermentation(const FermentationInputs &in, float &sg, float &abv);
+// addedAbv: the part of abv from the ethanol added by the additions.
+void estimateFermentation(const FermentationInputs &in, float &sg, float &abv, float *addedAbv = nullptr);
 // New batch: empties the hours and the cached result; not persisted.
 void resetDailyHeadspaceTracking();
 

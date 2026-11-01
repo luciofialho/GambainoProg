@@ -45,6 +45,11 @@ export interface StateRecord {
   // Dashboard statistics; null: older firmware.
   tempMode: 'chill' | 'heat' | 'idle' | null;
   headspaceVolume: number | null;
+  addedVolume: number | null;
+  dumpCount: number | null;
+  additionCount: number | null;
+  abvTotal: number | null;
+  abvAdded: number | null;
   // Phase 2: versions of the set point and rule snapshots, edits accepted.
   // null: firmware without phase 2.
   setpointHash: string | null;
@@ -158,6 +163,11 @@ function stateFrom(raw: Record<string, unknown>, nowUtc: number): StateRecord | 
     // An unknown mode (newer firmware) is not an error: it is just not shown.
     tempMode: raw.tm === 'chill' || raw.tm === 'heat' || raw.tm === 'idle' ? raw.tm : null,
     headspaceVolume: num(raw.hv),
+    addedVolume: num(raw.av),
+    dumpCount: optionalInt(raw.dc, 0, 0xffffffff),
+    additionCount: optionalInt(raw.ac, 0, 0xffff),
+    abvTotal: num(raw.ab),
+    abvAdded: num(raw.aa),
     setpointHash: hash(raw.hs),
     rulesHash: hash(raw.hr),
     editsAccepted: raw.ae === undefined ? null : raw.ae === 1,

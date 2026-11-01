@@ -57,6 +57,19 @@ test('dashboard statistics in the state line', () => {
   assert.equal(older.headspaceVolume, null);
 });
 
+test('statistics pages: added volume, counts and ABV split in the state line', () => {
+  const [state] = parseBody(fixture('2026-11-stats-pages.ndjson'), NOW).states;
+  assert.equal(state.addedVolume, 2.5);
+  assert.equal(state.dumpCount, 2);
+  assert.equal(state.additionCount, 3);
+  assert.equal(state.abvTotal, 6.1);
+  assert.equal(state.abvAdded, 0.8);
+  const older = parseBody(fixture('2026-10-dashboard-stats.ndjson'), NOW).states[0];
+  assert.equal(older.addedVolume, null);
+  assert.equal(older.dumpCount, null);
+  assert.equal(older.abvAdded, null);
+});
+
 test('a newer firmware: unknown fields are ignored, unknown kinds rejected alone', () => {
   const lines = fixture('2026-10-phase2.ndjson').trim().split('\n');
   const newer = [

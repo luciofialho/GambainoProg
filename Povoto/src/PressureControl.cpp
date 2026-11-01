@@ -2293,7 +2293,7 @@ void calculateFermentationState() {
 }
 
 // Pure: SG and ABV of the state in (the /additions preview uses a scaled copy).
-void estimateFermentation(const FermentationInputs &in, float &beerSG, float &beerABV) {
+void estimateFermentation(const FermentationInputs &in, float &beerSG, float &beerABV, float *addedAbv) {
   // [ADDITIONS] Equivalent original extract of the mixture (docs/additions.md);
   // without additions it is SGToApparentPlato(OG).
   const float OE = equivalentOriginalPlatoOf(in.dilution, in.addedExtractPerLiterG);
@@ -2365,6 +2365,12 @@ void estimateFermentation(const FermentationInputs &in, float &beerSG, float &be
     beerABW *
     beerDensityKgL /
     0.78924f;
+
+  // Split by ethanol mass (dashboard statistics).
+  if (addedAbv) {
+    const float ethanolPerLiterG = producedEthanolMassPerLiterG + addedEthanolPerLiterG;
+    *addedAbv = ethanolPerLiterG > 0.0f ? beerABV * addedEthanolPerLiterG / ethanolPerLiterG : 0.0f;
+  }
 }
 
 static float adjustedPressureForPostRelief(float postReliefPressure,

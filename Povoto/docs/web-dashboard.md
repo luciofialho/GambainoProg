@@ -42,19 +42,32 @@ on), so pages whose Back/Cancel lead to `/` now return to the dashboard.
 
 The statistics icon toggles a view (the page always opens without it) that replaces
 everything to the right of the value blocks (icons, targets, labels and the
-orange dividers; the purple bar on the left is redrawn unbroken) with one
+orange dividers; the purple bar on the left is redrawn unbroken) with a
 panel of batch counters (`stats` in `status.json`, texts as shown), same
-font and spacing on every row, numbers aligned right, units in the labels:
+font and spacing on every row, numbers aligned right, units in the labels.
+It has two pages and always opens on the first; an arrow at the bottom of the panel (right on the first page,
+left on the second) goes to the other one:
 
-- Temperature mode (`ChillHeatMode`: Chill / Heat / Idle), Total chilling
-  time and Total heating time (hh:mm:ss, hours unlimited);
-- Headspace volume and Dumped volume (L);
-- Total reliefs; CO2 headspace, CO2 solution and CO2 vented in two columns,
-  mol and g (44.01 g/mol), under a units line.
+1. Temperature mode (`ChillHeatMode`: Chill / Heat / Idle), Total chilling
+   time and Total heating time (hh:mm:ss, hours unlimited); Headspace,
+   Dumped and Added volume (L); Dumps (`CountersData.dumpCount`: Dump tasks
+   that added to the dumped volume) and Additions (registered additions).
+2. Total reliefs; CO2 headspace, CO2 solution and CO2 vented in two columns,
+   mol and g (44.01 g/mol), under a units line; ABV of the fermentation,
+   added and total (the main screen's ABV), split by ethanol mass
+   (`estimateFermentation()` `addedAbv`).
 
-The set point touch zones are off in this view. The cloud fills `stats` from
-the batch state line (every 5 min); it has no temperature mode nor
-headspace volume, shown as "-".
+A click on the panel outside the arrow closes the view. The set point touch
+zones are off in this view. The cloud fills `stats` from the batch state
+line (every 5 min; docs/cloud-log.md); values the Povoto's firmware does
+not send yet are shown as "-".
+
+On the TFT the same pages are the fifth tab of the graph screen, STAT
+(`PovotoGraphScreen.cpp`; the batch capsule of the header is one tab
+shorter to make room), with the same rows and the same arrows at the
+bottom corners; only the arrow is a touch zone there, and the sprite is
+redrawn every 3 s. The texts of both come from `batchStatsTexts()`
+(`BatchStats.cpp`).
 
 Both logos (`/assets/povoto.svg`, cropped to its drawing by CSS, and `/assets/brewtal.svg`; files in `data/www/assets`, in LittleFS like the pages) are inverted to light on the
 dark page. In the cloud only, the data age (`updated` in

@@ -27,6 +27,7 @@
 #include "CalibrationEvents.h"
 #include "Feedback.h"
 #include "Additions.h"
+#include "BatchStats.h"
 #include "VentingTest.h"
 #include "ValveCleaning.h"
 #include "TemperatureLearning.h"
@@ -319,23 +320,14 @@ static void dashboardJsonString(String &json, const char *key, const char *value
   json += ',';
 }
 
-// hh:mm:ss, hours without limit.
-static void dashboardDuration(char *out, size_t size, long seconds) {
-  if (seconds < 0) seconds = 0;
-  snprintf(out, size, "%ld:%02ld:%02ld", seconds / 3600, (seconds / 60) % 60, seconds % 60);
-}
-
-// "key":["mol","g"], (CO2, 44.01 g/mol).
-static void dashboardMolsAndGrams(String &json, const char *key, double mols) {
-  char mol[24], grams[24];
-  snprintf(mol, sizeof(mol), "%.3f", mols);
-  snprintf(grams, sizeof(grams), "%.1f", mols * 44.01);
+// "key":["mol","g"], (CO2, BatchStatsTexts).
+static void dashboardMolsAndGrams(String &json, const char *key, const char (&molsAndGrams)[2][24]) {
   json += '"';
   json += key;
   json += "\":[";
-  dashboardJsonText(json, mol);
+  dashboardJsonText(json, molsAndGrams[0]);
   json += ',';
-  dashboardJsonText(json, grams);
+  dashboardJsonText(json, molsAndGrams[1]);
   json += "],";
 }
 
@@ -397,25 +389,26 @@ void handleDashboardStatus(AsyncWebServerRequest *request) {
   snprintf(text, sizeof(text), "%.2f", beerABV);
   dashboardJsonString(json, "abv", noBatch ? "" : text);
 
-  // Statistics view of the dashboard (statistics icon): texts as shown.
+  // Statistics view of the dashboard (statistics icon): texts as shown, the
+  // same as the STAT tab of the TFT graph screen.
+  BatchStatsTexts stats;
+  batchStatsTexts(stats);
   json += "\"stats\":{";
-  dashboardJsonString(json, "tempMode",
-      ChillHeatMode == FMTCHILL ? "Chill" : ChillHeatMode == FMTHEAT ? "Heat" : "Idle");
-  dashboardDuration(text, sizeof(text), CountersData.totalChillTime);
-  dashboardJsonString(json, "chillTime", text);
-  dashboardDuration(text, sizeof(text), CountersData.totalHeatTime);
-  dashboardJsonString(json, "heatTime", text);
-  snprintf(text, sizeof(text), "%.2f", CountersData.headSpaceVolume);
-  dashboardJsonString(json, "headspaceVolume", text);
-  snprintf(text, sizeof(text), "%.2f", CountersData.dumpedVolume);
-  dashboardJsonString(json, "dumpedVolume", text);
-  snprintf(text, sizeof(text), "%.2f", additionsVolumeL());
-  dashboardJsonString(json, "addedVolume", text);
-  snprintf(text, sizeof(text), "%lu", (unsigned long)CountersData.totalReliefCount);
-  dashboardJsonString(json, "reliefCount", text);
-  dashboardMolsAndGrams(json, "co2Headspace", headSpaceCO2Mols);
-  dashboardMolsAndGrams(json, "co2Solution", CountersData.CO2InSolution);
-  dashboardMolsAndGrams(json, "co2Vented", CountersData.totalMolsEjected);
+  dashboardJsonString(json, "tempMode", stats.tempMode);
+  dashboardJsonString(json, "chillTime", stats.chillTime);
+  dashboardJsonString(json, "heatTime", stats.heatTime);
+  dashboardJsonString(json, "headspaceVolume", stats.headspaceVolume);
+  dashboardJsonString(json, "dumpedVolume", stats.dumpedVolume);
+  dashboardJsonString(json, "addedVolume", stats.addedVolume);
+  dashboardJsonString(json, "dumpCount", stats.dumpCount);
+  dashboardJsonString(json, "additionCount", stats.additionCount);
+  dashboardJsonString(json, "reliefCount", stats.reliefCount);
+  dashboardJsonString(json, "abvFermentation", stats.abvFermentation);
+  dashboardJsonString(json, "abvAdded", stats.abvAdded);
+  dashboardJsonString(json, "abvTotal", stats.abvTotal);
+  dashboardMolsAndGrams(json, "co2Headspace", stats.co2Headspace);
+  dashboardMolsAndGrams(json, "co2Solution", stats.co2Solution);
+  dashboardMolsAndGrams(json, "co2Vented", stats.co2Vented);
   json.remove(json.length() - 1);  // last comma
   json += "},";
 

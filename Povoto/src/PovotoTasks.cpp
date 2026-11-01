@@ -155,6 +155,7 @@ void endDumpTask() {
   scaleDissolvedCO2ForBeerVolume(dumpStartBeerVolumeL, beerVolume);
   if (isfinite(dumpedThisTask) && dumpedThisTask > 0.0f) {
     CountersData.dumpedVolume += dumpedThisTask;
+    ++CountersData.dumpCount;
     writeCountersDataToNIV();
   }
   closeTaskLog(taskEndOutcome, &dump);
