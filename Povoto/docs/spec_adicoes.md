@@ -98,7 +98,7 @@ enfileira) ou "Back". Massas em kg e volumes em L, com 3 casas.
   Tabarié, `SG_extrato = SG − (SG_alc(w) − 1)`, `w = m_eth / (Vₐ · 1000 · SG · 0,9982)`.
 - **Álcool**: `m_eth = Vₐ · 1000 · ABV/100 · 0,78924` g.
 - Fator de CO₂ dos açúcares de fruta, mel, candi syrup e suco: o da glicose (hexoses).
-- Descrição (primeira página): texto curto, até 23 caracteres; aspas e `<>&\` viram espaço.
+- Descrição (primeira página, obrigatória): texto curto, até 23 caracteres, sem espaços nas pontas; aspas e `<>&\` viram espaço.
 
 ### 3.2 Volume dissolvido
 

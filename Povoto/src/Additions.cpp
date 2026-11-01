@@ -212,8 +212,9 @@ static void readDescription(AsyncWebServerRequest *request, bool post, char (&ou
   for (size_t i = 0; i < note.length() && n < ADDITION_NOTE_SIZE - 1; ++i) {
     char c = note[i];
     if (c < 32 || c > 126 || c == '"' || c == '\'' || c == '\\' || c == '<' || c == '>' || c == '&') c = ' ';
-    out[n++] = c;
+    if (c != ' ' || n > 0) out[n++] = c; // no leading spaces
   }
+  while (n > 0 && out[n - 1] == ' ') --n;
   out[n] = '\0';
 }
 
@@ -345,6 +346,10 @@ static bool buildPlan(AsyncWebServerRequest *request, AdditionPlan &plan, char *
   plan.co2Factor = plan.extractG > 0.0f ? info.co2Factor : 1.0f;
 
   readDescription(request, true, plan.note);
+  if (!plan.note[0]) {
+    snprintf(error, errorSize, "Give the description.");
+    return false;
+  }
   return true;
 }
 
@@ -670,13 +675,15 @@ void handleAdditionsPage(AsyncWebServerRequest *request) {
   if (request->hasParam("m")) id = request->getParam("m")->value().toInt();
   char description[ADDITION_NOTE_SIZE];
   readDescription(request, false, description);
-  if (!pending && fermenting && id >= 0 && id < ADDITION_MATERIAL_COUNT) {
+  const bool materialChosen = !pending && fermenting && id >= 0 && id < ADDITION_MATERIAL_COUNT;
+  if (materialChosen && description[0]) {
     appendMaterialForm(html, (uint8_t)id, description);
     pageEnd(html);
     request->send(200, "text/html", html);
     return;
   }
-  if (!pending && lastMessage[0]) appendf(html, "<div class='msg'>%s</div>", lastMessage);
+  if (materialChosen) html += "<div class='msg'>Give the description.</div>";
+  else if (!pending && lastMessage[0]) appendf(html, "<div class='msg'>%s</div>", lastMessage);
 
   const AdditionsTotals totals = additionsTotals();
   appendf(html, "<p>%u additions: %.3f L, %.3f kg of extract, %.3f kg of ethanol.<br>"
@@ -690,7 +697,7 @@ void handleAdditionsPage(AsyncWebServerRequest *request) {
     appendVolumeBefore(html);
     html += "<h2>What are you adding?</h2><form action='/additions' method='GET' class='mats'>"
             "<div class='form-group'><label>Description:</label>"
-            "<input type='text' name='note' maxlength='23' value='";
+            "<input type='text' name='note' maxlength='23' required value='";
     html += description;
     html += "'></div>";
     for (const MaterialGroup &group : MATERIAL_GROUPS) {
