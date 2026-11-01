@@ -7,6 +7,7 @@
 #include "PovotoCommon.h"
 #include "datalog.h"
 #include "NucleationRecord.h"
+#include "Additions.h"
 #include "IOTK.h"
 #include <IOTK_NTP.h>
 
@@ -75,6 +76,7 @@ static void openTaskLog(byte type) {
   closeTaskLog("cancelled", nullptr); // a task replaced before being finished
   sendTaskLog();
   taskLog = {};
+  clearTaskLogAdditionFields(taskLog); // [ADDITIONS]
   taskLog.task = taskWindowTypeToText(type);
   taskLog.outcome = "";
   taskLog.co2Mode = "";
@@ -136,7 +138,11 @@ void startDumpTask() {
   startTask(1);
 }
 void startGasTask()            { startTask(2); }
-void startLiquidTask()         { startTask(3); }
+void startLiquidTask() {
+  if (!tasksAllowed()) return;
+  additionsLiquidTaskStarted(); // [ADDITIONS] V of the addition registered after it
+  startTask(3);
+}
 void startDryHoppingTask()     { startTask(4); }
 void startDynamicHoppingTask() { startTask(5); }
 
@@ -250,6 +256,7 @@ void handleTasksPage(AsyncWebServerRequest *request) {
   html += "<a href='/tasks/start?type=3' class='menu-button'>Liquid addition</a>";
   html += "<a href='/tasks/start?type=4' class='menu-button'>Dry hopping</a>";
   html += "<a href='/tasks/start?type=5' class='menu-button'>Dynamic hopping</a>";
+  html += "<a href='/additions' class='menu-button'>Register addition</a>"; // [ADDITIONS]
   html += "</div>";
   html += "<div class='back-link'><a href='/menu'>&#8592; Back to menu</a></div>";
   html += "</div></body></html>";

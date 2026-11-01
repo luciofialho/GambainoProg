@@ -596,6 +596,19 @@ void doTaskDataLog(const TaskLogData &data) {
     GLogAddData("Pressure+3min");
     GLogAddData("Pressure+5min");
     GLogAddData("Pressure+10min");
+    // [ADDITIONS]
+    GLogAddData("AddVolumeBefore");
+    GLogAddData("AddVolume");
+    GLogAddData("AddExtractG");
+    GLogAddData("AddEthanolG");
+    GLogAddData("AddABV");
+    GLogAddData("AddForm");
+    GLogAddData("AddType");
+    GLogAddData("AddCO2Factor");
+    GLogAddData("AddOEeq");
+    GLogAddData("AddSGAfter");
+    GLogAddData("AddHeadspaceShift");
+    GLogAddData("AddNote");
     headerWritten = sendLogHeader("Task", headerAttempts);
   }
 
@@ -630,5 +643,19 @@ void doTaskDataLog(const TaskLogData &data) {
   GLogAddData(data.pressureAfter[1], 6);
   GLogAddData(data.pressureAfter[2], 6);
   GLogAddData(data.pressureAfter[3], 6);
+  // [ADDITIONS]
+  GLogAddData(data.addVolumeBefore, 3);
+  GLogAddData(data.addVolume, 3);
+  GLogAddData(data.addExtractG, 1);
+  GLogAddData(data.addEthanolG, 1);
+  GLogAddData(data.addABV, 2);
+  GLogAddData(data.addForm);
+  GLogAddData(data.addType);
+  GLogAddData(data.addCO2Factor, 3);
+  GLogAddData(data.addOEeq, 3);
+  GLogAddData(data.addSGAfter, 5);
+  if (data.addHeadspaceShift >= 0) GLogAddData(data.addHeadspaceShift);
+  else GLogAddData("");
+  GLogAddData(data.addNote);
   GLogSend();
 }

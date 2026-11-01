@@ -6,12 +6,12 @@ Implementação em `src/PressureControl.cpp` (`calculateFermentationState()`, `S
 ## Cálculo (por litro de cerveja)
 
 ```
-OE    = SGToApparentPlato(OG) + addedPlato           (°P; no mosto, aparente = real)
+OE    = OE_eq (= SGToApparentPlato(OG) sem adições)   (°P; no mosto, aparente = real)
 SG0   = ApparentPlatoToSG(OE)
 m0    = 1000 · 0,9982 · SG0                          (g/L; SG 20/20 → densidade)
 mE0   = m0 · OE / 100
 mCO2  = 44,0095 · CO2MolsProducedPerLiter
-mFerm = mCO2 · 2,0665 / 0,9565                       (Balling)
+mFerm = mCO2 · 2,0665 / 0,9565 − Q                   (Balling; Q = excesso dos açúcares adicionados)
 mEtOH = mCO2 / 0,9565
 mY    = mCO2 · 0,11 / 0,9565
 m     = m0 − mCO2 − mY                               (cerveja clarificada e desgaseificada)
@@ -19,8 +19,13 @@ RE    = 100 · (mE0 − mFerm) / m                      (extrato real, °P)
 q     = 1,220 + 0,001 · OE                           (quociente de atenuação de Balling)
 AE    = (RE − (1 − 1/q) · OE) · q                    (extrato aparente, °P)
 SG    = ApparentPlatoToSG(AE)
-ABV   = 100 · mEtOH / m · 0,9982 · SG / 0,78924
+SG   += SG_alc(wTotal) − SG_alc(wFerm)               (só com adições de etanol ou açúcar; Tabarié)
+ABV   = 100 · (mEtOH + X) / m · 0,9982 · SG / 0,78924
 ```
+
+**Adições** (`docs/additions.md`): `OE_eq` inverte `E = E₀(OG)·D + A` (extrato por litro da mistura);
+`X` é o etanol adicionado por litro; `wFerm = (mEtOH − Q/2,0665)/m`, `wTotal = (mEtOH + X)/m`; `SG_alc` é
+a densidade água-etanol da OIML R 22 a 20 °C. Sem adições, o cálculo é idêntico ao anterior.
 
 - **Polinômio SG ↔ °P**: `°P = 135,997·SG³ − 630,272·SG² + 1111,14·SG − 616,868` (ASBC; citado em
   Quek et al., 2019, *Amylase* 3:1–18, doi:10.1515/amylase-2019-0001, eq. 3). A volta (°P → SG) é por

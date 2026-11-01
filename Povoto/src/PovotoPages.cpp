@@ -26,6 +26,7 @@
 #include "SensorZero.h"
 #include "CalibrationEvents.h"
 #include "Feedback.h"
+#include "Additions.h"
 #include "VentingTest.h"
 #include "ValveCleaning.h"
 #include "TemperatureLearning.h"
@@ -2101,14 +2102,15 @@ void handleBatchDataPage(AsyncWebServerRequest *request) {
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "</div>", remaining);
 
-  remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, "<div class='form-group'>"
-               "<label for='addedPlato'>Added &deg;P:</label>", remaining);
-  sprintf(buffer, "<input type='number' id='addedPlato' name='addedPlato' value='%.2f' step='0.01' min='0' placeholder='0.00'>", BatchData.addedPlato);
-  remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, buffer, remaining);
-  remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, "</div>", remaining);
+  { // [ADDITIONS] Read-only totals; additions are registered on their own page.
+    const AdditionsTotals totals = additionsTotals();
+    snprintf(buffer, sizeof(buffer),
+             "<div class='form-group'><label>Additions:</label>%u, equivalent OE %.3f &deg;P (%+.3f &deg;P) "
+             "<a href='/additions'>Additions</a></div>",
+             (unsigned)totals.count, totals.oeEq, totals.addedPlato);
+    remaining = BUFFER_SIZE - strlen(html) - 1;
+    strncat(html, buffer, remaining);
+  }
 
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<div class='form-group'>"
@@ -2174,12 +2176,6 @@ void handleBatchDataUpdate(AsyncWebServerRequest *request) {
   if (request->hasParam("batchOG", true)) {
     BatchData.batchOG = request->getParam("batchOG", true)->value().toFloat();
   }
-  bool fermentablesAdded = false;
-  if (request->hasParam("addedPlato", true)) {
-    const float addedPlato = request->getParam("addedPlato", true)->value().toFloat();
-    fermentablesAdded = isfinite(addedPlato) && addedPlato > BatchData.addedPlato;
-    BatchData.addedPlato = addedPlato;
-  }
   if (request->hasParam("initialBeerVolume", true)) {
     const float volume = request->getParam("initialBeerVolume", true)->value().toFloat();
     if (isfinite(volume) && volume >= 0.0f) {
@@ -2198,9 +2194,7 @@ void handleBatchDataUpdate(AsyncWebServerRequest *request) {
   
   writeBatchDataToNIV();
   writeCountersDataToNIV();
-  // A refermentation is expected: the half-life returns to equilibrium sooner.
-  if (fermentablesAdded) notifyFermentablesAdded();
-  
+
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
   html += "<meta http-equiv='refresh' content='2;url=/menu'>";

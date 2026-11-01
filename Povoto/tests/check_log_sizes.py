@@ -30,7 +30,10 @@ STRING_MAX = {
     "data.gasHeadspaceUpdateStatus": 32,          # longest status is 31
     'data.dailyState ? data.dailyState : ""': 5,
     "data.task": 15,                              # "Dynamic Hopping"
-    "data.outcome": 9,                            # "cancelled"
+    "data.outcome": 10,                           # "registered" (Addition rows)
+    "data.addForm": 6,                            # "liquid"
+    "data.addType": 8,                            # "dextrose"
+    "data.addNote": 23,                           # ADDITION_NOTE_SIZE - 1
     "startText": 19,                              # ISO local time
     "endText": 19,
     "data.co2Mode": 15,                           # "half-life-armed"

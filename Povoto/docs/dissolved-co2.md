@@ -30,7 +30,7 @@ Os valores 0 e 1 mantêm o significado da versão anterior (um aparelho atualiza
 | inicial | equilíbrio | ≥ 3 reliefs em Fermenting |
 | equilíbrio | half-life | taxa da fase gasosa < 0,3 g/L/d por **3 h** ininterruptas |
 | half-life | equilíbrio | taxa > 0,5 g/L/d por **6 h** ininterruptas |
-| half-life | armado | `BatchData.addedPlato` aumentou (página Batch) |
+| half-life | armado | adição com extrato registrada (página `/additions`, `docs/additions.md`) |
 | armado | equilíbrio | taxa > 0,3 g/L/d por **1 h** ininterrupta |
 | armado | half-life | 7 dias desde o armado (época NTP em `co2ArmedAt`; sem NTP, espera) |
 

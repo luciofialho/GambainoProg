@@ -84,6 +84,11 @@ DailyHeadspaceLogData getDailyHeadspaceLogData(); // re-evaluates when NTP is va
 void rebaseDailyHeadspace(float deltaL, const char *reason);
 // Empties the hours and the held value, speeds up the EMA; persists.
 void clearDailyHeadspace(const char *reason);
+// [ADDITIONS] Moves the applied headspace and the EMA by deltaL (not persisted
+// here); false when the result is not a valid headspace.
+bool shiftHeadspaceForAddition(float deltaL);
+// beerSG and beerABV from the CO2 produced and the additions.
+void calculateFermentationState();
 // New batch: empties the hours and the cached result; not persisted.
 void resetDailyHeadspaceTracking();
 
@@ -112,6 +117,7 @@ void getCO2RateLabel(char *out, size_t outSize);
 // TBLV in seconds: the longer of the last interval between vents and the time since the last one.
 float getTimeBetweenVentsSeconds();
 float SGToApparentPlato(float sg);
+float ApparentPlatoToSG(float apparentPlato);
 float SGToRealPlato(float sg);
 // Balling's attenuation quotient q(OE) = 1.220 + 0.001 * OE (docs/extract.md).
 float attenuationQuotient(float originalPlato);

@@ -29,6 +29,8 @@ Contexto técnico: `analise-160-headspace-vs-Tenv.md` (rev. 9).
 - [ ] P3 Remover o clamp p < 0 / I ≤ I0, ou registrar a leitura bruta.
 - [ ] P3 `tests/check_storage_schema.py` falha em FMTData (ventResidual, ventResidual05, ventResidual18).
 - [ ] P3 ENV_TEMP_VALID: checar a idade da última T ambiente recebida.
+- [ ] P3 Adições (`docs/additions.md`, 2026-11-01): propagar o registro para TFT, comando cloud e SideKick depois de depurado na web.
+- [ ] P3 `correctionPlato` (seção 4.9 do paper): repensar; hoje não entra no cálculo.
 
 ## 4. Análises pendentes
 - [x] P1 Onde nasce a dependência da T ambiente: histerese (rev. 7).

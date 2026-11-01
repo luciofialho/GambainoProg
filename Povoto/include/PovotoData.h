@@ -148,7 +148,6 @@ struct BatchData_t {
   uint16_t batchNumber;
   char batchDate[11];
   float batchOG;
-  float addedPlato;
   float initialBeerVolume;
   float startPressure;
   float startTemperature;
@@ -254,6 +253,16 @@ struct CountersData_t {
   float co2TransRate;
   uint32_t co2TransRateAt;
   uint32_t co2TransReliefAt;
+  // [ADDITIONS] Material additions (docs/additions.md), per liter of the
+  // current mixture: dilution of the original wort (1 = none), added extract
+  // and ethanol (g/L), the added sugar still to ferment with its extract-
+  // equivalent excess of CO2 (g/L), and the excess already realized (g/L).
+  double additionDilution;
+  double addedExtractPerLiterG;
+  double addedEthanolPerLiterG;
+  double addSugarPoolGL;
+  double addSugarPoolExcessGL;
+  double addCO2ExcessGL;
 } __attribute__((packed));
 
 #define TEMP_STATE_STABLE          0
@@ -269,6 +278,35 @@ struct CountersData_t {
 #define CO2_TRANS_MIXED     3 // both in the same transition
 
 extern CountersData_t CountersData;
+
+// [ADDITIONS] Record of the batch's additions (blob "additions" in
+// pvt_counters, count x entry size), written only when an addition is
+// registered or undone. The undo inverts the entry's own numbers.
+constexpr uint8_t ADDITIONS_MAX = 16;
+constexpr size_t ADDITION_NOTE_SIZE = 24;
+struct AdditionEntry_t {
+  uint32_t epoch;        // local NTP epoch (0 = no NTP)
+  float volumeBefore;    // V (L)
+  float volumeAdded;     // Va (L)
+  float extractG;        // S (g)
+  float ethanolG;        // g
+  float abv;             // % v/v of the material
+  float co2Factor;       // CO2 yield relative to Balling's
+  float oeEq;            // equivalent original extract right after (P)
+  float sgAfter;         // beerSG right after
+  uint32_t reliefCount;  // totalReliefCount at the registration
+  uint8_t form;          // ADDITION_FORM_*
+  uint8_t type;          // ADDITION_TYPE_*
+  uint8_t headspaceShifted; // 1 = the applied headspace was reduced by Va
+  char note[ADDITION_NOTE_SIZE];
+} __attribute__((packed));
+struct AdditionsRecord_t {
+  uint8_t count;
+  AdditionEntry_t entries[ADDITIONS_MAX];
+};
+extern AdditionsRecord_t AdditionsRecord;
+bool readAdditionsRecordFromNIV();
+bool writeAdditionsRecordToNIV();
 
 // Function prototypes
 void povotoDataInit();

@@ -44,6 +44,7 @@
 #include "HoldTest.h"
 #include "ZeroDrift.h"
 #include "Feedback.h"
+#include "Additions.h"
 #include "BuildId.h"
 #include <esp_system.h>
 #include <esp_heap_caps.h>
@@ -156,25 +157,13 @@ char * getPovotoStatus(char *st) {
 
   getPeerStatus(st, MAXSTATUSLEN);
 
-  // Window type and end time
-  if (taskWindowType == 0) {
-    strnncat(st, "<br>Window: none<br>", MAXSTATUSLEN);
-  } else {
-    static const char *taskLabels[] = { "", "Dump", "Gas venting/injection", "Liquid addition", "Dry hopping", "Dynamic hopping" };
+  { // Window type and end time, in one line (room in the page for the additions)
+    static const char *taskLabels[] = { "none", "Dump", "Gas venting/injection", "Liquid addition", "Dry hopping", "Dynamic hopping" };
     const char *label = (taskWindowType <= 5) ? taskLabels[taskWindowType] : "Unknown";
-    snprintf(buf, 199, "<br>Window: %d (%s)<br>", taskWindowType, label);
-    strnncat(st, buf, MAXSTATUSLEN);
-  }
-  if (taskWindowEndTime == 0) {
-    strnncat(st, "Window end: 0 (expired)<br>", MAXSTATUSLEN);
-  } else {
-    unsigned long now = millis();
-    if (taskWindowEndTime > now) {
-      long secsLeft = (long)((taskWindowEndTime - now) / 1000UL);
-      snprintf(buf, 199, "Window end: %lu ms (in %ld s)<br>", taskWindowEndTime, secsLeft);
-    } else {
-      snprintf(buf, 199, "Window end: %lu ms (expired)<br>", taskWindowEndTime);
-    }
+    const unsigned long now = millis();
+    const long secsLeft = taskWindowEndTime > now ? (long)((taskWindowEndTime - now) / 1000UL) : 0;
+    snprintf(buf, 199, "<br>Window: %s; end %lu ms (%ld s)<br>",
+             label, taskWindowEndTime, secsLeft);
     strnncat(st, buf, MAXSTATUSLEN);
   }
 
@@ -347,6 +336,10 @@ void setup() {
   
   server.on("/batch", HTTP_GET, handleBatchDataPage);
   server.on("/batch/update", HTTP_POST, handleBatchDataUpdate);
+  // [ADDITIONS] Sub-routes before /additions (prefix matching).
+  server.on("/additions/add", HTTP_POST, handleAdditionsAdd);
+  server.on("/additions/undo", HTTP_POST, handleAdditionsUndo);
+  server.on("/additions", HTTP_GET, handleAdditionsPage);
 
   server.on("/counters", HTTP_GET, handleCountersDataPage);
   server.on("/counters/update", HTTP_POST, handleCountersDataUpdate);
@@ -555,6 +548,7 @@ void loop() {
   povotoWiFiProcess();
   checkTaskExpiration();
   collectTaskLogSamples();
+  additionsLoop(); // [ADDITIONS] applies a registration or undo from the page
   updateTaskUIIfActive();
   handle_IOTK();
   { // controla sinalização de conexão do wifi

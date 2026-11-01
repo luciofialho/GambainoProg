@@ -24,6 +24,7 @@
 #include "HoldTest.h"
 #include "ZeroDrift.h"
 #include "Feedback.h"
+#include "Additions.h"
 #include <esp_timer.h>
 #include <math.h>
 #include <algorithm>
@@ -475,6 +476,7 @@ static void updateCO2MolsProducedPerLiter(float beerVolumeBeforeEvent) {
   if (deltaProducedCO2Mols > 0.0 && isfinite(beerVolumeBeforeEvent) &&
       beerVolumeBeforeEvent > 0.0f) {
     CountersData.CO2MolsProducedPerLiter += deltaProducedCO2Mols / beerVolumeBeforeEvent;
+    additionsCreditCO2(deltaProducedCO2Mols / beerVolumeBeforeEvent); // [ADDITIONS] sugar pool
   }
   co2ProducedDiagnosticCreditedDeltaMols = deltaProducedCO2Mols;
   lastCO2ProducedTotalMols = totalMols;
@@ -581,7 +583,7 @@ void resumeCO2AccountingAfterConditioning() {
   requestDerivedStateRestoreFromCounters();
 }
 
-// Fermentables were added (BatchData.addedPlato increased): a refermentation
+// Fermentables were added (an addition with extract): a refermentation
 // is expected, so the half-life returns to equilibrium with a lower threshold.
 void notifyFermentablesAdded() {
   if (co2DissolvedState == CO2_STATE_HALF_LIFE) {
@@ -868,6 +870,17 @@ static bool applyFilteredHeadspace(float headspace) {
   }
   headspaceFiltered = headspace;
   return applyHeadspaceValue(headspace);
+}
+
+// [ADDITIONS] An addition registered before any relief measured it: the
+// applied headspace (and the EMA) move by the volume added (negative) or
+// taken back by an undo (positive).
+bool shiftHeadspaceForAddition(float deltaL) {
+  const float before = CountersData.headSpaceVolume;
+  if (!isfinite(deltaL) || !isfinite(before) || before <= 0.0f ||
+      !applyFilteredHeadspace(before + deltaL)) return false;
+  Serial.printf("[ADDITIONS] headspace %.3f -> %.3f L\n", before, CountersData.headSpaceVolume);
+  return true;
 }
 
 // ===== [DAILY-HS] 24-hour headspace average =====
@@ -2270,9 +2283,9 @@ const char *getCalibrationDisplayLine(uint8_t index) {
 }
 
 void calculateFermentationState() {
-  const float OE =
-      SGToApparentPlato(BatchData.batchOG)
-      + BatchData.addedPlato;
+  // [ADDITIONS] Equivalent original extract of the mixture (docs/additions.md);
+  // without additions it is SGToApparentPlato(OG).
+  const float OE = equivalentOriginalPlato();
 
   const float initialSG =
     ApparentPlatoToSG(OE);
@@ -2287,8 +2300,9 @@ void calculateFermentationState() {
   const float producedCO2MassPerLiterG = 44.0095f *
     fmax(0.0, CountersData.CO2MolsProducedPerLiter);
 
+  // [ADDITIONS] Minus the extract-equivalent excess of CO2 of the added sugars.
   const float fermentedExtractMassPerLiterG =
-    producedCO2MassPerLiterG * 2.0665f / 0.9565f;
+    producedCO2MassPerLiterG * 2.0665f / 0.9565f - (float)CountersData.addCO2ExcessGL;
 
   const float producedYeastMassPerLiterG =
     producedCO2MassPerLiterG * 0.11f / 0.9565f;
@@ -2316,9 +2330,21 @@ void calculateFermentationState() {
   beerSG =
     ApparentPlatoToSG(beerApparentPlato);
 
+  // [ADDITIONS] Ethanol the attenuation quotient does not see (added, and the
+  // excess of the added sugars), by Tabarie's principle.
+  const float addedEthanolPerLiterG = (float)CountersData.addedEthanolPerLiterG;
+  const float excessExtractPerLiterG = (float)CountersData.addCO2ExcessGL;
+  if (addedEthanolPerLiterG > 0.0f || excessExtractPerLiterG > 0.0f) {
+    const float wFermentation =
+      (producedEthanolMassPerLiterG - excessExtractPerLiterG / 2.0665f) / currentBeerMassPerLiterG;
+    const float wTotal =
+      (producedEthanolMassPerLiterG + addedEthanolPerLiterG) / currentBeerMassPerLiterG;
+    beerSG += waterEthanolSG(wTotal) - waterEthanolSG(wFermentation);
+  }
+
   const float beerABW =
     100.0f *
-    producedEthanolMassPerLiterG /
+    (producedEthanolMassPerLiterG + addedEthanolPerLiterG) /
     currentBeerMassPerLiterG;
 
   const float beerDensityKgL =
@@ -3094,6 +3120,14 @@ char *getPressureControlStatus(char *st) {
              BatchData.batchOG, SGToApparentPlato(BatchData.batchOG),
              beerSG, SGToApparentPlato(beerSG), beerABV);
     strnncat(st, tmp, PRESSURE_STATUS_SIZE);
+    { // [ADDITIONS]
+      const float oeEq = equivalentOriginalPlato();
+      snprintf(tmp, sizeof(tmp),
+               "&nbsp;&nbsp;&nbsp;&nbsp;Additions: %u, OE eq %.3fP (%+.3f), EtOH %.2f g/L<br>",
+               (unsigned)AdditionsRecord.count, oeEq, oeEq - SGToApparentPlato(BatchData.batchOG),
+               CountersData.addedEthanolPerLiterG);
+      strnncat(st, tmp, PRESSURE_STATUS_SIZE);
+    }
 
     strnncat(st, "<br>Stability:<br>", PRESSURE_STATUS_SIZE);
     appendStabilityStatus(st, "Temperature", getTempStateLabel(), CountersData.tempStableSince);

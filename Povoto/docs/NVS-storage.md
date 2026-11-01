@@ -133,6 +133,14 @@ The zero drift compensation adds `p0Celsius` and `p1Celsius` (reference
 temperatures of points A and B, NAN = unknown) and `driftSlope` (mbar/C, 0 =
 off); missing keys read as unknown and off (docs/pressure-sensor-zero.md).
 
+Material additions (docs/additions.md) add doubles to pvt_counters: `addDilution`
+(1 = none), `addExtractGL`, `addEthanolGL`, `addPoolGL`, `addPoolExcGL` and
+`addCO2ExcGL` (missing keys read as no additions), and the blob `additions`
+(one `AdditionEntry_t` per addition, up to 16; a blob that is not a whole
+number of entries reads as empty). The blob is written only when an addition
+is registered or undone, and removed at a new batch. The former `addedPlato`
+key of pvt_batch is no longer read or written.
+
 External health monitoring uses the separate namespace `pvt_health`: `boot`
 (uint32) is incremented once per startup and is never reset by ordinary mode
 or batch changes. SideKick and BrewCore keep their own monitoring snapshots in

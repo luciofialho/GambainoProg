@@ -56,7 +56,6 @@ BatchData_t BatchData = {
   .batchNumber = 0,
   .batchDate = {'0','0','/','0','0','/','0','0','0','0',0},
   .batchOG = 1.050f,
-  .addedPlato = 0.0f,
   .initialBeerVolume = 0.0f,
   .startPressure = 0.0f,
   .startTemperature = 0.0f
@@ -114,8 +113,16 @@ CountersData_t CountersData = {
   .co2TransHenryRef = NAN,
   .co2TransRate = NAN,
   .co2TransRateAt = 0,
-  .co2TransReliefAt = 0
+  .co2TransReliefAt = 0,
+  .additionDilution = 1.0, // [ADDITIONS] no additions
+  .addedExtractPerLiterG = 0.0,
+  .addedEthanolPerLiterG = 0.0,
+  .addSugarPoolGL = 0.0,
+  .addSugarPoolExcessGL = 0.0,
+  .addCO2ExcessGL = 0.0
 };
+
+AdditionsRecord_t AdditionsRecord = {}; // [ADDITIONS]
 
 // =============
 
@@ -298,8 +305,6 @@ bool readBatchDataFromEEPROM() {
   store.getString("date", String(defaultBatchData.batchDate)).toCharArray(BatchData.batchDate, sizeof(BatchData.batchDate));
   BatchData.batchOG = store.getFloat("og", defaultBatchData.batchOG);
   if (!isfinite(BatchData.batchOG)) BatchData.batchOG = defaultBatchData.batchOG;
-  BatchData.addedPlato = store.getFloat("addedPlato", defaultBatchData.addedPlato);
-  if (!isfinite(BatchData.addedPlato)) BatchData.addedPlato = defaultBatchData.addedPlato;
   BatchData.initialBeerVolume = store.getFloat("initialBeerVol", defaultBatchData.initialBeerVolume);
   if (!isfinite(BatchData.initialBeerVolume) || BatchData.initialBeerVolume < 0.0f)
     BatchData.initialBeerVolume = defaultBatchData.initialBeerVolume;
@@ -322,7 +327,6 @@ bool writeBatchDataToNIV() {
   saved = (store.putUShort("number", BatchData.batchNumber) == sizeof(BatchData.batchNumber)) && saved;
   saved = (store.putString("date", BatchData.batchDate) == strlen(BatchData.batchDate)) && saved;
   saved = (store.putFloat("og", BatchData.batchOG) == sizeof(BatchData.batchOG)) && saved;
-  saved = (store.putFloat("addedPlato", BatchData.addedPlato) == sizeof(BatchData.addedPlato)) && saved;
   saved = (store.putFloat("initialBeerVol", BatchData.initialBeerVolume) == sizeof(BatchData.initialBeerVolume)) && saved;
   saved = (store.putFloat("startPressure", BatchData.startPressure) == sizeof(BatchData.startPressure)) && saved;
   saved = (store.putFloat("startTemp", BatchData.startTemperature) == sizeof(BatchData.startTemperature)) && saved;
@@ -447,6 +451,21 @@ bool readCountersDataFromEEPROM() {
     CountersData.co2TransRateAt = defaultCountersData.co2TransRateAt;
   }
   CountersData.co2TransReliefAt = store.getUInt("co2TrRelief", defaultCountersData.co2TransReliefAt);
+  // [ADDITIONS] Without the keys (first boot of this firmware): no additions.
+  CountersData.additionDilution = store.getDouble("addDilution", defaultCountersData.additionDilution);
+  if (!isfinite(CountersData.additionDilution) || CountersData.additionDilution <= 0.0 ||
+      CountersData.additionDilution > 1.0)
+    CountersData.additionDilution = defaultCountersData.additionDilution;
+  CountersData.addedExtractPerLiterG = store.getDouble("addExtractGL", defaultCountersData.addedExtractPerLiterG);
+  CountersData.addedEthanolPerLiterG = store.getDouble("addEthanolGL", defaultCountersData.addedEthanolPerLiterG);
+  CountersData.addSugarPoolGL = store.getDouble("addPoolGL", defaultCountersData.addSugarPoolGL);
+  CountersData.addSugarPoolExcessGL = store.getDouble("addPoolExcGL", defaultCountersData.addSugarPoolExcessGL);
+  CountersData.addCO2ExcessGL = store.getDouble("addCO2ExcGL", defaultCountersData.addCO2ExcessGL);
+  double *const addedValues[] = {&CountersData.addedExtractPerLiterG, &CountersData.addedEthanolPerLiterG,
+                                 &CountersData.addSugarPoolGL, &CountersData.addSugarPoolExcessGL,
+                                 &CountersData.addCO2ExcessGL};
+  for (double *value : addedValues)
+    if (!isfinite(*value) || *value < 0.0) *value = 0.0;
   store.end();
   return true;
 }
@@ -484,8 +503,49 @@ bool writeCountersDataToNIV() {
   saved = (store.putFloat("co2TrRate", CountersData.co2TransRate) == sizeof(CountersData.co2TransRate)) && saved;
   saved = (store.putUInt("co2TrRateAt", CountersData.co2TransRateAt) == sizeof(CountersData.co2TransRateAt)) && saved;
   saved = (store.putUInt("co2TrRelief", CountersData.co2TransReliefAt) == sizeof(CountersData.co2TransReliefAt)) && saved;
+  // [ADDITIONS]
+  saved = (store.putDouble("addDilution", CountersData.additionDilution) == sizeof(CountersData.additionDilution)) && saved;
+  saved = (store.putDouble("addExtractGL", CountersData.addedExtractPerLiterG) == sizeof(CountersData.addedExtractPerLiterG)) && saved;
+  saved = (store.putDouble("addEthanolGL", CountersData.addedEthanolPerLiterG) == sizeof(CountersData.addedEthanolPerLiterG)) && saved;
+  saved = (store.putDouble("addPoolGL", CountersData.addSugarPoolGL) == sizeof(CountersData.addSugarPoolGL)) && saved;
+  saved = (store.putDouble("addPoolExcGL", CountersData.addSugarPoolExcessGL) == sizeof(CountersData.addSugarPoolExcessGL)) && saved;
+  saved = (store.putDouble("addCO2ExcGL", CountersData.addCO2ExcessGL) == sizeof(CountersData.addCO2ExcessGL)) && saved;
   store.end();
   if (!saved) Serial.println("NVS: CountersData save incomplete");
+  return saved;
+}
+
+// [ADDITIONS] A blob that is not a whole number of entries starts empty.
+bool readAdditionsRecordFromNIV() {
+  AdditionsRecord = {};
+  Preferences store;
+  if (!store.begin("pvt_counters", true)) return false;
+  const size_t length = store.isKey("additions") ? store.getBytesLength("additions") : 0;
+  if (length > 0 && length % sizeof(AdditionEntry_t) == 0 &&
+      length <= sizeof(AdditionsRecord.entries) &&
+      store.getBytes("additions", AdditionsRecord.entries, length) == length) {
+    AdditionsRecord.count = length / sizeof(AdditionEntry_t);
+    for (uint8_t i = 0; i < AdditionsRecord.count; ++i)
+      AdditionsRecord.entries[i].note[ADDITION_NOTE_SIZE - 1] = '\0';
+  } else {
+    AdditionsRecord = {};
+  }
+  store.end();
+  return true;
+}
+
+bool writeAdditionsRecordToNIV() {
+  Preferences store;
+  if (!store.begin("pvt_counters", false)) {
+    Serial.println("NVS: cannot open pvt_counters");
+    return false;
+  }
+  const size_t length = AdditionsRecord.count * sizeof(AdditionEntry_t);
+  bool saved;
+  if (length == 0) saved = !store.isKey("additions") || store.remove("additions");
+  else saved = store.putBytes("additions", AdditionsRecord.entries, length) == length;
+  store.end();
+  if (!saved) Serial.println("NVS: additions record save incomplete");
   return saved;
 }
 
@@ -555,6 +615,7 @@ bool resetPovotoDataToFactoryDefaults() {
   BatchData = defaultBatchData;
   SetPointData = defaultSetPointData;
   CountersData = defaultCountersData;
+  AdditionsRecord = {}; // [ADDITIONS] its blob goes with pvt_counters
   resetAutoSetpointsToDefaults();
 
   bool saved = clearPovotoNamespace("pvt_settings");
@@ -648,6 +709,7 @@ static void rewriteNVSIfSchemaChanged() {
   saved = writeBatchDataToNIV() && saved;
   saved = writeSetPointDataToNIV() && saved;
   saved = writeCountersDataToNIV() && saved;
+  saved = writeAdditionsRecordToNIV() && saved; // [ADDITIONS]
   saved = writeAutoSetpointsToNIV() && saved;
   if (saved) {
     FMTData.nvsSchemaVersion = PVT_NVS_SCHEMA_VERSION;
@@ -681,6 +743,8 @@ void povotoDataInit() {
     Serial.println("Counters data load failed, using defaults");
   else
     requestDerivedStateRestoreFromCounters();
+  if (!readAdditionsRecordFromNIV()) // [ADDITIONS]
+    Serial.println("Additions record load failed, using an empty record");
   if (!readFeedbackFromNIV())
     Serial.println("Feedback data load failed, using defaults");
 
@@ -708,6 +772,15 @@ void resetCountersForNewBatch() {
   resetDailyHeadspaceTracking(); // [DAILY-HS] persisted by writeCountersDataToNIV() below
   CountersData.co2RateHeld = NAN; // the previous batch's rate must not be reported
   CountersData.co2RateHeldAt = 0;
+  // [ADDITIONS] The new batch starts without additions.
+  CountersData.additionDilution = 1.0;
+  CountersData.addedExtractPerLiterG = 0.0;
+  CountersData.addedEthanolPerLiterG = 0.0;
+  CountersData.addSugarPoolGL = 0.0;
+  CountersData.addSugarPoolExcessGL = 0.0;
+  CountersData.addCO2ExcessGL = 0.0;
+  AdditionsRecord = {};
+  writeAdditionsRecordToNIV();
 
   resetHeadspaceFilterTracking();
   resetCO2MolsProducedPerLiterTracking();
