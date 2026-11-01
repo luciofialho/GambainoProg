@@ -15,7 +15,7 @@ Implementação: `src/Additions.cpp` (`[ADDITIONS]`), cálculo em `calculateFerm
 | Material | Preencher |
 |---|---|
 | Sucrose / candi sugar (solid), dextrose, DME, lactose, maltodextrin | massa |
-| Honey | massa (volume opcional, para conferir) |
+| Honey | massa |
 | Candi syrup, LME, maple syrup, other syrup | massa e Brix (padrão 79 / 80 / 67 / sem padrão; conferir no rótulo) |
 | Fruit (whole, puree, concentrate) | massa e Brix (refratômetro ou ficha técnica) |
 | Wort; juice or other fermentable liquid | volume e densidade (SG ou °P/°Brix) |
@@ -24,8 +24,7 @@ Implementação: `src/Additions.cpp` (`[ADDITIONS]`), cálculo em `calculateFerm
 | Water | volume |
 | Other | volume; extrato (None / SG / °P / kg, depois o valor); ABV |
 
-   Nos materiais com massa e volume opcionais, informar os dois confere um contra o outro.
-4. **Preview**: volume, extrato e etanol que vão entrar, conferência massa × volume, e OE equivalente,
+4. **Preview**: volume, extrato e etanol que vão entrar, e OE equivalente,
    SG e ABV antes → depois. **Confirm** registra; **Back** volta ao formulário.
 
 Só em Fermenting. O registro guarda até 16 adições por lote; "Undo last addition" desfaz a última.
@@ -57,9 +56,6 @@ produzido `c` e o pool de açúcar. O extrato original equivalente é `E = E₀(
 Frações de extrato, volumes dissolvidos, valores padrão de Brix e fatores de CO₂: `docs/spec_adicoes.md`,
 seções 3.1 a 3.3. Lactose e maltodextrina não fermentam (ou quase): o extrato fica na cerveja, e o CO₂
 medido mostra o que fermentou.
-
-**Conferência massa × volume**: até 5% de diferença da densidade esperada (fruta 10%) passa; até 15%,
-aviso na prévia; acima, recusa.
 
 ## Limitações
 

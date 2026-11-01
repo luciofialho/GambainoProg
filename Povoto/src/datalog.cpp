@@ -612,7 +612,6 @@ void doTaskDataLog(const TaskLogData &data) {
     GLogAddData("AddExtractG");
     GLogAddData("AddEthanolG");
     GLogAddData("AddCO2Factor");
-    GLogAddData("AddDensityRatio");
     GLogAddData("AddOEeq");
     GLogAddData("AddSGAfter");
     GLogAddData("AddHeadspaceShift");
@@ -664,7 +663,6 @@ void doTaskDataLog(const TaskLogData &data) {
   GLogAddData(data.addExtractG, 1);
   GLogAddData(data.addEthanolG, 1);
   GLogAddData(data.addCO2Factor, 3);
-  GLogAddData(data.addDensityRatio, 3);
   GLogAddData(data.addOEeq, 3);
   GLogAddData(data.addSGAfter, 5);
   if (data.addHeadspaceShift >= 0) GLogAddData(data.addHeadspaceShift);

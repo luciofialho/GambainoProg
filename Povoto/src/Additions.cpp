@@ -21,7 +21,6 @@ static constexpr float WATER_L_PER_KG = 1.0f / WATER_DENSITY_KG_L;
 static constexpr float SUGAR_L_PER_KG = 0.62f;           // dissolved solids of syrups and fruit
 static constexpr float MAX_ADDITION_ABV = 96.0f;
 static constexpr float MAX_ADDITION_MASS_KG = 1000.0f;
-static constexpr float MAX_DENSITY_DEVIATION = 0.15f;    // beyond it, mass or volume was mistyped
 static constexpr unsigned long LIQUID_TASK_VALID_MS = 24UL * 3600UL * 1000UL;
 
 // CO2 per g of extract: Balling (2.0665 g extract -> 0.9565 g CO2) and Pasteur
@@ -45,7 +44,6 @@ struct MaterialInfo {
   float litersPerKg;     // its dissolved volume
   float defaultBrix;     // NAN = none
   float co2Factor;       // CO2 yield relative to Balling's
-  float tolerance;       // mass/volume against the expected density, before a warning
   const char *note;
 };
 
@@ -55,27 +53,24 @@ struct MaterialInfo {
 // lactose monohydrate 0.63 L/kg (Sargent et al. 2004, 225-226 cm3/mol at
 // 25 C) and 95% lactose; maltodextrin up to 6% water, volume as glucose.
 static const MaterialInfo MATERIALS[ADDITION_MATERIAL_COUNT] = {
-  {"Sucrose / candi sugar (solid)", "sucrose", F_MASS, 0, 1.00f, 0.62f, NAN, SUCROSE_FACTOR, 0.0f, nullptr},
-  {"Dextrose (monohydrate)", "dextrose", F_MASS, 0, 0.909f, 0.65f, NAN, HEXOSE_FACTOR, 0.0f, nullptr},
-  {"Dry malt extract (DME)", "DME", F_MASS, 0, 0.97f, 0.62f, NAN, 1.0f, 0.0f, nullptr},
-  {"Lactose", "lactose", F_MASS, 0, 0.95f, 0.63f, NAN, 1.0f, 0.0f,
-   "Lactose does not ferment: it stays in the beer."},
-  {"Maltodextrin", "maltodextrin", F_MASS, 0, 0.95f, 0.62f, NAN, 1.0f, 0.0f,
+  {"Sucrose / candi sugar (solid)", "sucrose", F_MASS, 0, 1.00f, 0.62f, NAN, SUCROSE_FACTOR, nullptr},
+  {"Dextrose (monohydrate)", "dextrose", F_MASS, 0, 0.909f, 0.65f, NAN, HEXOSE_FACTOR, nullptr},
+  {"Dry malt extract (DME)", "DME", F_MASS, 0, 0.97f, 0.62f, NAN, 1.0f, nullptr},
+  {"Lactose", "lactose", F_MASS, 0, 0.95f, 0.63f, NAN, 1.0f, "Lactose does not ferment: it stays in the beer."},
+  {"Maltodextrin", "maltodextrin", F_MASS, 0, 0.95f, 0.62f, NAN, 1.0f,
    "Maltodextrin barely ferments: it stays in the beer."},
-  {"Honey", "honey", F_MASS, F_VOLUME, 0.80f, 0.69f, NAN, HEXOSE_FACTOR, 0.05f, nullptr},
-  {"Candi syrup", "candi-syrup", F_MASS | F_BRIX, F_VOLUME, NAN, NAN, 79.0f, HEXOSE_FACTOR, 0.05f, nullptr},
-  {"Liquid malt extract (LME)", "LME", F_MASS | F_BRIX, F_VOLUME, NAN, NAN, 80.0f, 1.0f, 0.05f, nullptr},
-  {"Maple syrup", "maple-syrup", F_MASS | F_BRIX, F_VOLUME, NAN, NAN, 67.0f, SUCROSE_FACTOR, 0.05f, nullptr},
-  {"Other syrup", "syrup", F_MASS | F_BRIX, F_VOLUME, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
-  {"Fruit (whole, puree, concentrate)", "fruit", F_MASS | F_BRIX, F_VOLUME, NAN, NAN, NAN, HEXOSE_FACTOR, 0.10f,
-   nullptr},
-  {"Wort", "wort", F_VOLUME | F_SG, F_MASS, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
-  {"Juice or other fermentable liquid", "juice", F_VOLUME | F_SG, F_MASS, NAN, NAN, NAN, HEXOSE_FACTOR, 0.05f,
-   nullptr},
-  {"Tincture or spirit", "tincture", F_VOLUME | F_ABV, F_SUGARS | F_MASS, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
-  {"Beer, wine or cider", "blend", F_VOLUME | F_SG | F_ABV, F_MASS, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
-  {"Water", "water", F_VOLUME, F_MASS, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
-  {"Other", "other", F_VOLUME, F_EXTRACT | F_ABV, NAN, NAN, NAN, 1.0f, 0.05f, nullptr},
+  {"Honey", "honey", F_MASS, 0, 0.80f, 0.69f, NAN, HEXOSE_FACTOR, nullptr},
+  {"Candi syrup", "candi-syrup", F_MASS | F_BRIX, 0, NAN, NAN, 79.0f, HEXOSE_FACTOR, nullptr},
+  {"Liquid malt extract (LME)", "LME", F_MASS | F_BRIX, 0, NAN, NAN, 80.0f, 1.0f, nullptr},
+  {"Maple syrup", "maple-syrup", F_MASS | F_BRIX, 0, NAN, NAN, 67.0f, SUCROSE_FACTOR, nullptr},
+  {"Other syrup", "syrup", F_MASS | F_BRIX, 0, NAN, NAN, NAN, 1.0f, nullptr},
+  {"Fruit (whole, puree, concentrate)", "fruit", F_MASS | F_BRIX, 0, NAN, NAN, NAN, HEXOSE_FACTOR, nullptr},
+  {"Wort", "wort", F_VOLUME | F_SG, 0, NAN, NAN, NAN, 1.0f, nullptr},
+  {"Juice or other fermentable liquid", "juice", F_VOLUME | F_SG, 0, NAN, NAN, NAN, HEXOSE_FACTOR, nullptr},
+  {"Tincture or spirit", "tincture", F_VOLUME | F_ABV, F_SUGARS, NAN, NAN, NAN, 1.0f, nullptr},
+  {"Beer, wine or cider", "blend", F_VOLUME | F_SG | F_ABV, 0, NAN, NAN, NAN, 1.0f, nullptr},
+  {"Water", "water", F_VOLUME, 0, NAN, NAN, NAN, 1.0f, nullptr},
+  {"Other", "other", F_VOLUME, F_EXTRACT | F_ABV, NAN, NAN, NAN, 1.0f, nullptr},
 };
 
 struct MaterialGroup {
@@ -166,16 +161,6 @@ static float syrupLitersPerKg(float brix) {
   return brix / 100.0f * SUGAR_L_PER_KG + (1.0f - brix / 100.0f) * WATER_L_PER_KG;
 }
 
-// Density (kg/L) of a tincture: water-ethanol (OIML) plus its sugars.
-static float tinctureDensity(float volumeL, float ethanolKg, float sugarsKg) {
-  const float alcoholicL = volumeL - sugarsKg * SUGAR_L_PER_KG;
-  if (!(alcoholicL > 0.0f)) return NAN;
-  float density = WATER_DENSITY_KG_L;
-  for (int i = 0; i < 6; ++i)
-    density = waterEthanolSG(ethanolKg / (density * alcoholicL)) * WATER_DENSITY_KG_L;
-  return (density * alcoholicL + sugarsKg) / volumeL;
-}
-
 // ===== Beer volume before the addition =====
 
 static float liquidStartBeerVolumeL = NAN;
@@ -205,8 +190,6 @@ struct AdditionPlan {
   float volumeAdded;                     // Va (L)
   bool volumeTyped;
   float extractG, ethanolG, co2Factor;
-  float expectedDensity, densityRatio;   // NAN = no check
-  bool densityWarning;
   char note[ADDITION_NOTE_SIZE];
 };
 
@@ -239,7 +222,6 @@ static void readDescription(AsyncWebServerRequest *request, bool post, char (&ou
 static bool buildPlan(AsyncWebServerRequest *request, AdditionPlan &plan, char *error, size_t errorSize) {
   plan = {};
   plan.massKg = plan.brix = plan.sg = plan.sugarsKg = plan.abv = NAN;
-  plan.expectedDensity = plan.densityRatio = NAN;
   long id = -1;
   if (request->hasParam("m", true)) id = request->getParam("m", true)->value().toInt();
   if (id < 0 || id >= ADDITION_MATERIAL_COUNT) {
@@ -338,11 +320,9 @@ static bool buildPlan(AsyncWebServerRequest *request, AdditionPlan &plan, char *
   if (info.required & F_BRIX) {
     volumeFromMass = plan.massKg * syrupLitersPerKg(plan.brix);
     plan.extractG = plan.massKg * 1000.0f * plan.brix / 100.0f;
-    plan.expectedDensity = 1.0f / syrupLitersPerKg(plan.brix);
   } else if (info.required & F_MASS) {
     volumeFromMass = plan.massKg * info.litersPerKg;
     plan.extractG = plan.massKg * 1000.0f * info.extractFraction;
-    plan.expectedDensity = 1.0f / info.litersPerKg;
   }
   plan.volumeTyped = isfinite(volumeTyped);
   plan.volumeAdded = plan.volumeTyped ? volumeTyped : volumeFromMass;
@@ -359,29 +339,10 @@ static bool buildPlan(AsyncWebServerRequest *request, AdditionPlan &plan, char *
     if (plan.ethanolG > 0.0f)
       sg -= waterEthanolSG(plan.ethanolG / (plan.volumeAdded * 1000.0f * sg * WATER_DENSITY_KG_L)) - 1.0f;
     plan.extractG = plan.volumeAdded * 1000.0f * sg * WATER_DENSITY_KG_L * SGToApparentPlato(sg) / 100.0f;
-    plan.expectedDensity = plan.sg * WATER_DENSITY_KG_L;
   }
   if (isfinite(plan.sugarsKg)) plan.extractG = plan.sugarsKg * 1000.0f;
-  if (plan.material == ADDITION_WATER) plan.expectedDensity = WATER_DENSITY_KG_L;
-  if (plan.material == ADDITION_TINCTURE)
-    plan.expectedDensity = tinctureDensity(plan.volumeAdded, plan.ethanolG / 1000.0f,
-                                           isfinite(plan.sugarsKg) ? plan.sugarsKg : 0.0f);
   if (!isfinite(plan.extractG) || plan.extractG < 0.0f) plan.extractG = 0.0f;
   plan.co2Factor = plan.extractG > 0.0f ? info.co2Factor : 1.0f;
-
-  // Mass against volume, when both were typed.
-  if (isfinite(plan.massKg) && plan.volumeTyped && isfinite(plan.expectedDensity) && plan.expectedDensity > 0.0f) {
-    const float measured = plan.massKg / plan.volumeAdded;
-    plan.densityRatio = measured / plan.expectedDensity;
-    const float deviation = fabsf(plan.densityRatio - 1.0f);
-    if (deviation > MAX_DENSITY_DEVIATION) {
-      snprintf(error, errorSize,
-               "Mass and volume do not match: %.3f kg/L, expected about %.3f kg/L. Check the numbers.",
-               measured, plan.expectedDensity);
-      return false;
-    }
-    plan.densityWarning = deviation > info.tolerance;
-  }
 
   readDescription(request, true, plan.note);
   return true;
@@ -440,7 +401,6 @@ static void sendAdditionLog(const AdditionEntry_t &entry, const char *outcome, f
   row.addExtractG = entry.extractG;
   row.addEthanolG = entry.ethanolG;
   row.addCO2Factor = entry.co2Factor;
-  row.addDensityRatio = entry.densityRatio;
   row.addOEeq = equivalentOriginalPlato();
   row.addSGAfter = beerSG;
   row.addHeadspaceShift = entry.headspaceShifted;
@@ -518,7 +478,6 @@ static void applyAddition(const AdditionPlan &plan) {
   entry.brix = plan.brix;
   entry.sg = plan.sg;
   entry.sugarsKg = plan.sugarsKg;
-  entry.densityRatio = plan.densityRatio;
   entry.reliefCount = CountersData.totalReliefCount;
   entry.material = plan.material;
   entry.volumeTyped = plan.volumeTyped ? 1 : 0;
@@ -822,9 +781,6 @@ void handleAdditionsPreview(AsyncWebServerRequest *request) {
             plan.material == ADDITION_TINCTURE ? "Sugars" : "Extract", plan.sugarsKg);
   appendf(html, "<tr><td class='l'>Volume added</td><td>%.3f L (%s)</td></tr>", plan.volumeAdded,
           plan.volumeTyped ? "typed" : "estimated from the mass");
-  if (isfinite(plan.densityRatio))
-    appendf(html, "<tr><td class='l'>Mass / volume</td><td>%.3f kg/L (expected %.3f)</td></tr>",
-            plan.massKg / plan.volumeAdded, plan.expectedDensity);
   appendf(html, "<tr><td class='l'>Extract added</td><td>%.3f kg</td></tr>"
                 "<tr><td class='l'>Ethanol added</td><td>%.3f kg</td></tr>",
           plan.extractG / 1000.0f, plan.ethanolG / 1000.0f);
@@ -836,9 +792,6 @@ void handleAdditionsPreview(AsyncWebServerRequest *request) {
   appendf(html, "<tr><td class='l'>SG</td><td>%.4f &rarr; %.4f</td></tr>"
                 "<tr><td class='l'>ABV</td><td>%.2f &rarr; %.2f%%</td></tr></table>",
           sgBefore, sgAfter, abvBefore, abvAfter);
-  if (plan.densityWarning)
-    appendf(html, "<div class='msg'>Mass and volume differ by %.0f%% from the expected density: "
-                  "check them before confirming.</div>", fabsf(plan.densityRatio - 1.0f) * 100.0f);
   if (info.note) appendf(html, "<p>%s</p>", info.note);
   if (plan.note[0]) appendf(html, "<p>Description: %s</p>", plan.note);
 

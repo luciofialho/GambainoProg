@@ -299,7 +299,6 @@ struct AdditionEntry_t {
   float brix;            // syrup or fruit
   float sg;              // gravity of a liquid, as SG
   float sugarsKg;        // sugars of a tincture, extract of Other
-  float densityRatio;    // mass/volume over the expected density (NAN = no check)
   uint32_t reliefCount;  // totalReliefCount at the registration
   uint8_t material;      // ADDITION_* (Additions.h)
   uint8_t volumeTyped;   // 1 = Va typed, 0 = estimated from the mass
