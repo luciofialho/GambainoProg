@@ -138,7 +138,12 @@ void handleMainMenu(AsyncWebServerRequest *request) {
 // Page files from the web LittleFS. Browsers revalidate them on every load,
 // so a new filesystem image takes effect without a stale cached script.
 void sendWebPageFile(AsyncWebServerRequest *request, const char *path, const char *contentType) {
+  // The library returns NULL for a file missing from the image (an old filesystem).
   AsyncWebServerResponse *response = request->beginResponse(LittleFS, path, contentType);
+  if (!response) {
+    request->send(404, "text/plain", "File missing from LittleFS");
+    return;
+  }
   response->addHeader("Cache-Control", "no-cache");
   request->send(response);
 }
@@ -941,9 +946,8 @@ void handleFMTDataUpdate(AsyncWebServerRequest *request) {
     }
     cooling[i] = {onMinutes, offMinutes};
   }
-  if (!(cooling[0].onMinutes > cooling[1].onMinutes + 1.0f && cooling[1].onMinutes > cooling[2].onMinutes + 1.0f) ||
-      !(cooling[0].offMinutes > cooling[1].offMinutes + 1.0f && cooling[1].offMinutes > cooling[2].offMinutes + 1.0f)) {
-    request->send(400, "text/plain", "Cooling times must decrease by more than 1 minute at each temperature step.");
+  if (!validCoolingCycle(cooling)) {
+    request->send(400, "text/plain", "On times cannot increase as the temperature drops.");
     return;
   }
   const auto postedFloat = [request](const char *name, float current) {

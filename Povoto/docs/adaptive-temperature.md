@@ -27,6 +27,9 @@ limitadas, em cada chamada, pelos limiares do controle original:
   ligava o relé por cerca de 1 s (log 999, 29/10/2026, 17:44), e uma temperatura
   já assentada perto do corte gastava uma partida só para chegar nele (21:17, vale
   de 5,88 °C). Sem retomada, o frio volta pelo limiar normal de acionamento.
+  O estado mostra `CHILL (paused)` só enquanto o descanso corre; depois dele,
+  ainda abaixo do meio, mostra `IDLE` (desligado esperando temperatura), mas a
+  retomada continua sendo no meio da faixa, não em `HystChillOn`.
 - O limiar de desligamento nunca fica abaixo do original. Inclui a alteração
   original do limiar depois de cinco minutos ligado. Qualquer corte por
   temperatura que o controle anterior faria continua acontecendo. O prazo máximo
@@ -286,8 +289,9 @@ configurada para o log; não é um registro de cada transição do relé.
 
 A tendência (°C/min) não vai ao log; aparece em `/temperaturestatus`.
 
-`HystChillOn` é o limiar para novas demandas. Retomadas de `CHILL (paused)`
-usam o descanso da regra original e exigem passar do meio entre `HystChillOn` e `HystChillOff`. Os limiares
+`HystChillOn` é o limiar para novas demandas. Retomadas de uma pausa por tempo
+máximo usam o descanso da regra original e exigem passar do meio entre `HystChillOn` e `HystChillOff`;
+por isso um `IDLE` que veio de pausa pode partir abaixo de `HystChillOn`. Os limiares
 são os avaliados pelo controle automático, mesmo quando um override posterior
 força a saída; nesse caso o adaptativo fica suspenso (`paused`) e os pares de
 limiares coincidem.

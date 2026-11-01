@@ -47,6 +47,7 @@
 #include "BuildId.h"
 #include <esp_system.h>
 #include <esp_heap_caps.h>
+#include <esp_partition.h>
 
 //#include "esp_heap_caps.h"
 
@@ -398,12 +399,20 @@ void setup() {
   });
   server.on("/dashboard/lcars.ttf", HTTP_GET, [](AsyncWebServerRequest *request) {
     AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/www/lcars.ttf", "font/ttf");
+    if (!response) {
+      request->send(404, "text/plain", "File missing from LittleFS");
+      return;
+    }
     response->addHeader("Cache-Control", "max-age=86400");
     request->send(response);
   });
   // Same background bitmap as the TFT main screen; browsers render BMP natively.
   server.on("/dashboard/LCars.bmp", HTTP_GET, [](AsyncWebServerRequest *request) {
     AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/LCars.bmp", "image/bmp");
+    if (!response) {
+      request->send(404, "text/plain", "File missing from LittleFS");
+      return;
+    }
     response->addHeader("Cache-Control", "max-age=86400");
     request->send(response);
   });
@@ -431,6 +440,29 @@ void setup() {
     request->send(200, "text/plain; charset=utf-8", status);
   });
   server.on("/restart", HTTP_GET, ESPRestart);
+  // Read-only download of the core dump partition (last panic), decoded on the PC
+  // with the firmware.elf of the build that crashed.
+  server.on("/coredump", HTTP_GET, [](AsyncWebServerRequest *request) {
+    const esp_partition_t *partition = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, NULL);
+    uint32_t header;
+    if (!partition) {
+      request->send(404, "text/plain", "No coredump partition");
+      return;
+    }
+    if (esp_partition_read(partition, 0, &header, sizeof(header)) != ESP_OK || header == 0xFFFFFFFF) {
+      request->send(404, "text/plain", "No coredump available");
+      return;
+    }
+    AsyncWebServerResponse *response = request->beginChunkedResponse("application/octet-stream",
+        [partition](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+          if (index >= partition->size) return 0;
+          const size_t length = partition->size - index < maxLen ? partition->size - index : maxLen;
+          return esp_partition_read(partition, index, buffer, length) == ESP_OK ? length : 0;
+        });
+    response->addHeader("Content-Disposition", "attachment; filename=\"coredump.bin\"");
+    request->send(response);
+  });
   povotoWiFiRegisterRoutes();
 
   setStatusSource(getPovotoStatus);

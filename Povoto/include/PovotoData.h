@@ -119,6 +119,16 @@ inline bool isValidPressureCelsius(float celsius) { return isfinite(celsius) && 
 // Thermal drift of the zero, mbar/C (the sensor of FMT1 drifts about -7.5).
 inline bool isValidPressureDriftSlope(float slope) { return isfinite(slope) && fabsf(slope) <= 50.0f; }
 inline bool isValidThermometerOffset(float offset) { return isfinite(offset) && fabsf(offset) <= 3.0f; }
+// Rows 20, 10 and 0 C, each time from 0.01 to 1440 min. The on time cannot
+// increase as the temperature drops (it is recalculated during a run); the
+// rest time has no order.
+inline bool validCoolingCycle(const CoolingCyclePoint_t cycle[3]) {
+  for (int i = 0; i < 3; ++i)
+    if (!(isfinite(cycle[i].onMinutes) && cycle[i].onMinutes >= 0.01f && cycle[i].onMinutes <= 1440.0f &&
+          isfinite(cycle[i].offMinutes) && cycle[i].offMinutes >= 0.01f && cycle[i].offMinutes <= 1440.0f))
+      return false;
+  return cycle[0].onMinutes >= cycle[1].onMinutes && cycle[1].onMinutes >= cycle[2].onMinutes;
+}
 
 struct UserConfigurationData_t {
   int screensaverTime;

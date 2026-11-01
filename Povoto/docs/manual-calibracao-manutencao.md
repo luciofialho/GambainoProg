@@ -470,7 +470,7 @@ que define o valor.
 |---|---|---|
 | Thermometers: fermentador, ambiente, headspace | Qual sonda Dallas tem cada papel; a do headspace é opcional | "Rescan bus" e atribuição; intercalibração das sondas (P2) |
 | Thermometers: offset do fermentador | Somado à leitura da sonda do fermentador (−3 a 3 °C, padrão 0); zera ao trocar o ROM | Comparação com termômetro de referência |
-| Cooling cycle: tempo ligado e de descanso em 20, 10 e 0 °C | Cadência do chiller conforme a temperatura: interpolação linear entre os pontos (0 °C ancorado em 0,5 °C), constante fora deles; o tempo ligado é recalculado durante a rodada com a temperatura atual, o descanso é calculado no fim dela | Ajustado ao equipamento e à instalação |
+| Cooling cycle: tempo ligado e de descanso em 20, 10 e 0 °C | Cadência do chiller conforme a temperatura: interpolação linear entre os pontos (0 °C ancorado em 0,5 °C), constante fora deles; o tempo ligado é recalculado durante a rodada com a temperatura atual, o descanso é calculado no fim dela. Cada tempo de 0,01 a 1440 min; o tempo ligado não pode aumentar quando a temperatura cai (iguais valem), o descanso não tem ordem (página e restauração de backup) | Ajustado ao equipamento e à instalação |
 | Adaptive hysteresis control | Antecipa acionamento/corte do frio em °C, respeitando cortes e tempos originais; reaprende a cada alvo; diagnóstico `/temperaturestatus` | Opcional, desabilitado por padrão; [controle adaptativo](adaptive-temperature.md) |
 | Heating cycle: habilitar, tempo ligado e de descanso | Cadência do aquecedor | Ajustado ao equipamento e à instalação |
 
@@ -525,7 +525,7 @@ envio (`AAAA-MM-DDThh:mm:ss`, local).
 | CO2MolsSol | CO2 dissolvido pelo modelo (mols) |
 | CO2MolSolIfEq | Henry **instantâneo**: o CO2 que estaria dissolvido em equilíbrio com a pressão, temperatura, SG e volume de agora, sem média |
 | CO2MolsEjected | CO2 total ventado desde o início do lote (mols) |
-| TemperatureMode | Estado do controle: `CHILL`, `HEAT`, `IDLE` ou com `(paused)` quando o ciclo está em descanso |
+| TemperatureMode | Estado do controle: `CHILL`, `HEAT`, `IDLE`, ou `CHILL (paused)`/`HEAT (paused)` enquanto corre o descanso depois do tempo máximo ligado; terminado o descanso fica `IDLE`, e um frio interrompido retoma no meio da faixa ([detalhes](adaptive-temperature.md)) |
 | TempState / PressState | Estabilidade da temperatura e da pressão: `STABLE`, `CHANGING_DIRECT`, `CHANGING_SLOW` ou `UNSTABLE` |
 | TempStableSince / PressStableSince | Hora em que ficou `STABLE`; vazio se não está |
 | taskWindowType | Task em curso ou em janela de descanso (`Dump`, `Gas`, `Liquid`, `Dry Hopping`, `Dynamic Hopping`); vazio se nenhuma |

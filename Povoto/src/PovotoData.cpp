@@ -184,12 +184,8 @@ bool readFMTDataFromEEPROM() {
   if (!VentModel::validCurve(FMTData.ventReferenceCurve)) FMTData.ventReferenceCurve = defaultFMTData.ventReferenceCurve;
   if (store.getBytesLength("cooling") == sizeof(FMTData.coolingCycle))
     store.getBytes("cooling", &FMTData.coolingCycle, sizeof(FMTData.coolingCycle));
-  for (const auto &point : FMTData.coolingCycle) {
-    if (!validCycleMinutes(point.onMinutes) || !validCycleMinutes(point.offMinutes)) {
-      memcpy(FMTData.coolingCycle, defaultFMTData.coolingCycle, sizeof(FMTData.coolingCycle));
-      break;
-    }
-  }
+  if (!validCoolingCycle(FMTData.coolingCycle))
+    memcpy(FMTData.coolingCycle, defaultFMTData.coolingCycle, sizeof(FMTData.coolingCycle));
   uint8_t heaterBytes[sizeof(FMTData.heater)];
   if (store.getBytesLength("heater") == sizeof(heaterBytes) &&
       store.getBytes("heater", heaterBytes, sizeof(heaterBytes)) == sizeof(heaterBytes) &&

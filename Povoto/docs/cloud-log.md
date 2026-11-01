@@ -61,7 +61,7 @@ Estado do batch (uma linha JSON, até ~330 bytes; o SideKick aceita até 400):
 | `mh`, `md`, `me` | mol de CO2 no headspace, dissolvido e expelido (acumulado) |
 | `rc` | reliefs (`totalReliefCount`); firmware before the rename sent `nx`, which the cloud still accepts |
 | `dv` | volume descartado por tarefas Dump (L) |
-| `tm`, `hv` | modo de temperatura (`"chill"`, `"heat"`, `"idle"`; `ChillHeatMode`) e volume do headspace (L), para as estatísticas do dashboard (desde 10/2026; ausentes = firmware anterior) |
+| `tm`, `hv` | modo de temperatura (`"chill"`, `"heat"`, `"idle"`; `ChillHeatMode`: a pausa conta como o modo interrompido só enquanto corre o descanso, desde 31/10/2026) e volume do headspace (L), para as estatísticas do dashboard (desde 10/2026; ausentes = firmware anterior) |
 | `hs`, `hr`, `ae` | fase 2: versões dos snapshots de set points e regras, edições aceitas |
 
 ## Log sintético (modo debug)

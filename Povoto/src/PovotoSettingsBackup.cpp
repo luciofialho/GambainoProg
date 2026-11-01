@@ -283,6 +283,7 @@ bool loadPovotoSettingsBackup(const String &settings) {
     snprintf(key, sizeof(key), "coolingOff%u", i);
     READ_BACKUP_FLOAT(key, loadedFmt.coolingCycle[i].offMinutes);
   }
+  if (!validCoolingCycle(loadedFmt.coolingCycle)) return false;
   // Optional: older backups keep the current assignments.
   for (uint8_t role = 0; role < DALLAS_ROLE_COUNT; ++role) {
     if (!hasKey(json, DALLAS_BACKUP_KEYS[role])) continue;

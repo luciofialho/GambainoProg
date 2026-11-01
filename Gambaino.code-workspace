@@ -32,6 +32,9 @@
     },
     {
       "path": "../../Arduino/Sketches/libraries/__IOTK_NTP"
+    },
+    {
+      "path": "../../Arduino/Sketches/libraries/__IOTK_Dallas"
     }
   ],
   "settings": {

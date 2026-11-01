@@ -123,6 +123,14 @@ void resetChillHeatCycle() {
   interruptedHeating = false;
 }
 
+// The rest time of the cycle that just ended is still running (the same test
+// as the mode decisions). A pause reads "paused" only while it runs: after it
+// the outputs wait for temperature, so it reads IDLE, although a paused
+// cooling still resumes at the middle of the band (interruptedCooling).
+static bool restPending() {
+  return millisOverflowWindow || !MILLISPAST(nextModeChange);
+}
+
 char *getTemperatureModeLabel() {
   static char modeIdle[] = "IDLE";
   static char modeChill[] = "CHILL";
@@ -134,9 +142,9 @@ char *getTemperatureModeLabel() {
     return modeChill;
   if (mode == FMTHEAT)
     return modeHeat;
-  if (interruptedCooling)
+  if (interruptedCooling && restPending())
     return modeChillPaused;
-  if (interruptedHeating)
+  if (interruptedHeating && restPending())
     return modeHeatPaused;
   return modeIdle;
 }
@@ -543,9 +551,9 @@ void temperatureControl() {
   }
 
   if (mode == FMTIDLE) {
-    if (interruptedCooling)
+    if (interruptedCooling && restPending())
       ChillHeatMode = FMTCHILL;
-    else if (interruptedHeating)
+    else if (interruptedHeating && restPending())
       ChillHeatMode = FMTHEAT;
     else
       ChillHeatMode = FMTIDLE;
@@ -611,7 +619,7 @@ void temperatureControl() {
     // The blink means a cycle waiting for its rest time. In OFF the outputs are
     // forced off and nothing waits, so the blink is suppressed (the cycle state
     // is untouched).
-    const bool blinkAllowed = SetPointData.mode != MODE_OFF;
+    const bool blinkAllowed = SetPointData.mode != MODE_OFF && restPending();
     if (chillControl)
       digitalWrite(PINLEDCHILLER, HIGH);
     else if (interruptedCooling && blinkAllowed)
@@ -699,7 +707,7 @@ char *getTemperatureControlStatus(char *st) {
       : "non-parasitic";
 
   char buf[2048];  
-    sprintf(buf, "<br>-------TEMPERATURE CONTROL<br>Dallas sensor: %s<br>Dallas power mode: %s<br>Temperature: %.2f C (offset %+.2f C)<br>Environment Temp: %.2f C (%s)<br>Target temp: %.2f C<br>Mode: %s<br>Chill: %s<br>Interrupted cooling: %s<br>Heat: %s<br>Interrupted heating: %s<br>Total chill time: %ld s<br>Total heat time: %ld s<br>",
+    sprintf(buf, "<br>-------TEMPERATURE CONTROL<br>Dallas sensor: %s<br>Dallas power mode: %s<br>Temperature: %.2f C (offset %+.2f C)<br>Environment Temp: %.2f C (%s)<br>Target temp: %.2f C<br>Mode: %s<br>Chill: %s<br>Resume at band middle: %s<br>Heat: %s<br>Interrupted heating: %s<br>Total chill time: %ld s<br>Total heat time: %ld s<br>",
           (dallasTemperature == NOTaTEMP || dallasTemperature == 85) ? "NOT DETECTED" : "OK",
           dallasPowerMode,
           ControlData.temperature, FMTData.fermenterThermometerOffset,
