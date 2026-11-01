@@ -372,7 +372,7 @@ static void sendAdditionLog(const AdditionEntry_t &entry, const char *outcome, f
   TaskLogData row = {};
   clearTaskLogAdditionFields(row);
   const DissolvedCO2LogData co2 = getDissolvedCO2LogData();
-  row.task = "Addition";
+  row.task = "Addition data"; // the task itself is "Addition"
   row.outcome = outcome;
   row.startEpoch = row.endEpoch = NTPEpoch();
   row.durationSeconds = 0.0f;

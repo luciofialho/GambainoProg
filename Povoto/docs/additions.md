@@ -32,7 +32,7 @@ Consulta: página `/additions`, página Batch, dashboard (estatísticas), `/gets
 "Volumes") e a coluna `AddedVolume` do log Cold. O volume adicionado no lote é a soma do registro, como o
 `dumpedVolume` das tasks Dump, e entra no headspace informado usado pelo vent
 (`initialBeerVolume − dumpedVolume + volume adicionado`). Cada adição (e cada undo) gera uma linha
-`Addition` no log Task do Google.
+`Addition data` no log Task do Google; a task em si aparece como `Addition` (antes `Liquid`).
 
 ## O que o Povoto calcula
 

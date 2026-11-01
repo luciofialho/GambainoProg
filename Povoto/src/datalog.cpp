@@ -126,7 +126,7 @@ const char *taskWindowTypeToText(byte type) {
   switch (type) {
     case 1: return "Dump";
     case 2: return "Gas";
-    case 3: return "Liquid";
+    case 3: return "Addition";
     case 4: return "Dry Hopping";
     case 5: return "Dynamic Hopping";
     default: return "";

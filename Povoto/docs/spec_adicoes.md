@@ -226,7 +226,7 @@ O ABV alimenta a pressão de vapor do vent (`VentModel::ventVaporFraction`), o g
   foi digitado ou estimado, `OE_eq` e `beerSG` logo depois,
   headspace provisório (sim/não), `totalReliefCount` no registro e observação. Gravado só ao registrar/desfazer; zerado no
   início do lote. Cheio: recusa novas adições (não sobrescreve).
-- **Log Task (Google)**: linha com `Task = Addition`, `Outcome = registered` ou `undone`, as colunas comuns
+- **Log Task (Google)**: linha com `Task = Addition data` (a task em si é `Addition`, antes `Liquid`), `Outcome = registered` ou `undone`, as colunas comuns
   preenchidas com o estado do momento e colunas novas no fim do cabeçalho: `AddVolumeBefore`,
   `AddVolume`, `AddVolumeSource` (`typed`/`mass`), `AddMaterial`, `AddMassKg`, `AddBrix`, `AddSG`,
   `AddSugarsKg`, `AddABV`, `AddExtractG`, `AddEthanolG`, `AddCO2Factor`, `AddDensityRatio`, `AddOEeq`,

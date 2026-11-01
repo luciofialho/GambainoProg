@@ -528,7 +528,7 @@ envio (`AAAA-MM-DDThh:mm:ss`, local).
 | TemperatureMode | Estado do controle: `CHILL`, `HEAT`, `IDLE`, ou `CHILL (paused)`/`HEAT (paused)` enquanto corre o descanso depois do tempo máximo ligado; terminado o descanso fica `IDLE`, e um frio interrompido retoma no meio da faixa ([detalhes](adaptive-temperature.md)) |
 | TempState / PressState | Estabilidade da temperatura e da pressão: `STABLE`, `CHANGING_DIRECT`, `CHANGING_SLOW` ou `UNSTABLE` |
 | TempStableSince / PressStableSince | Hora em que ficou `STABLE`; vazio se não está |
-| taskWindowType | Task em curso ou em janela de descanso (`Dump`, `Gas`, `Liquid`, `Dry Hopping`, `Dynamic Hopping`); vazio se nenhuma |
+| taskWindowType | Task em curso ou em janela de descanso (`Dump`, `Gas`, `Addition`, `Dry Hopping`, `Dynamic Hopping`); vazio se nenhuma |
 | ChillTime(h) / HeatTime(h) | Horas acumuladas de resfriamento e de aquecimento no lote |
 | DissolvedCO2Mode | Estado do CO2 dissolvido: `initial`, `immediate`, `half-life` ou `half-life-armed` (docs/dissolved-co2.md) |
 | DissolvedCO2CalculationPressure | Pressão de referência do equilíbrio de Henry nesta linha. Em `initial` e `immediate`: a **média da pressão dos últimos 30 min** (amostras de 60 s; fica constante ao longo do dente de serra dos reliefs e acompanha subidas, descidas e mudanças de setpoint); vale a pressão atual até a primeira amostra. Em `half-life` e `half-life-armed`: a **pressão atual**. Ver nota abaixo da tabela |
@@ -621,7 +621,7 @@ O nome ficou "Relief" por compatibilidade. Detalhes do ciclo e do modelo: docs/v
 | Coluna | Significado |
 |---|---|
 | FMT | Número do Povoto |
-| Task | `Dump`, `Gas`, `Liquid`, `Dry Hopping` ou `Dynamic Hopping` |
+| Task | `Dump`, `Gas`, `Addition`, `Dry Hopping`, `Dynamic Hopping` ou `Addition data` (registro de uma adição, [adições](additions.md)) |
 | Outcome | `finished`, `timeout` ou `cancelled` |
 | Start / End | Início e fim (hora local) |
 | DurationSeconds | Duração (s) |
