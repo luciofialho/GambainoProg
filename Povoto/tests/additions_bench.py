@@ -51,6 +51,20 @@ def sg_alc(w):
     return oiml_density(w) / OIML_A[0]
 
 
+def syrup_l_per_kg(brix):
+    """Volume per kg of a solution of brix (solids 0.62 L/kg, water 1/0.9982)."""
+    return brix / 100.0 * 0.62 + (1.0 - brix / 100.0) / 0.9982
+
+
+def tincture_density(volume, ethanol_kg, sugars_kg):
+    """Density (kg/L) of water-ethanol plus sugars, by fixed point as the firmware."""
+    alcoholic = volume - sugars_kg * 0.62
+    rho = 0.9982
+    for _ in range(6):
+        rho = sg_alc(ethanol_kg / (rho * alcoholic)) * 0.9982
+    return (rho * alcoholic + sugars_kg) / volume
+
+
 def extract_per_liter(p):
     """g of extract in a liter of wort of p degrees Plato."""
     return WATER * plato_to_sg(p) * p / 100.0
@@ -282,6 +296,30 @@ def main():
     undo(s, *args)
     diff = max(abs(getattr(s, k) - v) for k, v in ref.items())
     check("undo right after the addition", diff < 1e-12, "max diff %.1e" % diff)
+
+    # 8. Quantities of the materials (Additions.cpp, buildPlan).
+    # Lactose monohydrate: apparent molar volume at 25 C, 0.03-0.10 mol/kg
+    # (Sargent et al. 2004, ThermoML 10.1016/j.jct.2004.03.018): 224.7-226.4 cm3/mol.
+    lactose = (224.7 + 225.8 + 226.4) / 3 / 360.31
+    check("lactose: 0.63 L/kg from Sargent 2004", abs(lactose - 0.63) < 0.005, "%.4f L/kg" % lactose)
+    honey = syrup_l_per_kg(82.0)
+    check("honey: 82% sugars gives the 0.69 L/kg of the table", abs(honey - 0.69) < 0.005,
+          "%.4f L/kg" % honey)
+    fruit = 1.0 / syrup_l_per_kg(10.0)
+    wort = plato_to_sg(10.0) * 0.9982
+    check("10 Brix: syrup density near the wort density", abs(fruit / wort - 1) < 0.005,
+          "%.4f vs %.4f kg/L" % (fruit, wort))
+    rho = tincture_density(1.0, 0.40 * 789.24 / 1000.0, 0.0)
+    abv_back = 100.0 * 0.40 * 789.24 / 1000.0 / 0.78924
+    w = 0.40 * 0.78924 / rho
+    check("tincture 40% ABV: density consistent with OIML", abs(sg_alc(w) * 0.9982 - rho) < 1e-6,
+          "%.5f kg/L (w %.4f, ABV %.1f)" % (rho, w, abv_back))
+    sweet = tincture_density(1.0, 0.40 * 0.78924, 0.200)
+    check("tincture with 0.2 kg of sugars is denser", sweet > rho + 0.05, "%.4f vs %.4f kg/L" % (sweet, rho))
+    for mass, volume, ok in ((1.000, 1.000, True), (10.0, 1.0, False), (1.08, 1.0, True)):
+        ratio = mass / volume / 0.9982
+        check("water %.3f kg in %.3f L: %s" % (mass, volume, "accepted" if ok else "refused"),
+              (abs(ratio - 1) <= 0.15) == ok, "ratio %.3f" % ratio)
 
     print("\nRESULT: %s" % ("PASS" if all(results) else "FAIL"))
     return 0 if all(results) else 1

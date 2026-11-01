@@ -102,12 +102,17 @@ struct TaskLogData {
   // [ADDITIONS] Only in the "Addition" rows; NAN / "" in the other tasks.
   float addVolumeBefore;  // V (L)
   float addVolume;        // Va (L)
+  const char *addVolumeSource; // "typed" / "mass"
+  const char *addMaterial;     // log name of the material (Additions.cpp)
+  float addMassKg;        // typed values (NAN = not given)
+  float addBrix;
+  float addSG;
+  float addSugarsKg;
+  float addABV;
   float addExtractG;      // S (g)
   float addEthanolG;
-  float addABV;
-  const char *addForm;    // "mass" / "liquid"
-  const char *addType;    // "sucrose", "dextrose", "honey", "DME", "other"
   float addCO2Factor;
+  float addDensityRatio;  // mass/volume over the expected density
   float addOEeq;          // equivalent original extract after it (P)
   float addSGAfter;
   int addHeadspaceShift;  // 1 = applied headspace reduced by Va, 0 = not, -1 = not an addition
@@ -117,8 +122,9 @@ struct TaskLogData {
 // [ADDITIONS] Empty addition columns of a task row.
 inline void clearTaskLogAdditionFields(TaskLogData &data) {
   data.addVolumeBefore = data.addVolume = data.addExtractG = data.addEthanolG = NAN;
+  data.addMassKg = data.addBrix = data.addSG = data.addSugarsKg = data.addDensityRatio = NAN;
   data.addABV = data.addCO2Factor = data.addOEeq = data.addSGAfter = NAN;
-  data.addForm = data.addType = data.addNote = "";
+  data.addVolumeSource = data.addMaterial = data.addNote = "";
   data.addHeadspaceShift = -1;
 }
 

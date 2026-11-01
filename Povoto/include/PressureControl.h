@@ -89,6 +89,17 @@ void clearDailyHeadspace(const char *reason);
 bool shiftHeadspaceForAddition(float deltaL);
 // beerSG and beerABV from the CO2 produced and the additions.
 void calculateFermentationState();
+// [ADDITIONS] The per-liter state the SG depends on (CountersData fields).
+struct FermentationInputs {
+  double dilution;              // additionDilution
+  double addedExtractPerLiterG;
+  double addedEthanolPerLiterG;
+  double co2MolsProducedPerLiter;
+  double co2ExcessPerLiterG;    // addCO2ExcessGL
+};
+FermentationInputs currentFermentationInputs();
+// Pure: SG and ABV of a state (calculateFermentationState() with the current one).
+void estimateFermentation(const FermentationInputs &in, float &sg, float &abv);
 // New batch: empties the hours and the cached result; not persisted.
 void resetDailyHeadspaceTracking();
 

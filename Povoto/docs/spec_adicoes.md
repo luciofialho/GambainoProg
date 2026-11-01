@@ -1,6 +1,6 @@
 # POVOTO – Especificação: adições de material (extrato, álcool, volume)
 
-Versão 2 · 2026-11-01 · Contexto: revisão do paper (seções 3.5 e 4.6), `docs/extract.md`,
+Versão 3 · 2026-11-01 (interface por material, prévia e conferência massa × volume) · Contexto: revisão do paper (seções 3.5 e 4.6), `docs/extract.md`,
 `docs/dissolved-co2.md`. A versão 1 foi revista com o usuário (itens 1 a 8 da revisão de 01/11).
 
 > Regras do repositório continuam valendo: preservar CRLF (exceto a lista LF); marcar o código novo com
@@ -52,45 +52,75 @@ Guardar **D** e **A** (e não E) mantém o cálculo correto se a OG for corrigid
 
 ## 3. Entrada do operador (somente interface web)
 
-Página `/additions` (link na página Batch e na página Tasks). Sem TFT, sem comando cloud e sem SideKick
-nesta versão. **Só em Fermenting**: nos outros modos a página mostra o registro e recusa adições (antes de
-Fermenting o início do lote zeraria tudo: corrigir a OG; em Conditioning o balanço está congelado).
+Página `/additions` (link nas páginas Batch e Tasks; encerrar uma task Liquid pela web leva direto a ela).
+Sem TFT, sem comando cloud e sem SideKick nesta versão. **Só em Fermenting**: nos outros modos a página
+mostra o registro e recusa adições (antes de Fermenting o início do lote zeraria tudo: corrigir a OG; em
+Conditioning o balanço está congelado).
 
-Formulário de uma adição:
+Fluxo: **(1)** "What are you adding?": lista de materiais em quatro grupos; **(2)** o formulário daquele
+material, só com os campos dele, com unidade e o valor padrão; **(3)** "Preview" (nada é gravado): o que
+foi digitado, `Vₐ` (digitado ou estimado pela massa), a conferência massa/volume, extrato e etanol
+adicionados, volume da cerveja, `OE_eq`, SG e ABV antes → depois (calculados por
+`estimateFermentation()` sobre uma cópia do estado), avisos; **(4)** "Confirm" (valida de novo e
+enfileira) ou "Back". Massas em kg e volumes em L, com 3 casas.
 
-1. **Volume adicionado** `Vₐ` (L). Opcional na forma (a): se vazio, o Povoto estima o volume dissolvido
-   pela massa (seção 3.1). Obrigatório nas formas (b) e (c).
-2. **Álcool**: ABV do material (% v/v), padrão 0. `m_eth = Vₐ · 1000 · ABVₐ/100 · 0,78924` g.
-3. **Extrato**, numa de três formas, deduzida do que foi preenchido (massa e densidade juntas = erro):
-   - **(a) massa + tipo** (só tipos da tabela): massa (g) e tipo, que dá a fração de extrato `y`;
-     `S = massa · y`.
-   - **(b) líquido com densidade**: SG ou °P/°Brix do líquido, com `Vₐ` obrigatório. Sem álcool:
-     `S = Vₐ · 1000 · SG · 0,9982 · °P/100`, `°P = SGToApparentPlato(SG)`. Com ABVₐ > 0, a leitura inclui
-     o efeito do álcool: pelo princípio de Tabarié, `SG_extrato = SG − (SG_alc(w) − 1)`, com
-     `w = m_eth / (Vₐ · 1000 · SG · 0,9982)`, e `S` sai de `SG_extrato`. Uma leitura em °P/°Brix é antes
-     convertida em SG por `ApparentPlatoToSG`. Qualquer tipo (um xarope de sacarose guarda o fator de CO₂).
-   - **(c) só volume** (só "outro"): `S = 0` (água; destilado com ABV).
-4. **Tipo** (dá `y`, o volume por kg e o fator de CO₂ da seção 5.2):
+### 3.1 Materiais
 
-| Tipo | y | L/kg dissolvido | fator de CO₂ |
-|---|---|---|---|
-| sacarose | 1,00 | 0,62 | 1,067 |
-| dextrose monohidratada | 0,909 | 0,65 | 1,014 |
-| mel | 0,80 | 0,69 | 1,014 |
-| DME | 0,97 | 0,62 | 1,000 |
-| outro (água, mosto, destilado...) | forma (b) ou zero (c) | `Vₐ` obrigatório | 1,000 |
+| Material | Obrigatório | Opcional | Extrato `S` | `Vₐ` sem volume digitado | Fator de CO₂ |
+|---|---|---|---|---|---|
+| Sucrose / candi sugar (solid) | massa | — | massa · 1,00 | massa · 0,62 | 1,067 |
+| Dextrose (monohydrate) | massa | — | massa · 0,909 | massa · 0,65 | 1,014 |
+| Dry malt extract (DME) | massa | — | massa · 0,97 | massa · 0,62 | 1,000 |
+| Lactose | massa | — | massa · 0,95 | massa · 0,63 | 1,000 (não fermenta) |
+| Maltodextrin | massa | — | massa · 0,95 | massa · 0,62 | 1,000 (quase não fermenta) |
+| Honey | massa | volume | massa · 0,80 | massa · 0,69 | 1,014 |
+| Candi syrup | massa + Brix (79) | volume | massa · Brix/100 | massa · L(Brix) | 1,014 |
+| Liquid malt extract (LME) | massa + Brix (80) | volume | idem | idem | 1,000 |
+| Maple syrup | massa + Brix (67) | volume | idem | idem | 1,067 |
+| Other syrup | massa + Brix | volume | idem | idem | 1,000 |
+| Fruit (whole, puree, concentrate) | massa + Brix | volume | idem | idem | 1,014 |
+| Wort | volume + densidade | massa | pela densidade | — | 1,000 |
+| Juice or other fermentable liquid | volume + densidade | massa | pela densidade | — | 1,014 |
+| Tincture or spirit | volume + ABV | açúcares (kg), massa | açúcares | — | 1,000 |
+| Beer, wine or cider | volume + densidade + ABV | massa | pela densidade (Tabarié) | — | 1,000 |
+| Water | volume | massa | 0 | — | — |
+| Other | volume | densidade **ou** extrato (kg), ABV, massa | densidade ou extrato | — | 1,000 |
 
-5. Observação (texto curto, até 23 caracteres; aspas e `<>&\` viram espaço).
+- **Brix** (entre parênteses, o valor que vem preenchido e o operador confere no rótulo): candi syrup 79
+  (78,5–80,5 Brix do xarope mais escuro, Williams Brewing; as lojas dão 1,032 PPG, que equivaleria a
+  ~70%: por isso o campo vem preenchido mas é conferido); LME 80 (fichas Muntons, Briess e outras:
+  79–82); xarope de bordo 67 (USDA Grade A: 66,0–68,9). Fruta e "other syrup" sem padrão (purês de
+  8 a 24 Brix conforme a fruta; concentrado ≈ 64). A fruta usa o Brix e não a densidade: o densímetro
+  não lê bem um purê, e o refratômetro ou a ficha técnica dão o Brix.
+- **Densidade** (SG ou °P/°Brix do líquido): `S = Vₐ · 1000 · SG · 0,9982 · °P/100`,
+  `°P = SGToApparentPlato(SG)`. Com ABV > 0 a leitura inclui o efeito do álcool: pelo princípio de
+  Tabarié, `SG_extrato = SG − (SG_alc(w) − 1)`, `w = m_eth / (Vₐ · 1000 · SG · 0,9982)`.
+- **Álcool**: `m_eth = Vₐ · 1000 · ABV/100 · 0,78924` g.
+- Fator de CO₂ dos açúcares de fruta, mel, candi syrup e suco: o da glicose (hexoses).
+- Observação: texto curto, até 23 caracteres; aspas e `<>&\` viram espaço.
 
-### 3.1 Volume dissolvido dos sólidos
+### 3.2 Volume dissolvido
 
 Volumes parciais específicos a diluição infinita: sacarose ≈ 211 cm³/mol → 0,62 L/kg; glicose
 ≈ 112 cm³/mol → 0,62 L/kg, e o monohidrato (90,9% de glicose + 9,1% de água) → 0,65 L/kg; maltose do DME
-≈ 0,61 L/kg com 3% de água → 0,62 L/kg; mel (82% de açúcares + 18% de água) → 0,69 L/kg. Constantes
-nomeadas. O volume só entra no fator de diluição `f`; um erro de 5% em `Vₐ` de 0,6 L em 100 L é
-irrelevante.
+≈ 0,61 L/kg com 3% de água → 0,62 L/kg; mel (82% de açúcares + 18% de água) → 0,69 L/kg; lactose
+monohidratada: volume molar aparente 224,7–226,4 cm³/mol a 25 °C (Sargent, Niederhauser & Woolley 2004,
+J. Chem. Thermodyn. 36:603, dados do ThermoML) / 360,3 g/mol → 0,63 L/kg, com 95% de lactose;
+maltodextrina: umidade ≤ 6% (fichas DE 10 de ADM, GPC, Tate & Lyle, Ingredion) → y 0,95, e volume como
+a glicose (0,62, sem medição encontrada). Xarope e fruta de Brix `b`:
+`L(b) = b/100 · 0,62 + (1 − b/100) / 0,9982` L/kg. O volume só entra no fator de diluição `f`; um erro de
+5% em `Vₐ` de 0,6 L em 100 L é irrelevante. Com volume digitado (medido), ele é usado no lugar do
+estimado.
 
-### 3.2 Volume da cerveja antes da adição (V)
+### 3.3 Conferência massa × volume
+
+Quando massa e volume são digitados, `ρ = massa/Vₐ` é comparada com a densidade esperada: mel 1/0,69;
+xarope e fruta 1/L(Brix); líquido com densidade SG · 0,9982; água 0,9982; tintura: água-etanol (OIML)
+pelo ABV mais os açúcares a 0,62 L/kg (ponto fixo). Diferença até 5% (fruta 10%, pela polpa e o ar):
+passa; acima disso e até 15%: aviso na prévia; acima de 15%: recusa (provável erro de digitação). "Other"
+sem densidade não tem conferência. A razão `ρ/ρ_esperada` vai para o registro e o log.
+
+### 3.4 Volume da cerveja antes da adição (V)
 
 - `startLiquidTask()` grava `beerVolume`, `millis()` e `totalReliefCount` do início (só RAM).
 - Se houve task Liquid nas últimas 24 h (desde o boot), `V` é o volume do início dela; senão, o
@@ -100,7 +130,7 @@ irrelevante.
 ## 4. O que o Povoto faz ao registrar uma adição
 
 O pedido da página é validado e enfileirado; o `loop()` aplica (não há corrida com o acumulador de CO₂).
-Com `V`, `Vₐ`, `S`, `m_eth` e o fator `k` do tipo:
+Com `V`, `Vₐ`, `S`, `m_eth` e o fator `k` do material:
 
 ```
 f  = V / (V + Vₐ)
@@ -198,12 +228,14 @@ O ABV alimenta a pressão de vapor do vent (`VentModel::ventVaporFraction`), o g
 
 - **Registro** (NVS, blob `additions` em `pvt_counters`, uma entrada por adição, até 16; tamanho do blob
   = número de entradas × tamanho da entrada; outro tamanho = registro vazio): hora NTP, `V`, `Vₐ`, `S`,
-  `m_eth`, `ABVₐ`, fator `k`, forma, tipo, `f`, `OE_eq` e `beerSG` logo depois, headspace provisório
-  (sim/não), `totalReliefCount` no registro e observação. Gravado só ao registrar/desfazer; zerado no
+  `m_eth`, `ABVₐ`, fator `k`, material, os valores digitados (massa, Brix, SG, açúcares/extrato), se `Vₐ`
+  foi digitado ou estimado, a razão da conferência massa × volume, `OE_eq` e `beerSG` logo depois,
+  headspace provisório (sim/não), `totalReliefCount` no registro e observação. Gravado só ao registrar/desfazer; zerado no
   início do lote. Cheio: recusa novas adições (não sobrescreve).
 - **Log Task (Google)**: linha com `Task = Addition`, `Outcome = registered` ou `undone`, as colunas comuns
   preenchidas com o estado do momento e colunas novas no fim do cabeçalho: `AddVolumeBefore`,
-  `AddVolume`, `AddExtractG`, `AddEthanolG`, `AddABV`, `AddForm`, `AddType`, `AddCO2Factor`, `AddOEeq`,
+  `AddVolume`, `AddVolumeSource` (`typed`/`mass`), `AddMaterial`, `AddMassKg`, `AddBrix`, `AddSG`,
+  `AddSugarsKg`, `AddABV`, `AddExtractG`, `AddEthanolG`, `AddCO2Factor`, `AddDensityRatio`, `AddOEeq`,
   `AddSGAfter`, `AddHeadspaceShift`, `AddNote` (vazias nas outras tasks). Sem cloud/SideKick.
 - **Consulta**: `/additions` (registro e totais), página Batch (totais) e `/getstatus` (seção Gravity:
   número de adições, `OE_eq`, °P adicionado equivalente `OE_eq − OE₀`, etanol adicionado em g/L; seção
@@ -235,6 +267,9 @@ A página mostra o volume de cerveja atual ao lado de `V + Vₐ` da última adi�
     ≤ 0,3 ponto da mistura direta com a densidade OIML da vodka;
   - OG corrigida depois de uma adição: `E = E₀·D + A`;
   - desfazer logo depois: estado restaurado.
+  - materiais: lactose 0,63 L/kg pelos dados de Sargent 2004; mel 0,69 L/kg por L(82); densidade de
+    xarope a 10 Brix ≈ mosto de 10 °P (≤ 0,5%); tintura a 40% coerente com a OIML (0,948 kg/L) e mais
+    densa com açúcares; água 10 kg em 1 L recusada.
 - Boot no meio do lote: D, A, X, P, Pₑ, Q e o registro voltam da NVS.
 
 ## 9. Documentação

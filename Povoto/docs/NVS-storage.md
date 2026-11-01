@@ -138,7 +138,10 @@ Material additions (docs/additions.md) add doubles to pvt_counters: `addDilution
 `addCO2ExcGL` (missing keys read as no additions), and the blob `additions`
 (one `AdditionEntry_t` per addition, up to 16; a blob that is not a whole
 number of entries reads as empty). The blob is written only when an addition
-is registered or undone, and removed at a new batch. The former `addedPlato`
+is registered or undone, and removed at a new batch. The entry is 87 bytes
+since the per-material form (material and typed values); a record of the
+former 67-byte entry (bench board only) can never be a whole number of 87-byte
+entries (67 and 87 are coprime, at most 16 entries), so it reads as empty. The former `addedPlato`
 key of pvt_batch is no longer read or written.
 
 External health monitoring uses the separate namespace `pvt_health`: `boot`

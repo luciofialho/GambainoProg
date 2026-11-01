@@ -294,9 +294,15 @@ struct AdditionEntry_t {
   float co2Factor;       // CO2 yield relative to Balling's
   float oeEq;            // equivalent original extract right after (P)
   float sgAfter;         // beerSG right after
+  // Typed by the operator (NAN = not given):
+  float massKg;
+  float brix;            // syrup or fruit
+  float sg;              // gravity of a liquid, as SG
+  float sugarsKg;        // sugars of a tincture, extract of Other
+  float densityRatio;    // mass/volume over the expected density (NAN = no check)
   uint32_t reliefCount;  // totalReliefCount at the registration
-  uint8_t form;          // ADDITION_FORM_*
-  uint8_t type;          // ADDITION_TYPE_*
+  uint8_t material;      // ADDITION_* (Additions.h)
+  uint8_t volumeTyped;   // 1 = Va typed, 0 = estimated from the mass
   uint8_t headspaceShifted; // 1 = the applied headspace was reduced by Va
   char note[ADDITION_NOTE_SIZE];
 } __attribute__((packed));

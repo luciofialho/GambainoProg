@@ -352,6 +352,7 @@ void setup() {
   server.on("/batch", HTTP_GET, handleBatchDataPage);
   server.on("/batch/update", HTTP_POST, handleBatchDataUpdate);
   // [ADDITIONS] Sub-routes before /additions (prefix matching).
+  server.on("/additions/preview", HTTP_POST, handleAdditionsPreview);
   server.on("/additions/add", HTTP_POST, handleAdditionsAdd);
   server.on("/additions/undo", HTTP_POST, handleAdditionsUndo);
   server.on("/additions", HTTP_GET, handleAdditionsPage);

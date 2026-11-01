@@ -347,7 +347,8 @@ void handleTaskFinish(AsyncWebServerRequest *request) {
     case 5: endDynamicHoppingTask();break;
     default: closeTaskLog(taskEndOutcome, nullptr); endTask(0); break;
   }
-  request->redirect("/menu");
+  // [ADDITIONS] After a Liquid task, register what was added.
+  request->redirect(type == 3 ? "/additions" : "/menu");
 }
 
 void handleTaskCancel(AsyncWebServerRequest *request) {

@@ -2282,10 +2282,21 @@ const char *getCalibrationDisplayLine(uint8_t index) {
   return index < 3 ? calibrationDisplayLines[index] : "";
 }
 
+FermentationInputs currentFermentationInputs() {
+  return {CountersData.additionDilution, CountersData.addedExtractPerLiterG,
+          CountersData.addedEthanolPerLiterG, CountersData.CO2MolsProducedPerLiter,
+          CountersData.addCO2ExcessGL};
+}
+
 void calculateFermentationState() {
+  estimateFermentation(currentFermentationInputs(), beerSG, beerABV);
+}
+
+// Pure: SG and ABV of the state in (the /additions preview uses a scaled copy).
+void estimateFermentation(const FermentationInputs &in, float &beerSG, float &beerABV) {
   // [ADDITIONS] Equivalent original extract of the mixture (docs/additions.md);
   // without additions it is SGToApparentPlato(OG).
-  const float OE = equivalentOriginalPlato();
+  const float OE = equivalentOriginalPlatoOf(in.dilution, in.addedExtractPerLiterG);
 
   const float initialSG =
     ApparentPlatoToSG(OE);
@@ -2298,11 +2309,11 @@ void calculateFermentationState() {
   const float initialExtractMassPerLiterG = initialBeerMassPerLiterG * OE / 100.0f;
 
   const float producedCO2MassPerLiterG = 44.0095f *
-    fmax(0.0, CountersData.CO2MolsProducedPerLiter);
+    fmax(0.0, in.co2MolsProducedPerLiter);
 
   // [ADDITIONS] Minus the extract-equivalent excess of CO2 of the added sugars.
   const float fermentedExtractMassPerLiterG =
-    producedCO2MassPerLiterG * 2.0665f / 0.9565f - (float)CountersData.addCO2ExcessGL;
+    producedCO2MassPerLiterG * 2.0665f / 0.9565f - (float)in.co2ExcessPerLiterG;
 
   const float producedYeastMassPerLiterG =
     producedCO2MassPerLiterG * 0.11f / 0.9565f;
@@ -2332,8 +2343,8 @@ void calculateFermentationState() {
 
   // [ADDITIONS] Ethanol the attenuation quotient does not see (added, and the
   // excess of the added sugars), by Tabarie's principle.
-  const float addedEthanolPerLiterG = (float)CountersData.addedEthanolPerLiterG;
-  const float excessExtractPerLiterG = (float)CountersData.addCO2ExcessGL;
+  const float addedEthanolPerLiterG = (float)in.addedEthanolPerLiterG;
+  const float excessExtractPerLiterG = (float)in.co2ExcessPerLiterG;
   if (addedEthanolPerLiterG > 0.0f || excessExtractPerLiterG > 0.0f) {
     const float wFermentation =
       (producedEthanolMassPerLiterG - excessExtractPerLiterG / 2.0665f) / currentBeerMassPerLiterG;

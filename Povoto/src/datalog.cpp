@@ -602,12 +602,17 @@ void doTaskDataLog(const TaskLogData &data) {
     // [ADDITIONS]
     GLogAddData("AddVolumeBefore");
     GLogAddData("AddVolume");
+    GLogAddData("AddVolumeSource");
+    GLogAddData("AddMaterial");
+    GLogAddData("AddMassKg");
+    GLogAddData("AddBrix");
+    GLogAddData("AddSG");
+    GLogAddData("AddSugarsKg");
+    GLogAddData("AddABV");
     GLogAddData("AddExtractG");
     GLogAddData("AddEthanolG");
-    GLogAddData("AddABV");
-    GLogAddData("AddForm");
-    GLogAddData("AddType");
     GLogAddData("AddCO2Factor");
+    GLogAddData("AddDensityRatio");
     GLogAddData("AddOEeq");
     GLogAddData("AddSGAfter");
     GLogAddData("AddHeadspaceShift");
@@ -649,12 +654,17 @@ void doTaskDataLog(const TaskLogData &data) {
   // [ADDITIONS]
   GLogAddData(data.addVolumeBefore, 3);
   GLogAddData(data.addVolume, 3);
+  GLogAddData(data.addVolumeSource);
+  GLogAddData(data.addMaterial);
+  GLogAddData(data.addMassKg, 3);
+  GLogAddData(data.addBrix, 1);
+  GLogAddData(data.addSG, 4);
+  GLogAddData(data.addSugarsKg, 3);
+  GLogAddData(data.addABV, 2);
   GLogAddData(data.addExtractG, 1);
   GLogAddData(data.addEthanolG, 1);
-  GLogAddData(data.addABV, 2);
-  GLogAddData(data.addForm);
-  GLogAddData(data.addType);
   GLogAddData(data.addCO2Factor, 3);
+  GLogAddData(data.addDensityRatio, 3);
   GLogAddData(data.addOEeq, 3);
   GLogAddData(data.addSGAfter, 5);
   if (data.addHeadspaceShift >= 0) GLogAddData(data.addHeadspaceShift);
