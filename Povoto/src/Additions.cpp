@@ -218,6 +218,21 @@ static bool readFloatParam(AsyncWebServerRequest *request, const char *name, flo
   return true;
 }
 
+// Description typed on the first page (param "note"), carried by the next
+// forms; quotes and <>&\ become spaces.
+static void readDescription(AsyncWebServerRequest *request, bool post, char (&out)[ADDITION_NOTE_SIZE]) {
+  out[0] = '\0';
+  if (!request->hasParam("note", post)) return;
+  const String note = request->getParam("note", post)->value();
+  size_t n = 0;
+  for (size_t i = 0; i < note.length() && n < ADDITION_NOTE_SIZE - 1; ++i) {
+    char c = note[i];
+    if (c < 32 || c > 126 || c == '"' || c == '\'' || c == '\\' || c == '<' || c == '>' || c == '&') c = ' ';
+    out[n++] = c;
+  }
+  out[n] = '\0';
+}
+
 // Reads the form of /additions?m=N and computes the addition; false with the
 // reason in error. Used by the preview and again by the confirmation.
 static bool buildPlan(AsyncWebServerRequest *request, AdditionPlan &plan, char *error, size_t errorSize) {
@@ -348,16 +363,7 @@ static bool buildPlan(AsyncWebServerRequest *request, AdditionPlan &plan, char *
     plan.densityWarning = deviation > info.tolerance;
   }
 
-  if (request->hasParam("note", true)) {
-    const String note = request->getParam("note", true)->value();
-    size_t n = 0;
-    for (size_t i = 0; i < note.length() && n < ADDITION_NOTE_SIZE - 1; ++i) {
-      char c = note[i];
-      if (c < 32 || c > 126 || c == '"' || c == '\'' || c == '\\' || c == '<' || c == '>' || c == '&') c = ' ';
-      plan.note[n++] = c;
-    }
-    plan.note[n] = '\0';
-  }
+  readDescription(request, true, plan.note);
   return true;
 }
 
@@ -591,8 +597,8 @@ static const char PAGE_STYLE[] =
   "button{padding:10px 20px;margin:5px 5px 5px 0;border:none;border-radius:4px;"
   "cursor:pointer;font-size:16px;background:#4CAF50;color:#fff}.undo{background:#c62828}.back{background:#888}"
   ".msg{background:#fff3cd;border:1px solid #ffc107;border-radius:6px;padding:10px;margin-bottom:12px}"
-  ".mats a{display:block;padding:10px;margin:6px 0;background:#eef3fb;border:1px solid #c9d6ea;"
-  "border-radius:6px;color:#234;text-decoration:none}.mats a:hover{background:#dde8f7}"
+  ".mats button{display:block;width:100%;text-align:left;padding:10px;margin:6px 0;background:#eef3fb;"
+  "border:1px solid #c9d6ea;border-radius:6px;color:#234}.mats button:hover{background:#dde8f7}"
   "table{border-collapse:collapse;width:100%;font-size:13px}td,th{border:1px solid #ddd;padding:4px;"
   "text-align:right}th{background:#eee}td.l,th.l{text-align:left}.links{text-align:center;margin-top:16px}"
   "</style>";
@@ -634,14 +640,15 @@ static void appendNumberInput(String &html, const char *label, const char *name,
 }
 
 // Form of one material.
-static void appendMaterialForm(String &html, uint8_t id) {
+static void appendMaterialForm(String &html, uint8_t id, const char *description) {
   const MaterialInfo &info = MATERIALS[id];
   const uint8_t all = info.required | info.optional;
   appendf(html, "<h2>%s</h2>", info.label);
+  if (description[0]) appendf(html, "<p>Description: %s</p>", description);
   appendVolumeBefore(html);
   if (info.note) appendf(html, "<p>%s</p>", info.note);
-  appendf(html, "<form action='/additions/preview' method='POST'><input type='hidden' name='m' value='%u'>",
-          (unsigned)id);
+  appendf(html, "<form action='/additions/preview' method='POST'><input type='hidden' name='m' value='%u'>"
+                "<input type='hidden' name='note' value='%s'>", (unsigned)id, description);
   if (all & F_MASS)
     appendNumberInput(html, (info.required & F_MASS) ? "Mass (kg):" : "Mass (kg, optional: checks the volume):",
                       "mass", NAN, info.required & F_MASS);
@@ -663,8 +670,10 @@ static void appendMaterialForm(String &html, uint8_t id) {
     appendNumberInput(html, id == ADDITION_TINCTURE ? "Sugars (kg, optional):"
                                                    : "Extract (kg, optional; or the gravity):",
                       "sugars", NAN, false);
-  html += "<div class='form-group'><label>Note:</label><input type='text' name='note' maxlength='23'></div>"
-          "<button type='submit'>Preview</button></form>";
+  html += "<button type='submit'>Preview</button></form>";
+  // Back to the choice of the material, keeping the description.
+  appendf(html, "<form action='/additions' method='GET'><input type='hidden' name='note' value='%s'>"
+                "<button type='submit' class='back'>Back</button></form>", description);
 }
 
 void handleAdditionsPage(AsyncWebServerRequest *request) {
@@ -676,8 +685,10 @@ void handleAdditionsPage(AsyncWebServerRequest *request) {
 
   long id = -1;
   if (request->hasParam("m")) id = request->getParam("m")->value().toInt();
+  char description[ADDITION_NOTE_SIZE];
+  readDescription(request, false, description);
   if (!pending && fermenting && id >= 0 && id < ADDITION_MATERIAL_COUNT) {
-    appendMaterialForm(html, (uint8_t)id);
+    appendMaterialForm(html, (uint8_t)id, description);
     pageEnd(html);
     request->send(200, "text/html", html);
     return;
@@ -694,19 +705,23 @@ void handleAdditionsPage(AsyncWebServerRequest *request) {
     html += "<p><b>Additions are registered only in Fermenting.</b></p>";
   } else {
     appendVolumeBefore(html);
-    html += "<h2>What are you adding?</h2><div class='mats'>";
+    html += "<h2>What are you adding?</h2><form action='/additions' method='GET' class='mats'>"
+            "<div class='form-group'><label>Description:</label>"
+            "<input type='text' name='note' maxlength='23' value='";
+    html += description;
+    html += "'></div>";
     for (const MaterialGroup &group : MATERIAL_GROUPS) {
       appendf(html, "<p><b>%s</b></p>", group.title);
       for (uint8_t i = group.first; i <= group.last; ++i)
-        appendf(html, "<a href='/additions?m=%u'>%s</a>", (unsigned)i, MATERIALS[i].label);
+        appendf(html, "<button type='submit' name='m' value='%u'>%s</button>", (unsigned)i, MATERIALS[i].label);
     }
-    html += "</div>";
+    html += "</form>";
   }
 
   if (totals.count > 0) {
     html += "<h2>Record</h2><table><tr><th>#</th><th class='l'>Time</th><th class='l'>Material</th>"
             "<th>V (L)</th><th>Va (L)</th><th>Extract (kg)</th><th>Ethanol (kg)</th><th>OE eq</th>"
-            "<th>SG after</th><th class='l'>Note</th></tr>";
+            "<th>SG after</th><th class='l'>Description</th></tr>";
     for (uint8_t i = 0; i < totals.count; ++i) {
       const AdditionEntry_t &e = AdditionsRecord.entries[i];
       char when[20] = "-";
@@ -801,7 +816,7 @@ void handleAdditionsPreview(AsyncWebServerRequest *request) {
     appendf(html, "<div class='msg'>Mass and volume differ by %.0f%% from the expected density: "
                   "check them before confirming.</div>", fabsf(plan.densityRatio - 1.0f) * 100.0f);
   if (info.note) appendf(html, "<p>%s</p>", info.note);
-  if (plan.note[0]) appendf(html, "<p>Note: %s</p>", plan.note);
+  if (plan.note[0]) appendf(html, "<p>Description: %s</p>", plan.note);
 
   appendf(html, "<form action='/additions/add' method='POST'><input type='hidden' name='m' value='%u'>",
           (unsigned)plan.material);

@@ -57,8 +57,9 @@ Sem TFT, sem comando cloud e sem SideKick nesta versão. **Só em Fermenting**: 
 mostra o registro e recusa adições (antes de Fermenting o início do lote zeraria tudo: corrigir a OG; em
 Conditioning o balanço está congelado).
 
-Fluxo: **(1)** "What are you adding?": lista de materiais em quatro grupos; **(2)** o formulário daquele
-material, só com os campos dele, com unidade e o valor padrão; **(3)** "Preview" (nada é gravado): o que
+Fluxo: **(1)** "What are you adding?": descrição (texto livre) e lista de materiais em quatro grupos;
+**(2)** o formulário daquele material, só com os campos dele, com unidade e o valor padrão (Back volta à
+lista mantendo a descrição); **(3)** "Preview" (nada é gravado): o que
 foi digitado, `Vₐ` (digitado ou estimado pela massa), a conferência massa/volume, extrato e etanol
 adicionados, volume da cerveja, `OE_eq`, SG e ABV antes → depois (calculados por
 `estimateFermentation()` sobre uma cópia do estado), avisos; **(4)** "Confirm" (valida de novo e
@@ -97,7 +98,7 @@ enfileira) ou "Back". Massas em kg e volumes em L, com 3 casas.
   Tabarié, `SG_extrato = SG − (SG_alc(w) − 1)`, `w = m_eth / (Vₐ · 1000 · SG · 0,9982)`.
 - **Álcool**: `m_eth = Vₐ · 1000 · ABV/100 · 0,78924` g.
 - Fator de CO₂ dos açúcares de fruta, mel, candi syrup e suco: o da glicose (hexoses).
-- Observação: texto curto, até 23 caracteres; aspas e `<>&\` viram espaço.
+- Descrição (primeira página): texto curto, até 23 caracteres; aspas e `<>&\` viram espaço.
 
 ### 3.2 Volume dissolvido
 
@@ -236,7 +237,7 @@ O ABV alimenta a pressão de vapor do vent (`VentModel::ventVaporFraction`), o g
   preenchidas com o estado do momento e colunas novas no fim do cabeçalho: `AddVolumeBefore`,
   `AddVolume`, `AddVolumeSource` (`typed`/`mass`), `AddMaterial`, `AddMassKg`, `AddBrix`, `AddSG`,
   `AddSugarsKg`, `AddABV`, `AddExtractG`, `AddEthanolG`, `AddCO2Factor`, `AddDensityRatio`, `AddOEeq`,
-  `AddSGAfter`, `AddHeadspaceShift`, `AddNote` (vazias nas outras tasks). Sem cloud/SideKick.
+  `AddSGAfter`, `AddHeadspaceShift`, `AddDescription` (vazias nas outras tasks). Sem cloud/SideKick.
 - **Consulta**: `/additions` (registro e totais), página Batch (totais) e `/getstatus` (seção Gravity:
   número de adições, `OE_eq`, °P adicionado equivalente `OE_eq − OE₀`, etanol adicionado em g/L; seção
   Volumes: volume adicionado ao lado do `dumpedVolume`). O bloco "Window" do Povoto.cpp virou uma linha

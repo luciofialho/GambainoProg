@@ -616,7 +616,7 @@ void doTaskDataLog(const TaskLogData &data) {
     GLogAddData("AddOEeq");
     GLogAddData("AddSGAfter");
     GLogAddData("AddHeadspaceShift");
-    GLogAddData("AddNote");
+    GLogAddData("AddDescription");
     headerWritten = sendLogHeader("Task", headerAttempts);
   }
 

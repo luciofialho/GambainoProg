@@ -9,7 +9,8 @@ Implementação: `src/Additions.cpp` (`[ADDITIONS]`), cálculo em `calculateFerm
 1. Tasks → **Liquid addition** (o Povoto guarda o volume de cerveja do início).
 2. Fazer a adição e encerrar a task: a página `/additions` abre em seguida (ou Tasks → Register addition,
    Batch → Additions).
-3. **What are you adding?**: escolher o material. O formulário mostra só os campos dele (kg e L, 3 casas):
+3. **What are you adding?**: descrição (texto livre) e o material. O formulário seguinte mostra só os
+   campos dele (kg e L, 3 casas); Back volta à escolha do material:
 
 | Material | Preencher |
 |---|---|
