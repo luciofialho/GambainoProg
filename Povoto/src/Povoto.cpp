@@ -62,7 +62,10 @@ char buf[PRESSURE_STATUS_SIZE]; // The pressure status is the largest section wr
 
 static volatile bool resetDisplayRequested = false;
 static char datalogBuffer[MAXPACKETSIZE+2];
-static char webStatusBuffer[MAXSTATUSLEN + 1];
+// /getstatus page, in PSRAM (allocated on the first request); its own size,
+// independent of the library's MAXSTATUSLEN (tests/check_status_sizes.py).
+static constexpr size_t POVOTO_STATUS_SIZE = 16384;
+static char *webStatusBuffer = nullptr;
 bool soundAlarm = false;
 volatile uint8_t buzzerBeepRequest = 0;
 
@@ -75,6 +78,7 @@ static unsigned long loopLastSlowMs = 0;
 static uint32_t loopLastSlowEpoch = 0;
 
 char *getPovotoStatus(char *st);
+static char *appendPovotoStatus(char *st, size_t size);
 
 void handleResetDisplay(AsyncWebServerRequest *request) {
   Serial.println(">>> RESET DISPLAY REQUEST <<<");
@@ -101,26 +105,37 @@ const char *resetReasonToString(esp_reset_reason_t reason); // IOTK_ESPAsyncServ
 // Own handler (static buffer, not the library's): it must carry the header
 // lines of the library's status too (uptime, reset reason).
 void handlePovotoStatus(AsyncWebServerRequest *request) {
+  if (!webStatusBuffer)
+    webStatusBuffer = (char *)heap_caps_malloc(POVOTO_STATUS_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!webStatusBuffer) {
+    request->send(500, "text/plain", "No memory for the status page.");
+    return;
+  }
   char uptime[16];
-  snprintf(webStatusBuffer, sizeof(webStatusBuffer),
+  snprintf(webStatusBuffer, POVOTO_STATUS_SIZE,
     "Povoto<br>Build: %s<br>Network: %s<br>RSSI: %d (uptime: %s)<br>Reset: %s<br>",
     BUILD_ID,
     WiFi.status() == WL_CONNECTED ? WiFi.SSID().c_str() : "not connected",
     WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0, formatedUptime(uptime),
     resetReasonToString(esp_reset_reason()));
-  getPovotoStatus(webStatusBuffer);
+  appendPovotoStatus(webStatusBuffer, POVOTO_STATUS_SIZE);
   request->send(200, "text/html; charset=utf-8", webStatusBuffer);
 }
 
-char * getPovotoStatus(char *st) {
+// Library's status source (its handler, not used by the Povoto, has MAXSTATUSLEN + 1 bytes).
+char *getPovotoStatus(char *st) {
+  return appendPovotoStatus(st, MAXSTATUSLEN);
+}
+
+static char *appendPovotoStatus(char *st, size_t size) {
   char smallBuf[100] = "Implementar";
   NTPFormatedDateTime(smallBuf);
   
   snprintf(buf,199,"<BR>Time: %s<BR>",smallBuf);
-  strnncat(st,buf,MAXSTATUSLEN);
+  strnncat(st,buf,size);
 
   snprintf(buf,199,"<BR>Debug: %s<br>",debugging ? "ON" : "OFF");
-  strnncat(st,buf,MAXSTATUSLEN);
+  strnncat(st,buf,size);
 
   const size_t webTotal = povotoWebFS().totalBytes();
   const size_t webUsed = povotoWebFS().usedBytes();
@@ -140,22 +155,22 @@ char * getPovotoStatus(char *st) {
            unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
            unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)),
            unsigned(graphHistoryCount()));
-  strnncat(st, buf, MAXSTATUSLEN);
+  strnncat(st, buf, size);
 
   snprintf(buf, 199, "<br>Temp: %.2f C (considered %.2f C); pressure %.3f bar<br>",
            dallasTemperature, ControlData.temperature, ControlData.pressure);
-  strnncat(st, buf, MAXSTATUSLEN);
+  strnncat(st, buf, size);
   buf[0] = '\0';
   getTemperatureControlStatus(buf);
-  strnncat(st,buf,MAXSTATUSLEN);
+  strnncat(st,buf,size);
   buf[0] = '\0';
   getPressureControlStatus(buf);
-  strnncat(st,buf,MAXSTATUSLEN);
+  strnncat(st,buf,size);
   buf[0] = '\0';
   GLogGetEspNowStatus(buf, sizeof(buf));
-  strnncat(st,buf,MAXSTATUSLEN);
+  strnncat(st,buf,size);
 
-  getPeerStatus(st, MAXSTATUSLEN);
+  getPeerStatus(st, size);
 
   { // Window type and end time, in one line (room in the page for the additions)
     static const char *taskLabels[] = { "none", "Dump", "Gas venting/injection", "Liquid addition", "Dry hopping", "Dynamic hopping" };
@@ -164,7 +179,7 @@ char * getPovotoStatus(char *st) {
     const long secsLeft = taskWindowEndTime > now ? (long)((taskWindowEndTime - now) / 1000UL) : 0;
     snprintf(buf, 199, "<br>Window: %s; end %lu ms (%ld s)<br>",
              label, taskWindowEndTime, secsLeft);
-    strnncat(st, buf, MAXSTATUSLEN);
+    strnncat(st, buf, size);
   }
 
   { // loop duration since boot
@@ -173,23 +188,23 @@ char * getPovotoStatus(char *st) {
     if (loopLastSlowEpoch) formatLocalEpochISO(loopLastSlowEpoch, slowWhen, sizeof(slowWhen));
     snprintf(buf, 199, "<br><b>Loop:</b> max %lu ms (%s); %lu over %lu ms",
              loopMaxMs, maxWhen[0] ? maxWhen : "-", (unsigned long)loopSlowCount, LOOP_SLOW_MS);
-    strnncat(st, buf, MAXSTATUSLEN);
+    strnncat(st, buf, size);
     if (loopSlowCount) {
       snprintf(buf, 199, ", last %lu ms at %s", loopLastSlowMs, slowWhen);
-      strnncat(st, buf, MAXSTATUSLEN);
+      strnncat(st, buf, size);
     }
-    strnncat(st, "<br>", MAXSTATUSLEN);
+    strnncat(st, "<br>", size);
   }
 
   povotoHealthStatus(buf, 199);
-  strnncat(st, buf, MAXSTATUSLEN);
+  strnncat(st, buf, size);
 
   // Estado atual dos pinos digitais
   snprintf(buf, 199,
     "<br><b>Pins:</b> Chiller=%d LedChiller=%d Heater=%d LedHeater=%d Valve=%d VentLed=%d Buzzer=%d Led=%d<br>",
     digitalRead(PINCHILLER), digitalRead(PINLEDCHILLER), digitalRead(PINHEATER), digitalRead(PINLEDHEATER),
     digitalRead(PINTRANSFERVALVE), digitalRead(PINVENTINGLED), digitalRead(PINBUZZER), digitalRead(PINLED));
-  strnncat(st, buf, MAXSTATUSLEN);
+  strnncat(st, buf, size);
 
   return st;
 }

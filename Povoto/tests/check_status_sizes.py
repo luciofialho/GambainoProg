@@ -6,7 +6,7 @@ is a pessimistic bound. Checked limits:
 - temperature section: strnncat(..., 2048) in getTemperatureControlStatus()
 - pressure section: PRESSURE_STATUS_SIZE (include/PressureControl.h)
 - each pressure status line: tmp[] in PressureControl.cpp
-- whole page: 90% of MAXSTATUSLEN (IOTK_ESPAsyncServer.h, 8192), with GLog <= 512 and peers <= 1000
+- whole page: 90% of POVOTO_STATUS_SIZE (src/Povoto.cpp), with GLog <= 512 and peers <= 1000
 Run: python tests/check_status_sizes.py
 """
 import re
@@ -21,7 +21,7 @@ press_h = read("include/PressureControl.h")
 PRESSURE_LIMIT = int(re.search(r"PRESSURE_STATUS_SIZE\s*=\s*(\d+)", press_h).group(1)) - 1
 TMP_LIMIT = int(re.search(r"^char tmp\[(\d+)\];", press, re.M).group(1)) - 1
 TEMP_LIMIT = 2047
-PAGE_LIMIT = 8192
+PAGE_LIMIT = int(re.search(r"POVOTO_STATUS_SIZE\s*=\s*(\d+)", povoto).group(1)) - 1
 GLOG_MAX, PEERS_MAX = 512, 1000  # GLogGetEspNowStatus buf[512]; peers: header + 12 rows
 
 
@@ -81,7 +81,7 @@ pressure = section(press, "char *getPressureControlStatus(char *st)")
 stability = section(press, "static void appendStabilityStatus(")
 # Appended to the pressure section with the same limit (lines built in line[200]).
 pressure += section(atmospheric, "void appendAtmosphericPressureStatus(")
-own = section(povoto, "char * getPovotoStatus(char *st)") + section(povoto, "void handlePovotoStatus(")
+own = section(povoto, "static char *appendPovotoStatus(char *st, size_t size) {") + section(povoto, "void handlePovotoStatus(")
 own += section(read("src/PovotoHealth.cpp"), "void povotoHealthStatus(")
 
 t = sum(w for w, _ in temperature)
@@ -91,8 +91,8 @@ o = sum(w for w, _ in own)
 widest = max(pressure + stability, key=lambda x: x[0])
 page = o + t + p + GLOG_MAX + PEERS_MAX
 
-# The whole page keeps at least 10% of MAXSTATUSLEN free (Povoto's own handler
-# writes it into the static webStatusBuffer): vent diagnostics are on /ventstatus.
+# The whole page keeps at least 10% of POVOTO_STATUS_SIZE free (Povoto's own
+# handler writes it into webStatusBuffer, in PSRAM).
 PAGE_BUDGET = int(PAGE_LIMIT * 0.9)
 checks = [
     ("temperature section", t, TEMP_LIMIT),

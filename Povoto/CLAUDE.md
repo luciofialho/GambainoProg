@@ -19,7 +19,7 @@ O método antigo, com tanque de expansão (TE), está na tag `te-final-2026-10-1
 - Adições de material (volume, extrato, álcool; página `/additions`, só em Fermenting; `[ADDITIONS]`): `src/Additions.cpp`, `docs/additions.md`, spec `docs/spec_adicoes.md`; bench `python tests/additions_bench.py`. Substituiu o antigo `addedPlato`.
 - Alarmes de equipamento (sensor de pressão, válvula presa aberta, vent sem efeito, termômetro; bipes, tela, LEDs, attention LED): `docs/alarms.md`.
 - Modo Conditioning (geladeira simples, balanço congelado, tasks bloqueadas): `docs/conditioning.md`.
-- Taxa gCO2/L/d: `docs/gco2-rate.md`. Ao acrescentar colunas de log ou linhas no /getstatus, rodar `python tests/check_log_sizes.py` e `python tests/check_status_sizes.py` (limites de buffer; o /getstatus guarda ≥ 10% de folga do MAXSTATUSLEN (buffer estático `webStatusBuffer` do handler próprio do Povoto): diagnósticos novos do vent vão para o `/ventstatus`).
+- Taxa gCO2/L/d: `docs/gco2-rate.md`. Ao acrescentar colunas de log ou linhas no /getstatus, rodar `python tests/check_log_sizes.py` e `python tests/check_status_sizes.py` (limites de buffer; o /getstatus guarda ≥ 10% de folga do `POVOTO_STATUS_SIZE`, 16 KB na PSRAM (`webStatusBuffer` do handler próprio do Povoto, independente do MAXSTATUSLEN da biblioteca); a seção de pressão tem o limite próprio `PRESSURE_STATUS_SIZE`; diagnósticos novos do vent vão para o `/ventstatus`).
 - Benches do vent: `python tests/vent_bench.py` (contagem contra simulação) e `python tests/venting_fit.py --selftest` (ajuste do ensaio).
 
 ## Regras de trabalho

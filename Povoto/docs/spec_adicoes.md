@@ -206,9 +206,9 @@ O ABV alimenta a pressão de vapor do vent (`VentModel::ventVaporFraction`), o g
   `AddVolume`, `AddExtractG`, `AddEthanolG`, `AddABV`, `AddForm`, `AddType`, `AddCO2Factor`, `AddOEeq`,
   `AddSGAfter`, `AddHeadspaceShift`, `AddNote` (vazias nas outras tasks). Sem cloud/SideKick.
 - **Consulta**: `/additions` (registro e totais), página Batch (totais) e `/getstatus` (seção Gravity:
-  `OE_eq`, °P adicionado equivalente `OE_eq − OE₀`, etanol adicionado em g/L; seção Volumes: volume
-  adicionado ao lado do `dumpedVolume`). Para caber na folga de 10% do `/getstatus`, o bloco "Window" do
-  Povoto.cpp vira uma linha só e a contagem de adições fica só na página.
+  número de adições, `OE_eq`, °P adicionado equivalente `OE_eq − OE₀`, etanol adicionado em g/L; seção
+  Volumes: volume adicionado ao lado do `dumpedVolume`). O bloco "Window" do Povoto.cpp virou uma linha
+  só; o buffer do `/getstatus` passou depois a 16 KB na PSRAM (`POVOTO_STATUS_SIZE`).
 - **Volume adicionado** (soma de `Vₐ` do registro, sem chave própria): `/getstatus`, dashboard, coluna
   `AddedVolume` no fim do log Cold, e o headspace informado do vent
   (`FMTVolume − (initialBeerVolume − dumpedVolume + volume adicionado)`).

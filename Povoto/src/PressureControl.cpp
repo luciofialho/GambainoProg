@@ -3123,8 +3123,8 @@ char *getPressureControlStatus(char *st) {
     { // [ADDITIONS]
       const float oeEq = equivalentOriginalPlato();
       snprintf(tmp, sizeof(tmp),
-               "&nbsp;&nbsp;&nbsp;&nbsp;Additions: OE eq %.3fP (%+.3f), EtOH %.2f g/L<br>",
-               oeEq, oeEq - SGToApparentPlato(BatchData.batchOG),
+               "&nbsp;&nbsp;&nbsp;&nbsp;Additions: %u, OE eq %.3fP (%+.3f), EtOH %.2f g/L<br>",
+               (unsigned)AdditionsRecord.count, oeEq, oeEq - SGToApparentPlato(BatchData.batchOG),
                CountersData.addedEthanolPerLiterG);
       strnncat(st, tmp, PRESSURE_STATUS_SIZE);
     }
