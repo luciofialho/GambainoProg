@@ -13,6 +13,7 @@
 #include <WiFi.h>
 #include "AtmosphericPressure.h"
 #include "DallasSensors.h"
+#include "Additions.h"
 
 #define BREWFATHER_SEND_INTERVAL_MS 600000UL  // 10 minutos
 #define BREWFATHER_RETRY_INTERVAL_MS 30000UL  // 15 segundos entre tentativas
@@ -317,6 +318,7 @@ void doDataLog() {
     GLogAddData("HystDropSamples");
     GLogAddData("HystRiseSamples");
     GLogAddData("DallasFaults");   // fermenter thermometer faults since boot
+    GLogAddData("AddedVolume");    // material additions in the batch (docs/additions.md)
 
     headerWritten = sendLogHeader("Cold", headerAttempts);
   }
@@ -382,6 +384,7 @@ void doDataLog() {
     GLogAddData(tempControl.dropSamples);
     GLogAddData(tempControl.riseSamples);
     GLogAddData((unsigned long)dallasFaultCount());
+    GLogAddData(additionsVolumeL(), 3);
     GLogSend();
     if (SetPointData.mode == MODE_CONDITIONING) conditioningFinalColdPending = false;
   }

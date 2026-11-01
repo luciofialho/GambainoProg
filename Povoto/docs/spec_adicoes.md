@@ -58,17 +58,19 @@ Fermenting o início do lote zeraria tudo: corrigir a OG; em Conditioning o bala
 
 Formulário de uma adição:
 
-1. **Volume adicionado** `Vₐ` (L). Opcional na forma (a) com tipo conhecido: se vazio, o Povoto estima o
-   volume dissolvido pela massa (seção 3.1).
+1. **Volume adicionado** `Vₐ` (L). Opcional na forma (a): se vazio, o Povoto estima o volume dissolvido
+   pela massa (seção 3.1). Obrigatório nas formas (b) e (c).
 2. **Álcool**: ABV do material (% v/v), padrão 0. `m_eth = Vₐ · 1000 · ABVₐ/100 · 0,78924` g.
-3. **Extrato**, numa de duas formas:
-   - **(a) massa + tipo**: massa (g) e tipo, que dá a fração de extrato `y`; `S = massa · y`.
+3. **Extrato**, numa de três formas, deduzida do que foi preenchido (massa e densidade juntas = erro):
+   - **(a) massa + tipo** (só tipos da tabela): massa (g) e tipo, que dá a fração de extrato `y`;
+     `S = massa · y`.
    - **(b) líquido com densidade**: SG ou °P/°Brix do líquido, com `Vₐ` obrigatório. Sem álcool:
      `S = Vₐ · 1000 · SG · 0,9982 · °P/100`, `°P = SGToApparentPlato(SG)`. Com ABVₐ > 0, a leitura inclui
      o efeito do álcool: pelo princípio de Tabarié, `SG_extrato = SG − (SG_alc(w) − 1)`, com
      `w = m_eth / (Vₐ · 1000 · SG · 0,9982)`, e `S` sai de `SG_extrato`. Uma leitura em °P/°Brix é antes
-     convertida em SG por `ApparentPlatoToSG`.
-4. **Tipo** (as duas formas; dá `y`, o volume por kg e o fator de CO₂ da seção 5.2):
+     convertida em SG por `ApparentPlatoToSG`. Qualquer tipo (um xarope de sacarose guarda o fator de CO₂).
+   - **(c) só volume** (só "outro"): `S = 0` (água; destilado com ABV).
+4. **Tipo** (dá `y`, o volume por kg e o fator de CO₂ da seção 5.2):
 
 | Tipo | y | L/kg dissolvido | fator de CO₂ |
 |---|---|---|---|
@@ -76,7 +78,7 @@ Formulário de uma adição:
 | dextrose monohidratada | 0,909 | 0,65 | 1,014 |
 | mel | 0,80 | 0,69 | 1,014 |
 | DME | 0,97 | 0,62 | 1,000 |
-| outro / mosto | digitado (forma a) | `Vₐ` obrigatório | 1,000 |
+| outro (água, mosto, destilado...) | forma (b) ou zero (c) | `Vₐ` obrigatório | 1,000 |
 
 5. Observação (texto curto, até 23 caracteres; aspas e `<>&\` viram espaço).
 
@@ -204,8 +206,12 @@ O ABV alimenta a pressão de vapor do vent (`VentModel::ventVaporFraction`), o g
   `AddVolume`, `AddExtractG`, `AddEthanolG`, `AddABV`, `AddForm`, `AddType`, `AddCO2Factor`, `AddOEeq`,
   `AddSGAfter`, `AddHeadspaceShift`, `AddNote` (vazias nas outras tasks). Sem cloud/SideKick.
 - **Consulta**: `/additions` (registro e totais), página Batch (totais) e `/getstatus` (seção Gravity:
-  número de adições, `OE_eq`, °P adicionado equivalente `OE_eq − OE₀`, etanol adicionado em g/L). Para
-  caber na folga de 10% do `/getstatus`, o bloco "Window" do Povoto.cpp vira uma linha só.
+  `OE_eq`, °P adicionado equivalente `OE_eq − OE₀`, etanol adicionado em g/L; seção Volumes: volume
+  adicionado ao lado do `dumpedVolume`). Para caber na folga de 10% do `/getstatus`, o bloco "Window" do
+  Povoto.cpp vira uma linha só e a contagem de adições fica só na página.
+- **Volume adicionado** (soma de `Vₐ` do registro, sem chave própria): `/getstatus`, dashboard, coluna
+  `AddedVolume` no fim do log Cold, e o headspace informado do vent
+  (`FMTVolume − (initialBeerVolume − dumpedVolume + volume adicionado)`).
 - `correctionPlato` (seção 4.9 do paper): fora do escopo, não mexer.
 
 ## 7. Conferência pelo volume medido (somente informação)

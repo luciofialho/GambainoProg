@@ -372,9 +372,9 @@ static float ventGasKelvin() {
 }
 
 // Headspace for the opening time: the applied value; before any, the
-// fermenter minus the beer informed for the batch.
+// fermenter minus the beer informed for the batch (less dumps, plus additions).
 static float initialHeadspaceEstimate() {
-  const float beer = BatchData.initialBeerVolume - CountersData.dumpedVolume;
+  const float beer = BatchData.initialBeerVolume - CountersData.dumpedVolume + additionsVolumeL();
   return (isfinite(beer) && beer > 0.0f && beer < FMTData.FMTVolume) ? FMTData.FMTVolume - beer : NAN;
 }
 
@@ -3105,8 +3105,8 @@ char *getPressureControlStatus(char *st) {
     strnncat(st, tmp, PRESSURE_STATUS_SIZE);
 
     snprintf(tmp, sizeof(tmp),
-             "<br>Volumes:<br>&nbsp;&nbsp;&nbsp;&nbsp;Headspace volume: %.2f L<br>&nbsp;&nbsp;&nbsp;&nbsp;Beer volume: %.2f L<br>&nbsp;&nbsp;&nbsp;&nbsp;Dumped volume: %.2f L<br>",
-             CountersData.headSpaceVolume, beerVolume, CountersData.dumpedVolume);
+             "<br>Volumes:<br>&nbsp;&nbsp;&nbsp;&nbsp;Headspace volume: %.2f L<br>&nbsp;&nbsp;&nbsp;&nbsp;Beer volume: %.2f L<br>&nbsp;&nbsp;&nbsp;&nbsp;Dumped volume: %.2f L, added %.2f L<br>",
+             CountersData.headSpaceVolume, beerVolume, CountersData.dumpedVolume, additionsVolumeL());
     strnncat(st, tmp, PRESSURE_STATUS_SIZE);
     // [DAILY-HS] Where the applied headspace comes from.
     snprintf(tmp, sizeof(tmp),
@@ -3123,8 +3123,8 @@ char *getPressureControlStatus(char *st) {
     { // [ADDITIONS]
       const float oeEq = equivalentOriginalPlato();
       snprintf(tmp, sizeof(tmp),
-               "&nbsp;&nbsp;&nbsp;&nbsp;Additions: %u, OE eq %.3fP (%+.3f), EtOH %.2f g/L<br>",
-               (unsigned)AdditionsRecord.count, oeEq, oeEq - SGToApparentPlato(BatchData.batchOG),
+               "&nbsp;&nbsp;&nbsp;&nbsp;Additions: OE eq %.3fP (%+.3f), EtOH %.2f g/L<br>",
+               oeEq, oeEq - SGToApparentPlato(BatchData.batchOG),
                CountersData.addedEthanolPerLiterG);
       strnncat(st, tmp, PRESSURE_STATUS_SIZE);
     }

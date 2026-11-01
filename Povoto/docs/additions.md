@@ -8,12 +8,25 @@ Implementação: `src/Additions.cpp` (`[ADDITIONS]`), cálculo em `calculateFerm
 
 1. Tasks → **Liquid addition** (o Povoto guarda o volume de cerveja do início).
 2. Fazer a adição e encerrar a task.
-3. Tasks → **Register addition** (ou Batch → Additions): volume, álcool, tipo e massa (ou a densidade do
-   líquido); Register.
+3. Tasks → **Register addition** (ou Batch → Additions) e Register. Massa ou densidade, nunca as duas:
+
+| Material | Tipo | Preencher |
+|---|---|---|
+| Açúcar, dextrose, mel, DME | o da tabela | massa (volume opcional: vazio, sai da massa) |
+| Xarope de um açúcar da tabela | o da tabela | volume e densidade |
+| Mosto, suco, purê, xarope qualquer | Other | volume e densidade (SG ou °P/°Brix) |
+| Água | Other | volume |
+| Destilado | Other | volume e ABV |
+
+O ABV vale para qualquer linha (cerveja ou vinho: Other, volume, densidade e ABV). No log, `AddForm` é
+`mass`, `liquid` (densidade) ou `volume` (sem extrato).
 
 Só em Fermenting. O registro guarda até 16 adições por lote; "Undo last addition" desfaz a última.
-Consulta: página `/additions`, página Batch e `/getstatus` (seção Gravity). Cada adição (e cada undo)
-gera uma linha `Addition` no log Task do Google.
+Consulta: página `/additions`, página Batch, dashboard (estatísticas), `/getstatus` (seção Gravity e
+"Volumes") e a coluna `AddedVolume` do log Cold. O volume adicionado no lote é a soma do registro, como o
+`dumpedVolume` das tasks Dump, e entra no headspace informado usado pelo vent
+(`initialBeerVolume − dumpedVolume + volume adicionado`). Cada adição (e cada undo) gera uma linha
+`Addition` no log Task do Google.
 
 ## O que o Povoto calcula
 
@@ -40,7 +53,7 @@ produzido `c` e o pool de açúcar. O extrato original equivalente é `E = E₀(
 | Dextrose monohydrate | 0,909 | 0,65 | 1,014 |
 | Honey | 0,80 | 0,69 | 1,014 |
 | DME | 0,97 | 0,62 | 1,000 |
-| Other / wort | digitada | volume obrigatório | 1,000 |
+| Other | pela densidade (vazia = sem extrato) | volume obrigatório | 1,000 |
 
 ## Limitações
 

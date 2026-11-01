@@ -41,7 +41,7 @@ static const AdditionTypeInfo ADDITION_TYPES[ADDITION_TYPE_COUNT] = {
   {"Dextrose monohydrate", "dextrose", 0.909f, 0.65f, GLUCOSE_CO2_PER_G / BALLING_CO2_PER_EXTRACT},
   {"Honey", "honey", 0.80f, 0.69f, GLUCOSE_CO2_PER_G / BALLING_CO2_PER_EXTRACT},
   {"DME", "DME", 0.97f, 0.62f, 1.0f},
-  {"Other / wort", "other", NAN, NAN, 1.0f},
+  {"Other (water, wort, spirit...)", "other", NAN, NAN, 1.0f},
 };
 
 // ===== Calculation =====
@@ -103,6 +103,12 @@ AdditionsTotals additionsTotals() {
   return totals;
 }
 
+float additionsVolumeL() {
+  float volume = 0.0f;
+  for (uint8_t i = 0; i < AdditionsRecord.count; ++i) volume += AdditionsRecord.entries[i].volumeAdded;
+  return volume;
+}
+
 // ===== Beer volume before the addition =====
 
 static float liquidStartBeerVolumeL = NAN;
@@ -128,8 +134,7 @@ static float volumeBeforeAddition() {
 
 struct AdditionRequest {
   float volumeAdded;     // L, NAN = from the mass
-  float massG;
-  float extractFraction; // Other (mass form)
+  float massG;           // mass form
   float liquidSG;        // liquid form
   float abv;
   uint8_t form;
@@ -141,6 +146,10 @@ static constexpr uint8_t ACTION_NONE = 0, ACTION_ADD = 1, ACTION_UNDO = 2;
 static AdditionRequest pendingRequest;
 static volatile uint8_t pendingAction = ACTION_NONE;
 static char lastMessage[200] = "";
+
+static const char *formName(uint8_t form) {
+  return form == ADDITION_FORM_LIQUID ? "liquid" : form == ADDITION_FORM_VOLUME ? "volume" : "mass";
+}
 
 static void sendAdditionLog(const AdditionEntry_t &entry, const char *outcome, float headspaceBefore) {
   TaskLogData row = {};
@@ -168,7 +177,7 @@ static void sendAdditionLog(const AdditionEntry_t &entry, const char *outcome, f
   row.addExtractG = entry.extractG;
   row.addEthanolG = entry.ethanolG;
   row.addABV = entry.abv;
-  row.addForm = entry.form == ADDITION_FORM_LIQUID ? "liquid" : "mass";
+  row.addForm = formName(entry.form);
   row.addType = ADDITION_TYPES[entry.type < ADDITION_TYPE_COUNT ? entry.type : ADDITION_TYPE_OTHER].logName;
   row.addCO2Factor = entry.co2Factor;
   row.addOEeq = equivalentOriginalPlato();
@@ -208,8 +217,8 @@ static void applyAddition(const AdditionRequest &request) {
   const float ethanolG = volumeAdded * 1000.0f * request.abv / 100.0f * ETHANOL_DENSITY_G_ML;
   float extractG = 0.0f;
   if (request.form == ADDITION_FORM_MASS) {
-    extractG = request.massG * (type == ADDITION_TYPE_OTHER ? request.extractFraction : info.extractFraction);
-  } else {
+    extractG = request.massG * info.extractFraction;
+  } else if (request.form == ADDITION_FORM_LIQUID) {
     // A reading with alcohol: Tabarie's principle gives the gravity of the extract alone.
     float sg = request.liquidSG;
     if (ethanolG > 0.0f)
@@ -276,7 +285,7 @@ static void applyAddition(const AdditionRequest &request) {
                 "ethanol %.1f g (ABV %.1f%%), f %.6f, D %.6f, A %.3f g/L, X %.3f g/L, pool %.3f/%.3f g/L, "
                 "Q %.3f g/L, OE eq %.3f P, SG %.5f, headspace %s\n",
                 volumeBefore, fromLiquidTask ? "liquid task" : "current", volumeAdded, extractG,
-                info.logName, request.form == ADDITION_FORM_LIQUID ? "liquid" : "mass", co2Factor,
+                info.logName, formName(request.form), co2Factor,
                 ethanolG, request.abv, f, CountersData.additionDilution, CountersData.addedExtractPerLiterG,
                 CountersData.addedEthanolPerLiterG, CountersData.addSugarPoolGL,
                 CountersData.addSugarPoolExcessGL, CountersData.addCO2ExcessGL, entry.oeEq, beerSG,
@@ -412,14 +421,12 @@ void handleAdditionsPage(AsyncWebServerRequest *request) {
     for (uint8_t i = 0; i < ADDITION_TYPE_COUNT; ++i)
       appendf(html, "<option value='%u'>%s</option>", (unsigned)i, ADDITION_TYPES[i].label);
     html += "</select></div>"
-            "<fieldset><legend><label><input type='radio' name='form' value='mass' checked> Mass</label></legend>"
-            "<div class='form-group'><label>Mass (g):</label><input type='number' name='mass' step='any' min='0'></div>"
-            "<div class='form-group'><label>Extract fraction (Other only, 0-1):</label>"
-            "<input type='number' name='y' step='any' min='0' max='1'></div></fieldset>"
-            "<fieldset><legend><label><input type='radio' name='form' value='liquid'> Liquid with gravity</label></legend>"
-            "<div class='form-group'><label>Gravity of the liquid:</label><input type='number' name='gravity' step='any'></div>"
+            "<div class='form-group'><label>Mass (g; sugars, honey, DME):</label>"
+            "<input type='number' name='mass' step='any' min='0'></div>"
+            "<div class='form-group'><label>Gravity of the liquid (empty = no extract):</label>"
+            "<input type='number' name='gravity' step='any'></div>"
             "<div class='form-group'><select name='unit'><option value='sg'>SG</option>"
-            "<option value='plato'>&deg;P / &deg;Brix</option></select></div></fieldset>"
+            "<option value='plato'>&deg;P / &deg;Brix</option></select></div>"
             "<div class='form-group'><label>Note:</label><input type='text' name='note' maxlength='23'></div>"
             "<button type='submit'>Register</button></form>";
   }
@@ -433,10 +440,10 @@ void handleAdditionsPage(AsyncWebServerRequest *request) {
       char when[20] = "-";
       if (e.epoch) formatLocalEpochISO(e.epoch, when, sizeof(when));
       appendf(html, "<tr><td>%u</td><td class='l'>%s</td><td>%.2f</td><td>%.3f</td><td>%.0f</td><td>%.0f</td>"
-                    "<td class='l'>%s%s</td><td>%.3f</td><td>%.4f</td><td class='l'>%s</td></tr>",
+                    "<td class='l'>%s (%s)</td><td>%.3f</td><td>%.4f</td><td class='l'>%s</td></tr>",
               (unsigned)(i + 1), when, e.volumeBefore, e.volumeAdded, e.extractG, e.ethanolG,
               ADDITION_TYPES[e.type < ADDITION_TYPE_COUNT ? e.type : ADDITION_TYPE_OTHER].logName,
-              e.form == ADDITION_FORM_LIQUID ? " (liquid)" : "", e.oeEq, e.sgAfter, e.note);
+              formName(e.form), e.oeEq, e.sgAfter, e.note);
     }
     html += "</table><form action='/additions/undo' method='POST' "
             "onsubmit=\"return confirm('Undo the last addition?')\">"
@@ -473,7 +480,6 @@ void handleAdditionsAdd(AsyncWebServerRequest *request) {
   }
   AdditionRequest rq = {};
   rq.volumeAdded = NAN;
-  rq.extractFraction = NAN;
   rq.liquidSG = NAN;
   float value = 0.0f;
   if (readFloatParam(request, "va", value)) {
@@ -493,39 +499,42 @@ void handleAdditionsAdd(AsyncWebServerRequest *request) {
     const long type = request->getParam("type", true)->value().toInt();
     if (type >= 0 && type < ADDITION_TYPE_COUNT) rq.type = (uint8_t)type;
   }
-  rq.form = request->hasParam("form", true) && request->getParam("form", true)->value() == "liquid"
-              ? ADDITION_FORM_LIQUID : ADDITION_FORM_MASS;
-  if (rq.form == ADDITION_FORM_MASS) {
-    rq.massG = 0.0f;
-    if (readFloatParam(request, "mass", value)) {
-      if (!isfinite(value) || value < 0.0f) { sendError(request, "Invalid mass."); return; }
-      rq.massG = value;
-    }
+  // Mass (sugars from the table), gravity (a liquid with extract) or neither
+  // (Other only: water, spirit); never both.
+  rq.massG = 0.0f;
+  if (readFloatParam(request, "mass", value)) {
+    if (!isfinite(value) || value < 0.0f) { sendError(request, "Invalid mass."); return; }
+    rq.massG = value;
+  }
+  const bool hasGravity = readFloatParam(request, "gravity", value);
+  if (rq.massG > 0.0f && hasGravity) {
+    sendError(request, "Give the mass or the gravity, not both.");
+    return;
+  }
+  if (rq.massG > 0.0f) {
     if (rq.type == ADDITION_TYPE_OTHER) {
-      if (rq.massG > 0.0f && (!readFloatParam(request, "y", value) || !isfinite(value) ||
-                              value <= 0.0f || value > 1.0f)) {
-        sendError(request, "Other: give the extract fraction (0-1).");
-        return;
-      }
-      rq.extractFraction = rq.massG > 0.0f ? value : 0.0f;
-      if (!isfinite(rq.volumeAdded)) { sendError(request, "Other: give the volume added."); return; }
-    }
-    if (!isfinite(rq.volumeAdded) && rq.massG <= 0.0f) rq.volumeAdded = 0.0f;
-  } else {
-    if (!isfinite(rq.volumeAdded) || rq.volumeAdded <= 0.0f) {
-      sendError(request, "Liquid: give the volume added.");
+      sendError(request, "Other: give the volume and the gravity of the liquid, not the mass.");
       return;
     }
-    if (!readFloatParam(request, "gravity", value) || !isfinite(value)) {
-      sendError(request, "Liquid: give its gravity.");
-      return;
-    }
+    rq.form = ADDITION_FORM_MASS;
+  } else if (hasGravity) {
     const bool plato = request->hasParam("unit", true) && request->getParam("unit", true)->value() == "plato";
-    if (plato ? (value < 0.0f || value > 80.0f) : (value < 0.98f || value > 1.5f)) {
+    if (!isfinite(value) || (plato ? (value < 0.0f || value > 80.0f) : (value < 0.98f || value > 1.5f))) {
       sendError(request, "Gravity out of range (SG 0.980-1.500, or 0-80 P).");
       return;
     }
     rq.liquidSG = plato ? ApparentPlatoToSG(value) : value;
+    rq.form = ADDITION_FORM_LIQUID;
+  } else {
+    if (rq.type != ADDITION_TYPE_OTHER) {
+      sendError(request, "Give the mass (or the gravity of a syrup).");
+      return;
+    }
+    rq.form = ADDITION_FORM_VOLUME;
+  }
+  if (rq.form != ADDITION_FORM_MASS && (!isfinite(rq.volumeAdded) || rq.volumeAdded <= 0.0f)) {
+    sendError(request, "Give the volume added.");
+    return;
   }
   if (request->hasParam("note", true)) {
     const String note = request->getParam("note", true)->value();

@@ -409,6 +409,8 @@ void handleDashboardStatus(AsyncWebServerRequest *request) {
   dashboardJsonString(json, "headspaceVolume", text);
   snprintf(text, sizeof(text), "%.2f", CountersData.dumpedVolume);
   dashboardJsonString(json, "dumpedVolume", text);
+  snprintf(text, sizeof(text), "%.2f", additionsVolumeL());
+  dashboardJsonString(json, "addedVolume", text);
   snprintf(text, sizeof(text), "%lu", (unsigned long)CountersData.totalReliefCount);
   dashboardJsonString(json, "reliefCount", text);
   dashboardMolsAndGrams(json, "co2Headspace", headSpaceCO2Mols);

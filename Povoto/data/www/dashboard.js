@@ -224,6 +224,7 @@
       ['Total heating time', st.heatTime],
       ['Headspace volume (L)', st.headspaceVolume],
       ['Dumped volume (L)', st.dumpedVolume],
+      ['Added volume (L)', st.addedVolume],
       ['Total reliefs', st.reliefCount],
       [null],
       ['CO2 headspace', ...pair(st.co2Headspace)],

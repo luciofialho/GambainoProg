@@ -550,6 +550,7 @@ envio (`AAAA-MM-DDThh:mm:ss`, local).
 | HystLegacyOn / HystLegacyOff | Limiares originais para a mesma decisão (°C), para comparar a antecipação |
 | HystDropSamples / HystRiseSamples | Quantidade de atualizações de queda/subida; zero se adaptativo inativo; [detalhes](adaptive-temperature.md) |
 | DallasFaults | Falhas do termômetro do fermentador desde o boot; um degrau mostra quando houve falha ([termômetros](thermometers.md)) |
+| AddedVolume | Volume das adições de material no lote ([adições](additions.md)) |
 
 **Nota: as três colunas do equilíbrio de Henry.** O dissolvido (`CO2MolsSol`) em `initial` e `immediate`
 é a média de 30 min de Henry, e não o Henry na pressão de agora: com o dente de serra dos reliefs a
