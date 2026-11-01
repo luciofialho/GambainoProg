@@ -608,7 +608,7 @@ static void pageEnd(String &html) {
 
 static void appendVolumeBefore(String &html) {
   appendf(html, "<p>Beer volume before the addition: <b>%.3f L</b> (%s).</p>", volumeBeforeAddition(),
-          liquidTaskRecent() ? "start of the Liquid task" : "current; start a Liquid task before adding");
+          liquidTaskRecent() ? "start of the Addition task" : "current; start an Addition task before adding");
 }
 
 static void appendNumberInput(String &html, const char *label, const char *name, float value, bool required) {

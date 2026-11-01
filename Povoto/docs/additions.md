@@ -6,7 +6,7 @@ Implementação: `src/Additions.cpp` (`[ADDITIONS]`), cálculo em `calculateFerm
 
 ## Uso
 
-1. Tasks → **Liquid addition** (o Povoto guarda o volume de cerveja do início).
+1. Tasks → **Addition** (antes "Liquid addition"; o Povoto guarda o volume de cerveja do início).
 2. Fazer a adição e encerrar a task: a página `/additions` abre em seguida (ou Tasks → Register addition,
    Batch → Additions).
 3. **What are you adding?**: descrição (texto livre) e o material. O formulário seguinte mostra só os

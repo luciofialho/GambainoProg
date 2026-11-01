@@ -1175,9 +1175,9 @@ void showTaskSelectionScreen() {
 
   // Row 1: Dump — full width
   drawTaskButton(5,   45,  470, 58, tft.color565(180,  40,  40),  "Dump");
-  // Row 2: Gas | Liquid
+  // Row 2: Gas | Addition
   drawTaskButton(5,   115, 230, 58, tft.color565( 40,  80, 180),  "Gas");
-  drawTaskButton(245, 115, 230, 58, tft.color565( 40, 160, 180),  "Liquid");
+  drawTaskButton(245, 115, 230, 58, tft.color565( 40, 160, 180),  "Addition");
   // Row 3: Dry Hopping | Dynamic Hopping
   drawTaskButton(5,   185, 230, 58, tft.color565( 40, 150,  60),  "Dry Hopping");
   drawTaskButton(245, 185, 230, 58, tft.color565(140,  60, 160),  "Dynamic Hopping");
@@ -1190,7 +1190,7 @@ void showActiveTaskScreen() {
   taskUIScreen = 1;
   tft.fillScreen(TFT_BLACK);
 
-  static const char* const taskNames[] = {"", "Dump", "Gas", "Liquid", "Dry Hopping", "Dynamic Hopping"};
+  static const char* const taskNames[] = {"", "Dump", "Gas", "Addition", "Dry Hopping", "Dynamic Hopping"};
   const char* name = (taskWindowType >= 1 && taskWindowType <= 5) ? taskNames[taskWindowType] : "?";
 
   tft.setTextColor(tft.color565(180, 180, 180), TFT_BLACK);
@@ -1209,7 +1209,7 @@ void showActiveTaskScreen() {
   tft.drawString(timeStr, 240, 68);
   lastTaskUITimeUpdate = millis();
 
-  drawTaskButton(30,  115, 420, 85, tft.color565( 40, 140,  60),  "Tarefa Concluida");
+  drawTaskButton(30,  115, 420, 85, tft.color565( 40, 140,  60),  "Task completed");
   drawTaskButton(130, 225, 220, 55, tft.color565( 80,  80,  80),  "Cancel");
 }
 

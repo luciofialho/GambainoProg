@@ -173,7 +173,7 @@ static char *appendPovotoStatus(char *st, size_t size) {
   getPeerStatus(st, size);
 
   { // Window type and end time, in one line (room in the page for the additions)
-    static const char *taskLabels[] = { "none", "Dump", "Gas venting/injection", "Liquid addition", "Dry hopping", "Dynamic hopping" };
+    static const char *taskLabels[] = { "none", "Dump", "Gas venting/injection", "Addition", "Dry hopping", "Dynamic hopping" };
     const char *label = (taskWindowType <= 5) ? taskLabels[taskWindowType] : "Unknown";
     const unsigned long now = millis();
     const long secsLeft = taskWindowEndTime > now ? (long)((taskWindowEndTime - now) / 1000UL) : 0;

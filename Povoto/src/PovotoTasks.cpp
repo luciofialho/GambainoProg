@@ -213,7 +213,7 @@ static const char* taskName(byte type) {
   switch (type) {
     case 1: return "Dump";
     case 2: return "Gas venting/injection";
-    case 3: return "Liquid addition";
+    case 3: return "Addition";
     case 4: return "Dry hopping";
     case 5: return "Dynamic hopping";
     default: return "Unknown";
@@ -253,7 +253,7 @@ void handleTasksPage(AsyncWebServerRequest *request) {
   html += "<div class='menu-grid'>";
   html += "<a href='/tasks/start?type=1' class='menu-button'>Dump</a>";
   html += "<a href='/tasks/start?type=2' class='menu-button'>Gas venting/injection</a>";
-  html += "<a href='/tasks/start?type=3' class='menu-button'>Liquid addition</a>";
+  html += "<a href='/tasks/start?type=3' class='menu-button'>Addition</a>";
   html += "<a href='/tasks/start?type=4' class='menu-button'>Dry hopping</a>";
   html += "<a href='/tasks/start?type=5' class='menu-button'>Dynamic hopping</a>";
   html += "<a href='/additions' class='menu-button'>Register addition</a>"; // [ADDITIONS]

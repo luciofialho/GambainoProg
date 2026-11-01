@@ -533,7 +533,7 @@ void handleDebugParamsPage(AsyncWebServerRequest *request) {
                "onsubmit='return confirm(\"Replace the current graph history in PSRAM and LittleFS with 14 days of synthetic data?\")'>"
                "<input type='hidden' name='confirm' value='replace'>"
                "<button type='submit'>Replace graph history with 14-day demo</button></form>"
-               "<p><a href='/graphs'>Open Graphs / CSV downloads</a></p>", remaining);
+               "<p><a href='/graphs'>Open Graphs / CSV downloads</a> | <a href='/counters'>Counters</a></p>", remaining);
 
   {
     char startText[20], lastText[20], cloud[800];
