@@ -18,7 +18,7 @@ namespace {
 constexpr char HISTORY_FILE[] = "/graph-history.bin";
 constexpr char HISTORY_TEMP[] = "/graph-history.tmp";
 constexpr char HISTORY_BACKUP[] = "/graph-history.bak";
-constexpr uint32_t HISTORY_MAGIC = 0x31484750UL; // PGH1
+constexpr uint32_t HISTORY_MAGIC = 0x32484750UL; // PGH2
 constexpr uint32_t MIN_VALID_EPOCH = 1577836800UL; // 2020-01-01
 constexpr uint32_t MAX_AGE_SECONDS = 62UL * 24UL * 60UL * 60UL;
 
@@ -28,8 +28,20 @@ struct HistoryRecord {
   GraphHistoryPoint point;
   uint32_t checksum;
 };
-static_assert(sizeof(GraphHistoryPoint) == 36, "Unexpected graph point layout");
-static_assert(sizeof(HistoryRecord) == 48, "Unexpected graph record layout");
+static_assert(sizeof(GraphHistoryPoint) == 44, "Unexpected graph point layout");
+static_assert(sizeof(HistoryRecord) == 56, "Unexpected graph record layout");
+
+// Format before the SG readings (PGH1): converted once at boot.
+constexpr uint32_t HISTORY_MAGIC_V1 = 0x31484750UL; // PGH1
+struct HistoryRecordV1 {
+  uint32_t magic;
+  uint32_t batchKey;
+  uint32_t epoch;
+  float sg, temperature, temperatureSetpoint, pressure, pressureSetpoint, co2Rate, abv;
+  uint32_t flags;
+  uint32_t checksum;
+};
+static_assert(sizeof(HistoryRecordV1) == 48, "Unexpected PGH1 record layout");
 
 GraphHistoryPoint *points = nullptr;
 SemaphoreHandle_t historyMutex = nullptr;
@@ -109,7 +121,80 @@ GraphHistoryPoint capturePoint(uint32_t epoch) {
   if (strcmp(source, "transition") == 0) point.flags |= GRAPH_RATE_TRANSITION;
   const float rate = getBeerCO2EvolutionGramsPerLiterPerDay();
   if (isfinite(rate) && rate > 0.0f && !co2RateInTransition()) point.co2Rate = rate;
+  point.ventFlowPerLiter = float(CountersData.ventFlowPerLiter);
+  point.co2AdjustPerLiter = float(CountersData.co2AdjustPerLiter);
   return point;
+}
+
+// Replaces the file with these points, in order (slots 0..n-1), through a
+// temporary file and a backup, so a power loss keeps one complete history.
+bool replaceHistoryFile(const GraphHistoryPoint *source, uint16_t n) {
+  File file = povotoDataFS().open(HISTORY_TEMP, "w");
+  bool saved = file;
+  for (uint16_t i = 0; saved && i < n; ++i) {
+    HistoryRecord record = {};
+    record.magic = HISTORY_MAGIC;
+    record.batchKey = batchKey;
+    record.point = source[i];
+    record.checksum = recordChecksum(record);
+    saved = file.write(reinterpret_cast<const uint8_t *>(&record), sizeof(record)) == sizeof(record);
+    if ((i & 63U) == 0U) vTaskDelay(1);
+  }
+  if (file) {
+    file.flush();
+    file.close();
+  }
+  saved = saved && povotoDataFS().exists(HISTORY_TEMP);
+  if (saved) {
+    File check = povotoDataFS().open(HISTORY_TEMP, "r");
+    saved = check && check.size() == size_t(n) * sizeof(HistoryRecord);
+    if (check) check.close();
+  }
+  const bool hadHistory = povotoDataFS().exists(HISTORY_FILE);
+  if (saved && povotoDataFS().exists(HISTORY_BACKUP)) saved = povotoDataFS().remove(HISTORY_BACKUP);
+  if (saved && hadHistory) saved = povotoDataFS().rename(HISTORY_FILE, HISTORY_BACKUP);
+  if (saved) saved = povotoDataFS().rename(HISTORY_TEMP, HISTORY_FILE);
+  if (!saved && hadHistory && povotoDataFS().exists(HISTORY_BACKUP) &&
+      !povotoDataFS().exists(HISTORY_FILE))
+    povotoDataFS().rename(HISTORY_BACKUP, HISTORY_FILE);
+  if (saved) {
+    if (hadHistory) povotoDataFS().remove(HISTORY_BACKUP);
+  } else {
+    povotoDataFS().remove(HISTORY_TEMP);
+  }
+  return saved;
+}
+
+// The file starts with a PGH1 record (format before the SG readings).
+bool fileIsV1(File &file) {
+  uint32_t magic = 0;
+  const bool v1 = file.read(reinterpret_cast<uint8_t *>(&magic), sizeof(magic)) == sizeof(magic) &&
+                  magic == HISTORY_MAGIC_V1;
+  file.seek(0);
+  return v1;
+}
+
+void loadV1Records(File &file) {
+  const size_t slots = file.size() / sizeof(HistoryRecordV1);
+  for (size_t slot = 0; slot < slots && slot < GRAPH_HISTORY_CAPACITY; ++slot) {
+    HistoryRecordV1 old;
+    if (file.read(reinterpret_cast<uint8_t *>(&old), sizeof(old)) != sizeof(old)) break;
+    if (old.magic != HISTORY_MAGIC_V1 || old.batchKey != batchKey ||
+        old.checksum != fnv1a(reinterpret_cast<const uint8_t *>(&old), offsetof(HistoryRecordV1, checksum)) ||
+        old.epoch < MIN_VALID_EPOCH) continue;
+    GraphHistoryPoint point = {};
+    point.epoch = old.epoch;
+    point.sg = old.sg;
+    point.temperature = old.temperature;
+    point.temperatureSetpoint = old.temperatureSetpoint;
+    point.pressure = old.pressure;
+    point.pressureSetpoint = old.pressureSetpoint;
+    point.co2Rate = old.co2Rate;
+    point.abv = old.abv;
+    point.flags = old.flags;
+    point.ventFlowPerLiter = point.co2AdjustPerLiter = NAN;
+    appendPoint(point);
+  }
 }
 } // namespace
 
@@ -146,7 +231,12 @@ bool graphHistoryBegin() {
   if (povotoDataFS().exists(HISTORY_TEMP)) povotoDataFS().remove(HISTORY_TEMP);
   File file = povotoDataFS().open(HISTORY_FILE, "r");
   uint32_t newestEpoch = 0;
-  if (file) {
+  bool convertV1 = false;
+  if (file && fileIsV1(file)) {
+    loadV1Records(file);
+    file.close();
+    convertV1 = true;
+  } else if (file) {
     const size_t storedSlots = file.size() / sizeof(HistoryRecord);
     const size_t fileSlots = storedSlots < GRAPH_HISTORY_CAPACITY
         ? storedSlots : GRAPH_HISTORY_CAPACITY;
@@ -171,6 +261,16 @@ bool graphHistoryBegin() {
     lastEpoch = points[count - 1].epoch;
     const uint32_t now = NTPEpoch();
     if (now >= MIN_VALID_EPOCH) discardExpired(now);
+  }
+  if (convertV1) {
+    // Chronological from slot 0; without the SG-reading fields (NAN).
+    const bool converted = replaceHistoryFile(points + first, count);
+    nextFileSlot = converted ? count % GRAPH_HISTORY_CAPACITY : 0;
+    Serial.printf("[GRAPH] PGH1 history %s to PGH2 (%u points)\n", converted ? "converted" : "NOT converted",
+                  count);
+    // Never append PGH2 records to PGH1 slots: the old points stay in PSRAM
+    // until the next boot, and new samples start a new file.
+    if (!converted) povotoDataFS().remove(HISTORY_FILE);
   }
   ready = true;
   Serial.printf("[GRAPH] restored %u points, PSRAM %u bytes, LittleFS %u/%u bytes\n",
@@ -277,6 +377,7 @@ void graphSyntheticPoint(float day, GraphHistoryPoint &point) {
   const float dailyPhase = PI2 * day;
   point = {};
   point.flags = GRAPH_SYNTHETIC;
+  point.ventFlowPerLiter = point.co2AdjustPerLiter = NAN; // no SG-reading correction
 
   // Slow start, vigorous fermentation, then a progressively flatter tail.
   point.sg = GRAPH_SYNTHETIC_OG - 0.004f * smoothStep((day - 0.3f) / 1.6f)
@@ -335,43 +436,14 @@ bool graphHistoryGenerateDemo14Days() {
   }
 
   // Write a complete replacement before touching the current history.
-  File file = povotoDataFS().open(HISTORY_TEMP, "w");
-  bool saved = file;
-  for (uint16_t i = 0; saved && i < GRAPH_HISTORY_DEMO_POINTS; ++i) {
-    HistoryRecord record = {};
-    record.magic = HISTORY_MAGIC;
-    record.batchKey = batchKey;
-    record.point = generated[i];
-    record.checksum = recordChecksum(record);
-    saved = file.write(reinterpret_cast<const uint8_t *>(&record), sizeof(record)) == sizeof(record);
-    if ((i & 63U) == 0U) vTaskDelay(1);
-  }
-  if (file) {
-    file.flush();
-    file.close();
-  }
-  saved = saved && povotoDataFS().exists(HISTORY_TEMP);
-  if (saved) {
-    File check = povotoDataFS().open(HISTORY_TEMP, "r");
-    saved = check && check.size() == size_t(GRAPH_HISTORY_DEMO_POINTS) * sizeof(HistoryRecord);
-    if (check) check.close();
-  }
-  const bool hadHistory = povotoDataFS().exists(HISTORY_FILE);
-  if (saved && povotoDataFS().exists(HISTORY_BACKUP)) saved = povotoDataFS().remove(HISTORY_BACKUP);
-  if (saved && hadHistory) saved = povotoDataFS().rename(HISTORY_FILE, HISTORY_BACKUP);
-  if (saved) saved = povotoDataFS().rename(HISTORY_TEMP, HISTORY_FILE);
-  if (!saved && hadHistory && povotoDataFS().exists(HISTORY_BACKUP) &&
-      !povotoDataFS().exists(HISTORY_FILE))
-    povotoDataFS().rename(HISTORY_BACKUP, HISTORY_FILE);
+  const bool saved = replaceHistoryFile(generated, GRAPH_HISTORY_DEMO_POINTS);
   if (saved) {
     memcpy(points, generated, sizeof(GraphHistoryPoint) * GRAPH_HISTORY_DEMO_POINTS);
     first = 0;
     count = GRAPH_HISTORY_DEMO_POINTS;
     lastEpoch = generated[GRAPH_HISTORY_DEMO_POINTS - 1].epoch;
     nextFileSlot = GRAPH_HISTORY_DEMO_POINTS;
-    if (hadHistory) povotoDataFS().remove(HISTORY_BACKUP);
   } else {
-    povotoDataFS().remove(HISTORY_TEMP);
     Serial.println("[GRAPH] Demo generation failed; original history kept");
   }
   heap_caps_free(generated);

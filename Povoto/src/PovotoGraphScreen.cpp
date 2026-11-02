@@ -8,6 +8,7 @@
 
 #include "BatchStats.h"
 #include "GraphHistory.h"
+#include "SGReadings.h"
 #include "PovotoData.h"
 #include "Povoto_UI.h"
 #include "displayUtils.h"
@@ -53,6 +54,9 @@ uint16_t viewLast = 0;
 uint16_t snapshotBatch = 0;
 char snapshotName[sizeof(BatchData.batchName)] = "";
 float snapshotOG = NAN;
+// SG readings: a new reading or candidate corrects the whole snapshot again.
+uint8_t snapshotReadings = 0;
+float snapshotCandidate = NAN;
 uint32_t lastRefreshAt = 0;
 uint32_t lastTouchAt = 0;
 bool touchHeld = false;
@@ -170,6 +174,10 @@ void refreshSnapshot(bool resetZoom) {
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   }
   pointCount = snapshot ? graphHistoryCopyPoints(snapshot, GRAPH_HISTORY_CAPACITY) : 0;
+  const GraphSGCorrection correction = graphSGCorrection(); // SG and ABV lines (docs/sg-readings.md)
+  for (uint16_t i = 0; i < pointCount; ++i) graphApplySGCorrection(snapshot[i], correction);
+  snapshotReadings = SGReadingsRecord.count;
+  snapshotCandidate = CountersData.flowLevelCandidate;
   snapshotBatch = BatchData.batchNumber;
   strncpy(snapshotName, BatchData.batchName, sizeof(snapshotName) - 1);
   snapshotName[sizeof(snapshotName) - 1] = '\0';
@@ -722,6 +730,9 @@ void updateGraphScreenIfNeeded() {
   const bool changed = snapshotBatch != BatchData.batchNumber ||
       strncmp(snapshotName, BatchData.batchName, sizeof(snapshotName)) != 0 ||
       ogChanged ||
+      snapshotReadings != SGReadingsRecord.count ||
+      !(snapshotCandidate == CountersData.flowLevelCandidate ||
+        (isnan(snapshotCandidate) && isnan(CountersData.flowLevelCandidate))) ||
       count != pointCount ||
       (newLast && pointCount && snapshot && newest.epoch != snapshot[pointCount - 1].epoch);
   if (!changed) return;

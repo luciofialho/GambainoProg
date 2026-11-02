@@ -17,6 +17,8 @@
   // /graphs/#temperature opens that tab (used by the /dashboard touch zones).
   let activeGraph = GRAPHS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'evolution';
   let originalGravity = null;
+  // Measured SG of the batch, [epoch, SG] (docs/sg-readings.md): points on Attenuation.
+  let sgReadings = [];
   let metaLoaded = false;
   let allMin = 0;
   let allMax = 0;
@@ -120,6 +122,30 @@
         ctx.fillText(label, x0 + 4 * devicePixelRatio, top + 4 * devicePixelRatio);
         ctx.fillStyle = 'rgba(174, 185, 198, 0.13)';
       }
+    }
+    ctx.restore();
+  }
+
+  // The SG readings as points over the SG line (Attenuation graph only).
+  function drawReadings(u) {
+    if (!sgReadings.length) return;
+    const {left, top, width, height} = u.bbox;
+    const ctx = u.ctx;
+    const radius = 4.5 * devicePixelRatio;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, width, height);
+    ctx.clip();
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#f06565';
+    ctx.lineWidth = 2 * devicePixelRatio;
+    for (const [epoch, sg] of sgReadings) {
+      const x = u.valToPos(epoch, 'x', true);
+      const y = u.valToPos(sg, 'sg', true);
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -254,7 +280,8 @@
       axes,
       series,
       hooks: {setScale: [updatePan],
-        drawClear: mode === 'evolution' ? [drawTransitionBands] : []},
+        drawClear: mode === 'evolution' ? [drawTransitionBands] : [],
+        draw: mode === 'attenuation' ? [drawReadings] : []},
     }, data, chartHost);
     if (previousRange) chart.setScale('x', previousRange);
     updatePan();
@@ -400,6 +427,8 @@
       applyCloudMeta(meta);
       originalGravity = typeof meta.og === 'number' && Number.isFinite(meta.og) && meta.og > 0
         ? meta.og : null;
+      sgReadings = Array.isArray(meta.readings)
+        ? meta.readings.filter(r => Array.isArray(r) && r[0] > 0 && Number.isFinite(r[1])) : [];
       metaLoaded = true;
       if (historyData && activeGraph === 'attenuation') selectGraph('attenuation');
     })

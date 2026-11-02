@@ -45,7 +45,31 @@ F_cand = F · (1 + a / e_L)
 F é o fator configurado. Vazio (NAN) com e_L < 0,05 mol/L (≈ 2,2 g/L: no início do lote o erro da leitura
 é amplificado) ou F_cand ≤ 0. Fica em `CountersData.flowLevelCandidate` e no registro da leitura; nunca é
 aplicado. Aproximações: a dívida do integral, os vents "fermenter-side" e um fator alterado no meio do lote
-não entram. Os gráficos usarão o candidato para reescalar o histórico (fase seguinte).
+não entram. Editar o ajuste na página Counters apaga o candidato (e desliga a correção dos gráficos).
+
+## Gráficos
+
+Cada ponto do histórico (`docs/graph-history.md`, formato PGH2) guarda e_L(t) e o ajuste em vigor a(t). Até
+a hora da última leitura, as linhas de SG e ABV são **substituídas** (não há linha extra) pelas corrigidas
+com o candidato:
+
+```
+ΔP(t) = k · e_L(t) − a(t)        k = F_cand / F_leitura − 1
+SG'   = SG + (dSG/dP) · ΔP       ABV' = ABV + (dABV/dP) · ΔP
+```
+
+O erro do modelo de fluxo cresce com o CO2 ventado, e na leitura `k · e_L = a`, então a linha não tem degrau.
+Depois da última leitura os pontos ficam como gravados (já com o ajuste). As inclinações são uma só, no
+estado atual (diferença central de ±0,01 mol/L): no bench o erro contra o recálculo exato fica em 0,02
+ponto. Sem candidato válido (fora de 0,5–1,5, ou vazio), sem correção; pontos PGH1 (sem e_L) e sintéticos
+ficam como estão.
+
+- Web `/graphs` e TFT: a correção é feita na leitura (CSV e snapshot da TFT). A TFT refaz o snapshot
+  quando chega uma leitura ou muda o candidato.
+- CSV: `SG` e `ABV_percent` corrigidos; no fim, `SGStored`, `ABVStored`, `VentFlow_mol_L` e
+  `CO2Adjust_mol_L`.
+- `/graphs/meta.json` traz `readings` ([hora, SG medida]); o gráfico Attenuation as desenha como pontos.
+- Nuvem: fase seguinte (item 7), com os mesmos dados por ponto.
 
 ## Registro
 

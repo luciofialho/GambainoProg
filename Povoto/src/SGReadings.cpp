@@ -11,6 +11,7 @@
 #include "PovotoCommon.h"
 #include "PressureControl.h"
 #include "datalog.h"
+#include "GraphHistory.h"
 
 // From IOTK_NTP (see Additions.cpp).
 unsigned long int NTPEpoch();
@@ -53,6 +54,42 @@ static double co2PerLiterForSG(FermentationInputs in, float sg, float *sgHigh, f
     else high = in.co2MolsProducedPerLiter;
   }
   return 0.5 * (low + high);
+}
+
+// ===== Graphs =====
+
+// Each stored point has the SG of its own integral plus the adjustment then in
+// force, a(t). Up to the last reading the candidate replaces that adjustment
+// by k · e_L(t), the error of the flow model growing with the vented CO2; the
+// two agree at the reading, so the line has no step there. SG and ABV are
+// almost linear in the CO2: one slope, at the current state.
+GraphSGCorrection graphSGCorrection() {
+  GraphSGCorrection c = {};
+  if (SGReadingsRecord.count == 0 || !isValidFlowLevelFactor(CountersData.flowLevelCandidate)) return c;
+  const SGReadingEntry_t &last = SGReadingsRecord.entries[SGReadingsRecord.count - 1];
+  if (!(last.flowLevelFactor > 0.0f) || last.epoch == 0) return c;
+  FermentationInputs in = currentFermentationInputs();
+  const double h = 0.01; // mol/L
+  const double p = fmax(in.co2MolsProducedPerLiter, h);
+  float sgLow, abvLow, sgHigh, abvHigh;
+  in.co2MolsProducedPerLiter = p - h;
+  estimateFermentation(in, sgLow, abvLow);
+  in.co2MolsProducedPerLiter = p + h;
+  estimateFermentation(in, sgHigh, abvHigh);
+  c.sgPerMol = float((sgHigh - sgLow) / (2.0 * h));
+  c.abvPerMol = float((abvHigh - abvLow) / (2.0 * h));
+  c.scale = CountersData.flowLevelCandidate / last.flowLevelFactor - 1.0f;
+  c.untilEpoch = last.epoch;
+  c.active = isfinite(c.sgPerMol) && isfinite(c.abvPerMol);
+  return c;
+}
+
+void graphApplySGCorrection(GraphHistoryPoint &point, const GraphSGCorrection &c) {
+  if (!c.active || point.epoch > c.untilEpoch || !isfinite(point.ventFlowPerLiter) ||
+      !isfinite(point.co2AdjustPerLiter)) return;
+  const float delta = c.scale * point.ventFlowPerLiter - point.co2AdjustPerLiter;
+  if (isfinite(point.sg)) point.sg += c.sgPerMol * delta;
+  if (isfinite(point.abv)) point.abv = fmaxf(0.0f, point.abv + c.abvPerMol * delta);
 }
 
 // ===== Registration (loop) =====
