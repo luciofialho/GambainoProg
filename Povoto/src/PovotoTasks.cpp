@@ -67,6 +67,7 @@ static void closeTaskLog(const char *outcome, const DumpRecalcResult *dump) {
   taskLog.headSpaceAfter = CountersData.headSpaceVolume;
   taskLog.beerVolume = beerVolume;
   taskLog.dumpedVolume = CountersData.dumpedVolume;
+  taskLog.co2NotCounted = co2WindowNotCountedSoFarMols(); // Gas: the nucleation window follows
   taskLogEndMillis = now;
   taskLogNextSample = 0;
   taskLogPending = true;
@@ -85,6 +86,7 @@ static void openTaskLog(byte type) {
   taskLog.headSpaceBefore = CountersData.headSpaceVolume;
   taskLog.pressureEndIso = NAN;
   taskLog.deltaH = NAN;
+  taskLog.co2NotCounted = NAN;
   for (uint8_t i = 0; i < TASK_LOG_PRESSURE_SAMPLES; ++i) taskLog.pressureAfter[i] = NAN;
   taskLogStartMillis = millis();
   taskLogOpen = true;
@@ -106,6 +108,7 @@ static void startTask(byte type) {
   openTaskLog(type);
   taskRestWindowActive = false;
   lastTaskMillis = millis();
+  co2ProducedTaskChange(type);
   taskWindowType = type;
   taskWindowEndTime = lastTaskMillis + (unsigned long)TASK_TIMEOUT_MIN * 60000UL;
 }
@@ -118,6 +121,7 @@ static void endTask(unsigned long restWindowMinutes) {
   if (restWindowMinutes)
     taskWindowEndTime = lastTaskMillis + restWindowMinutes * 60000UL;
   else {
+    co2ProducedTaskChange(0);
     taskWindowType = 0;
     taskWindowEndTime = 0;
   }
@@ -147,6 +151,7 @@ void startDryHoppingTask()     { startTask(4); }
 void startDynamicHoppingTask() { startTask(5); }
 
 void endDumpTask() {
+  if (taskWindowType != 1) return; // finish URL reloaded, or another task running
   const DumpRecalcResult dump =
     applyDumpWindowHeadspaceRecalc(dumpStartHeadspaceL, dumpStartPressureBar, ControlData.pressure);
   // The headspace recalculation treats the pressure loss during a dump as

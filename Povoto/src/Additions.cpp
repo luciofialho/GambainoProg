@@ -391,6 +391,7 @@ static void sendAdditionLog(const AdditionEntry_t &entry, const char *outcome, f
   row.headSpaceBefore = headspaceBefore;
   row.headSpaceAfter = CountersData.headSpaceVolume;
   row.deltaH = NAN;
+  row.co2NotCounted = NAN;
   row.beerVolume = beerVolume;
   row.dumpedVolume = CountersData.dumpedVolume;
   for (uint8_t i = 0; i < TASK_LOG_PRESSURE_SAMPLES; ++i) row.pressureAfter[i] = NAN;

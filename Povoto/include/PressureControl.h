@@ -24,6 +24,12 @@ DissolvedCO2LogData getDissolvedCO2LogData();
 void notifyFermentablesAdded();
 void resetCO2DissolvedStateForNewBatch();
 void scaleDissolvedCO2ForBeerVolume(float volumeBefore, float volumeAfter);
+// Dump and Gas windows in the produced-CO2 integral (docs/dissolved-co2.md, section 4).
+// Right before taskWindowType changes: samples at once, closing the window
+// of a Dump/Gas or counting what came before one.
+void co2ProducedTaskChange(byte nextType);
+// Total change not counted in the current Dump/Gas window, mol (NAN outside one).
+double co2WindowNotCountedSoFarMols();
 // Nucleation window estimate (docs/dissolved-co2.md, section 8): line of the gas-phase CO2
 // over the CO2 buffer (main loop only), and the dissolved CO2 that the half-life model took
 // out during hopping tasks (running total).

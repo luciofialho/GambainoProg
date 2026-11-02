@@ -80,10 +80,55 @@ Consequências:
 | Task | No half-life / armado |
 |---|---|
 | Addition (3, antiga Liquid), Dry hopping (4), Dynamic hopping (5), inclusive a janela de nucleação | todo gás que aparece sai do líquido: `D −= ΔG` até 0 (a nucleação libera CO2 dissolvido, não é produção); se G cai, a absorção vai até H. Depois da janela, a seção 3. Na Addition, o registro da adição devolve a compressão (abaixo). |
-| Dump (1) | D fica parado; no fim, D é escalado pelo volume de cerveja depois/antes (`scaleDissolvedCO2ForBeerVolume()`), com rebase do buffer do gCO2 |
-| Gas (2) | D fica parado (gás muda de forma desconhecida), também durante a janela de nucleação (30 min por padrão: a janela vale para Gas, Addition, Dry hopping e Dynamic hopping) |
+| Dump (1) | D fica parado (G é lido com o headspace antigo até o fim); no fim, D é escalado pelo volume de cerveja depois/antes (`scaleDissolvedCO2ForBeerVolume()`), com rebase do buffer do gCO2 |
+| Gas (2) | D segue a seção 3 (sai de D só o gás acima de H; se G cai, a absorção vai até H), também durante a janela de nucleação (30 min por padrão: a janela vale para Gas, Addition, Dry hopping e Dynamic hopping). Não é a regra da lupulagem: o gás que aparece pode ser o injetado. Antes D ficava parado, e o gás injetado que se dissolvia na janela ficava fora de D e voltava como produção. |
 
-Nos estados de equilíbrio e inicial, D segue Henry durante as tasks, como antes.
+Nos estados de equilíbrio e inicial, D segue Henry durante as tasks, como antes. No Dump, as amostras de Henry
+(tiradas com o volume antigo) também são escaladas, e a média de 30 min cai de uma vez.
+
+**Dump e Gas na produção de CO2.** As duas tasks mudam o total por motivos que não são produção: o Dump
+retira cerveja com o CO2 dissolvido, a Gas purga ou injeta gás sem medir. Enquanto a janela delas está aberta
+(na Gas, até o fim da janela de nucleação), a integral da produção (`updateCO2MolsProducedPerLiter()`) não
+conta a variação de G; também não conta a de D no half-life e no armado (lá D só se move contra G), mas conta
+no equilíbrio e no inicial (D é Henry, e a pressão voltando desfaz). O CO2 dissolvido que sai no Dump é tirado
+da baseline da integral: não vira dívida. Cada início e fim de janela amostra a integral na hora, sem esperar
+os 30 s (`co2ProducedTaskChange()`). Não há snapshot nem nada persistido: a task some num reboot, e a baseline
+recomeça. A produção real durante a janela é descartada.
+
+Por que, no equilíbrio, D conta na janela (em vez de congelar o total): no equilíbrio D é Henry, função da
+pressão. Congelar o total só acerta quando a troca gás–líquido termina dentro da janela (dessorção rápida
+depois de uma purga). Quando a troca continua depois da janela (constante de ~2 h medida no lote 160), o salto
+de Henry descartado na janela volta depois como dívida ou crédito, do tamanho de kH·V·ΔP. Contando D, o erro
+fica limitado à troca que acontece dentro da janela. Bench (100 L a 20 °C; erro com a dívida que sobra):
+
+| Gas no equilíbrio | G congelado, D conta | Total congelado | Antes |
+|---|---|---|---|
+| Purga de 0,8 mol, 5 g/L/d, dessorção rápida (0,1 h) | −0,17 pt | +0,04 pt | −0,23 pt |
+| Purga de 0,8 mol, 5 g/L/d, troca de 2 h | −0,14 pt | +0,41 pt | −0,23 pt |
+| Injeção de 1,3 mol, 5 g/L/d, troca de 2 h | +0,34 pt | −1,01 pt | +0,70 pt |
+| Injeção de 1,3 mol em repouso, dissolução lenta (24 h) | +0,04 pt | −1,67 pt | +0,58 pt |
+
+Na purga com dessorção rápida, a perda de "G congelado" é kH·V·ΔP com o ΔP que sobra depois da dessorção: a
+queda de D vira dívida, e o gás dessorvido sobe G, que está congelado. Como a dessorção rápida devolve quase
+toda a pressão, o ΔP que sobra é pequeno.
+
+Bench (`tests/dissolved_co2_bench.py`, seção 16; erro na produção por litro, já descontada a produção da janela;
+"antes" entre parênteses):
+
+| Caso | Erro |
+|---|---|
+| Dump de 0,4 L, 60 L a 2 °C e 1,9 bar, half-life sem produção | +0,023 pt (0, mas dívida de 0,052 mol que a produção futura paga) |
+| Dump de 0,4 L, equilíbrio a 5 g/L/d | +0,012 pt (−0,038 pt) |
+| Purga de 0,8 mol, half-life, 100 L a 20 °C, sem produção | +0,019 pt (0, mas dívida de 0,353 mol) |
+| Injeção de 1,3 mol, half-life, sem produção / com 0,3 g/L/d | +0,022 / +0,020 pt (+0,562 / +0,582 pt) |
+
+O resto no half-life (~0,02 pt) é a zona morta de 0,05 mol: o gás que sai da cerveja depois da queda de pressão
+fica abaixo dela e é contado. A janela terminando entre duas amostras: +0,017 pt; sem a amostra na fronteira
+o degrau entraria na amostra seguinte (+0,043 pt).
+
+Log Task: coluna `CO2NotCounted`, a variação não contada até o fim da task. Na Gas, ela não inclui a janela de
+nucleação: a linha é enviada 10 min depois do fim da task, antes de a janela acabar. O valor da janela inteira
+sai no Serial: `[CO2 TASK] Dump|Gas window: <mol> not counted`, no fim da janela.
 
 **Addition: nucleação e compressão.** Açúcar, fruta, mel e outros materiais são núcleos, como o lúpulo. Antes,
 a Addition deixava D parado e o CO2 liberado entrava duas vezes no total (no gás e em D). Há ainda a
@@ -128,13 +173,22 @@ Nucleação mais longa que a janela: o que sai depois da janela, com D < H, cont
 - Cold `DissolvedCO2Mode`: rótulo do estado. `DissolvedCO2CriteriaState`: `generating` / `between` / `idle` / `no-decision` (os tempos da condição saíram do log; o /getstatus ainda mostra).
 - Cold `GasCO2Rate`: taxa da fase gasosa, vazia sem decisão.
 - As colunas dos critérios antigos (`CO2WithReliefsState`, `CO2WithReliefsElapsedMillis`, `CO2WithoutReliefsState`, `Pressure10MinAgo`) saíram do Cold em 2026-10-09.
-- Serial: `[CO2 STATE] de -> para (motivo)`, `[CO2 REBASE]`, `[CO2 DUMP]`.
+- Serial: `[CO2 STATE] de -> para (motivo)`, `[CO2 REBASE]`, `[CO2 DUMP]` (com o estado), `[CO2 TASK]` (fim da janela de Dump ou Gas).
 - `/getstatus`: `CO2 dissolved estimation: <estado>; gas-phase rate <taxa> g/L/d (<decisão>) for <min> / <min> min`.
 
 ## 7. Limitações conhecidas
 
 - Gás injetado fora de uma task, com D < H, conta como produção no half-life (no 159, 28/09: +0,8 mol). A taxa ignora o degrau, mas o balanço não. Use a task Gas.
-- A injeção de CO2 na task Gas também entra no total (em qualquer estado, como antes).
+- Dump e Gas (seção 4): a produção real durante a janela é descartada; na Gas, a janela de nucleação inteira
+  (~0,1 g/L em 30 min a 5 g/L/d).
+- Gas no equilíbrio: o modelo toma a troca gás–líquido como imediata (D = Henry). A troca real que acontece
+  dentro da janela passa por G, que está congelado, e não aparece em D; depois da janela, ela aparece na
+  integral. No bench (100 L a 20 °C, 5 g/L/d): injeção de 1,3 mol com troca de 2 h +0,34 pt (antes +0,70);
+  purga de 0,8 mol −0,14 pt com troca de 2 h e −0,17 pt com dessorção rápida (antes −0,23). Limitação do
+  modelo de equilíbrio, não da task. Comparação com congelar o total: seção 4.
+- Purga no half-life com produção: a cerveja volta a Henry com CO2 produzido que o half-life não vê (ele só
+  enxerga G). No bench, 0,8 mol a 0,3 g/L/d: −0,20 pt (antes −0,41). O mesmo vale para qualquer queda de
+  pressão no half-life.
 - O erro do ar no headspace no início (sem correção) afeta o estado inicial e o equilíbrio como antes.
 - Os limiares do armado (0,3 por 1 h) não têm dados de calibração: nenhum lote registrou adição de fermentáveis. Com hop creep, 0,3 por 1 h pode ser atingido sem refermentação (no 159 houve sequências > 0,5 de até 73 min); o custo é voltar ao equilíbrio (Henry no limiar), que foi o comportamento de sempre durante a fermentação.
 

@@ -434,36 +434,54 @@ static bool ventCountsCO2() {
 // forgive a fall of the total that later rises would have paid.
 static constexpr unsigned long CO2_PRODUCED_PER_L_SAMPLE_MS = 30000UL;
 static bool co2ProducedTotalInitialized = false;
-static double lastCO2ProducedTotalMols = 0.0;
+static double lastCO2ProducedGasMols = 0.0;       // the total, in its two parts
+static double lastCO2ProducedDissolvedMols = 0.0;
 static unsigned long lastCO2ProducedPerLiterUpdateMillis = 0;
 static double co2ProducedDiagnosticTotalMols = NAN;
 static double co2ProducedDiagnosticRawDeltaMols = NAN;
 static double co2ProducedDiagnosticCreditedDeltaMols = NAN;
+static double co2WindowNotCountedMols = 0.0; // current Dump/Gas window
 
-static void updateCO2MolsProducedPerLiter(float beerVolumeBeforeEvent) {
-  const unsigned long now = millis();
-  if (lastCO2ProducedPerLiterUpdateMillis != 0 &&
-      now - lastCO2ProducedPerLiterUpdateMillis < CO2_PRODUCED_PER_L_SAMPLE_MS) {
-    return;
-  }
-  lastCO2ProducedPerLiterUpdateMillis = now;
+static double gasPhaseCO2Mols();
 
-  const double totalMols = CountersData.totalMolsEjected +
-    CountersData.CO2InSolution + double(headSpaceCO2Mols);
+// Dump (1) and Gas (2) change the total by amounts that are not production
+// (docs/dissolved-co2.md, section 4). While their window is open (Gas: with
+// the nucleation window) the change of the gas phase is not counted, nor D in
+// the half-life (it moves only against the gas phase there); in equilibrium
+// and initial D is Henry and is counted (the pressure going back undoes it).
+// The production in the window is lost.
+static bool co2WindowTask(byte type) {
+  return type == 1 || type == 2;
+}
+
+static void sampleCO2MolsProduced(float beerVolumeBeforeEvent, bool window) {
+  const double gasMols = gasPhaseCO2Mols();
+  const double dissolvedMols = CountersData.CO2InSolution;
+  const double totalMols = gasMols + dissolvedMols;
   if (!isfinite(totalMols)) return;
 
   co2ProducedDiagnosticTotalMols = totalMols;
   co2ProducedDiagnosticCreditedDeltaMols = 0.0;
 
   if (!co2ProducedTotalInitialized) {
-    lastCO2ProducedTotalMols = totalMols;
+    lastCO2ProducedGasMols = gasMols;
+    lastCO2ProducedDissolvedMols = dissolvedMols;
     co2ProducedTotalInitialized = true;
     co2ProducedDiagnosticRawDeltaMols = 0.0;
     return;
   }
 
-  const double rawDeltaMols = totalMols - lastCO2ProducedTotalMols;
+  const double gasDeltaMols = gasMols - lastCO2ProducedGasMols;
+  const double dissolvedDeltaMols = dissolvedMols - lastCO2ProducedDissolvedMols;
+  lastCO2ProducedGasMols = gasMols;
+  lastCO2ProducedDissolvedMols = dissolvedMols;
+  double rawDeltaMols = gasDeltaMols + dissolvedDeltaMols;
   co2ProducedDiagnosticRawDeltaMols = rawDeltaMols;
+  if (window) {
+    const bool countDissolved = !co2StateIsHalfLife(co2DissolvedState);
+    co2WindowNotCountedMols += countDissolved ? gasDeltaMols : rawDeltaMols;
+    rawDeltaMols = countDissolved ? dissolvedDeltaMols : 0.0;
+  }
   double deltaProducedCO2Mols = 0.0;
   if (rawDeltaMols < 0.0) {
     CountersData.co2CorrectionDebt += -rawDeltaMols;
@@ -479,13 +497,46 @@ static void updateCO2MolsProducedPerLiter(float beerVolumeBeforeEvent) {
     additionsCreditCO2(deltaProducedCO2Mols / beerVolumeBeforeEvent); // [ADDITIONS] sugar pool
   }
   co2ProducedDiagnosticCreditedDeltaMols = deltaProducedCO2Mols;
-  lastCO2ProducedTotalMols = totalMols;
+}
+
+static void updateCO2MolsProducedPerLiter(float beerVolumeBeforeEvent) {
+  const unsigned long now = millis();
+  if (lastCO2ProducedPerLiterUpdateMillis != 0 &&
+      now - lastCO2ProducedPerLiterUpdateMillis < CO2_PRODUCED_PER_L_SAMPLE_MS) {
+    return;
+  }
+  lastCO2ProducedPerLiterUpdateMillis = now;
+  sampleCO2MolsProduced(beerVolumeBeforeEvent, co2WindowTask(taskWindowType));
+}
+
+void co2ProducedTaskChange(byte nextType) {
+  const bool closing = co2WindowTask(taskWindowType);
+  if (!closing && !co2WindowTask(nextType)) return;
+  sampleCO2MolsProduced(beerVolume, closing);
+  lastCO2ProducedPerLiterUpdateMillis = millis();
+  if (closing)
+    Serial.printf("[CO2 TASK] %s window: %+.3f mol not counted\n",
+                  taskWindowType == 1 ? "Dump" : "Gas", co2WindowNotCountedMols);
+  co2WindowNotCountedMols = 0.0;
+}
+
+double co2WindowNotCountedSoFarMols() {
+  if (!co2WindowTask(taskWindowType)) return NAN;
+  double mols = co2WindowNotCountedMols;
+  if (co2ProducedTotalInitialized) {
+    const double gasDeltaMols = gasPhaseCO2Mols() - lastCO2ProducedGasMols;
+    mols += co2StateIsHalfLife(co2DissolvedState)
+        ? gasDeltaMols + (CountersData.CO2InSolution - lastCO2ProducedDissolvedMols)
+        : gasDeltaMols;
+  }
+  return mols;
 }
 
 // New baseline for the integral; the debt is kept (reboot, counters restore).
 static void restartCO2ProducedBaseline() {
   co2ProducedTotalInitialized = false;
-  lastCO2ProducedTotalMols = 0.0;
+  lastCO2ProducedGasMols = 0.0;
+  lastCO2ProducedDissolvedMols = 0.0;
   lastCO2ProducedPerLiterUpdateMillis = 0;
   co2ProducedDiagnosticTotalMols = NAN;
   co2ProducedDiagnosticRawDeltaMols = NAN;
@@ -723,16 +774,28 @@ static void addHenrySample(unsigned long now) {
   updateHenryMeans();
 }
 
-// A dump removes beer with its dissolved CO2; in the half-life the amount is
-// not recomputed from Henry, so it follows the volume.
+// A dump removes beer with its dissolved CO2: D follows the volume. In
+// equilibrium and initial the Henry samples (taken at the old volume) follow
+// it too, so the 30-min mean drops at once. What leaves is not production nor
+// debt: it is taken out of the baseline of the integral.
 void scaleDissolvedCO2ForBeerVolume(float volumeBefore, float volumeAfter) {
-  if (!co2StateIsHalfLife(co2DissolvedState)) return;
   if (!isfinite(volumeBefore) || !isfinite(volumeAfter) || volumeBefore <= 0.0f ||
       volumeAfter <= 0.0f || volumeAfter >= volumeBefore) return;
-  const double removed = CountersData.CO2InSolution * (1.0 - double(volumeAfter) / volumeBefore);
+  const double ratio = double(volumeAfter) / volumeBefore;
+  if (!co2StateIsHalfLife(co2DissolvedState)) {
+    for (uint16_t i = 0; i < henryCount; ++i)
+      henryBuffer[(henryStart + i) % HENRY_MEAN_SAMPLES].henryMols *= ratio;
+    updateHenryMeans();
+  }
+  const double removed = CountersData.CO2InSolution * (1.0 - ratio);
   CountersData.CO2InSolution -= removed;
+  if (co2ProducedTotalInitialized) {
+    lastCO2ProducedDissolvedMols -= removed;
+    co2WindowNotCountedMols -= removed;
+  }
   co2GasBaselineValid = false;
-  Serial.printf("[CO2 DUMP] dissolved -%.3f mol (%.1f -> %.1f L)\n", removed, volumeBefore, volumeAfter);
+  Serial.printf("[CO2 DUMP] dissolved -%.3f mol (%.1f -> %.1f L, %s)\n", removed, volumeBefore,
+                volumeAfter, co2DissolvedEstimationModeLabel());
 }
 
 static void recomputeDissolvedCO2MolsFromCurrentState() {
@@ -780,9 +843,11 @@ static void recomputeDissolvedCO2MolsFromCurrentState() {
   // During an addition and dry/dynamic hopping (and their nucleation window)
   // any gas that appears comes from the liquid, down to zero; the compression
   // of the headspace by an added liquid is given back when the addition is
-  // registered (shiftHeadspaceForAddition). Dump and Gas move gas or volume
-  // by unknown amounts: the dissolved CO2 is kept. Changes are applied
-  // only beyond CO2_HALF_LIFE_GAS_DEADBAND_MOLS from the baseline.
+  // registered (shiftHeadspaceForAddition). Dump: the gas phase is read with
+  // the old headspace until the end, so the dissolved CO2 is kept. Gas
+  // follows the rule above (its window is not counted in the produced CO2).
+  // Changes are applied only beyond CO2_HALF_LIFE_GAS_DEADBAND_MOLS from the
+  // baseline.
   // Wait for pressure and headspace to settle after a boot.
   if (now < 120000UL) {
     co2GasBaselineValid = false;
@@ -796,8 +861,8 @@ static void recomputeDissolvedCO2MolsFromCurrentState() {
   }
   const bool hopTask = taskWindowType == 4 || taskWindowType == 5;
   const bool nucleationTask = hopTask || taskWindowType == 3; // [ADDITIONS] Addition
-  const bool otherTask = taskWindowType != 0 && !nucleationTask;
-  if (co2GasBaselineValid && !otherTask) {
+  const bool dumpTask = taskWindowType == 1;
+  if (co2GasBaselineValid && !dumpTask) {
     const double deltaGas = gas - co2GasBaselineMols;
     if (fabs(deltaGas) < CO2_HALF_LIFE_GAS_DEADBAND_MOLS) return; // keep the baseline
     double dissolved = CountersData.CO2InSolution;

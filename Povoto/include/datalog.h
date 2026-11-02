@@ -116,6 +116,9 @@ struct TaskLogData {
   float addSGAfter;
   int addHeadspaceShift;  // 1 = applied headspace reduced by Va, 0 = not, -1 = not an addition
   const char *addNote;
+  // Dump and Gas: total change not counted as production up to the end of the
+  // task, mol (docs/dissolved-co2.md, section 4); NAN in the other tasks.
+  float co2NotCounted;
 };
 
 // [ADDITIONS] Empty addition columns of a task row.

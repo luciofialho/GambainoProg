@@ -126,6 +126,7 @@ class Firmware:
         self.now = 10**6            # s since boot
         self.task = 0
         self.last_task = None
+        self.task_rule_before = False   # Gas kept D (before section 16)
         self.armed_at = 0
         self.epoch = 1_800_000_000
         self.events = []
@@ -163,7 +164,8 @@ class Firmware:
         gas = fer.measured_gas()
         h = henry(fer.p, fer.t, fer.app_v())
         hop = self.task in (3, 4, 5)         # Addition, dry and dynamic hopping
-        other = self.task not in (0, 3, 4, 5)
+        # Dump keeps D; Gas follows the half-life (its window is not counted).
+        other = self.task == 1 or (self.task == 2 and self.task_rule_before)
         if self.base is not None and not other:
             dg = gas - self.base
             if abs(dg) < DEADBAND:
@@ -401,7 +403,7 @@ def addition_run(liters, nucleation, before=False, register_min=15):
             acc["credited"] += delta - pay
 
     if before:
-        fw.task = 2                          # the old rule: D kept, baseline moves
+        fw.task = 1                          # the old rule: D kept, baseline moves
     else:
         fw.task = 3
     for minute in range(40):
@@ -695,6 +697,214 @@ r = nuc_run(0.27, 90, 0.001, vent_in_task=True)["res"]
 check("nucleation estimate: vented (fermenter open during the task)",
       r["quality"] == ne.VENTED and r["observed_min"] == 0.0 and math.isnan(r["estimated_min"]),
       f"{r['quality']}")
+
+# 16. Dump (1) and Gas (2) windows in the produced-CO2 integral
+# (updateCO2MolsProducedPerLiter, docs/dissolved-co2.md, section 4). While the
+# window is open (Gas: with the nucleation window) the change of the gas phase
+# is not counted; D is not counted in the half-life either (there it moves
+# only against the gas phase), but is in the equilibrium and the initial state
+# (Henry: the pressure going back undoes it). The dissolved CO2 that leaves
+# with a dump is taken out of the baseline. Each window boundary samples at
+# once, without waiting for the throttle. "Before": the window counted, and
+# in equilibrium the Henry samples kept the volume of before the dump.
+class Integral:
+    """updateCO2MolsProducedPerLiter: mol/L credited, debt (mol)."""
+
+    def __init__(self, fw, every=1, before=False, at_boundary=True, freeze_total=False):
+        self.fw, self.every, self.before, self.at_boundary = fw, every, before, at_boundary
+        self.freeze_total = freeze_total   # the alternative: D not counted in equilibrium either
+        self.lg, self.ld = fw.fer.measured_gas(), fw.d
+        self.per_l = self.debt = self.discarded = 0.0
+        self.k = 0
+
+    def sample(self, window):
+        g, d = self.fw.fer.measured_gas(), self.fw.d
+        dg, dd = g - self.lg, d - self.ld
+        self.lg, self.ld = g, d
+        delta = dg + dd
+        if window:
+            count_d = self.fw.state in (1, 2) and not self.freeze_total
+            self.discarded += dg + (0.0 if count_d else dd)
+            delta = dd if count_d else 0.0
+        if delta < 0:
+            self.debt -= delta
+        else:
+            pay = min(delta, self.debt)
+            self.debt -= pay
+            self.per_l += (delta - pay) / self.fw.fer.app_v()
+
+    def removed(self, mols):
+        if not self.before:
+            self.ld -= mols
+            self.discarded -= mols
+
+    def tick(self, fw):
+        self.k += 1
+        if self.k % self.every == 0:
+            self.sample(not self.before and fw.task in (1, 2))
+
+    def boundary(self):
+        # Right before the task changes: ends a Dump/Gas window, or counts what
+        # came before one.
+        if not self.before and self.at_boundary:
+            self.sample(self.fw.task in (1, 2))
+            self.k = 0
+
+
+def window_start(fw, integ, task):
+    integ.boundary()
+    fw.task = task
+
+
+def window_end(fw, integ):
+    integ.boundary()
+    fw.task, fw.last_task = 0, fw.now
+
+
+def window_fermenter(state, gen, beer=100.0, headspace=30.0, temp=20.0, threshold=1.0, tau_h=2.0, pin=False):
+    fer = Fermenter(beer=beer, headspace=headspace, temp=temp, threshold=threshold, tau_h=tau_h)
+    fw = Firmware(fer, state=state)
+    if pin:
+        fw.set_state = lambda *args: None  # the state stays (equilibrium at rest)
+    fw.d = fer.dissolved
+    fer.gen_gpld = gen
+    run(fw, 12 * 3600 if state == 1 else 3600)
+    return fer, fw
+
+
+def dump_run(state, gen, before=False, dump=True, every=1, end_after_s=5 * 60, at_boundary=True):
+    # 60 L at 2 C and 1.9 bar, headspace 31 L: 0.4 L taken out at min 1 of the
+    # task. The gas expands; the firmware keeps the old headspace until the end
+    # (applyDumpWindowHeadspaceRecalc), then scales D by the volume.
+    fer, fw = window_fermenter(state, gen, beer=60.0, headspace=31.0, temp=2.0, threshold=1.9)
+    integ = Integral(fw, every, before, at_boundary)
+    run(fw, 3600, each=integ.tick)                     # production before
+    if dump:
+        v0 = fer.v
+        window_start(fw, integ, 1)
+        fer.hs_applied = fer.vh
+        run(fw, 60, each=integ.tick)
+        fer.dissolved *= (fer.v - 0.4) / fer.v
+        tk = fer.t + 273.15
+        n_abs = (fer.p + PATM) * fer.vh / (R * tk)
+        fer.v -= 0.4
+        fer.vh += 0.4
+        fer.p = n_abs * R * tk / fer.vh - PATM
+        run(fw, end_after_s - 60, each=integ.tick)
+        fer.hs_applied = None
+        ratio = fer.v / v0
+        d_before = fw.d
+        if fw.state in (0, 3):
+            fw.d *= ratio
+        elif not before:
+            fw.hs = [(t, h * ratio) for t, h in fw.hs]
+            fw.d *= ratio
+        integ.removed(d_before - fw.d)
+        fw.base = None
+        window_end(fw, integ)
+    else:
+        run(fw, end_after_s, each=integ.tick)
+    run(fw, 86400, each=integ.tick)                    # production after
+    return integ
+
+
+def gas_run(state, gen, mols, before=False, task=True, tau_h=2.0, pin=False, freeze_total=False):
+    # 100 L at 20 C, headspace 30 L; mols > 0 injected, < 0 purged at min 1 of
+    # a 5-min task; nucleation window 30 min.
+    fer, fw = window_fermenter(state, gen, tau_h=tau_h, pin=pin)
+    if before:
+        fw.task_rule_before = True
+    integ = Integral(fw, before=before, freeze_total=freeze_total)
+    run(fw, 3600, each=integ.tick)
+    if task:
+        window_start(fw, integ, 2)
+    run(fw, 60, relief=not task, each=integ.tick)
+    fer.n += mols
+    run(fw, 34 * 60, relief=not task, each=integ.tick)
+    if task:
+        window_end(fw, integ)
+    run(fw, 2 * 86400, each=integ.tick)
+    return integ
+
+
+def ppl(per_l):
+    return per_l * 0.444 * 100     # SG points from mol/L
+
+
+def window_production(gen, minutes):
+    return gen / M * minutes / 1440   # mol/L
+
+
+def window_case(name, ref, new, old, lost, tol):
+    err = new.per_l - ref.per_l + lost
+    check(name, abs(ppl(err)) < tol and new.debt < 0.05,
+          f"error {ppl(err):+.3f} pt (window production {-ppl(lost):+.3f} discounted), debt {new.debt:.3f} mol, "
+          f"window {new.discarded:+.3f} mol; before {ppl(old.per_l - ref.per_l + lost):+.3f} pt, debt {old.debt:.3f}")
+
+
+# Dump of 0.4 L: half-life without production, equilibrium at 5 g/L/d. The
+# half-life keeps up to the deadband (0.05 mol) of the gas that comes out of
+# the beer after the pressure drop: it is credited (~0.02 pt).
+for state, gen, name in ((0, 0.0, "half-life"), (1, 5.0, "equilibrium, 5 g/L/d")):
+    window_case(f"dump in {name}: production per liter unchanged",
+                dump_run(state, gen, dump=False), dump_run(state, gen), dump_run(state, gen, before=True),
+                window_production(gen, 5), 0.03)
+
+# Gas in half-life: purge and injection without production, injection with
+# 0.3 g/L/d before and after the task.
+for gen, mols, what in ((0.0, -0.8, "purge"), (0.0, 1.3, "injection"), (0.3, 1.3, "injection")):
+    window_case(f"gas {what} {mols:+.1f} mol in half-life ({gen:g} g/L/d): production per liter unchanged",
+                gas_run(0, gen, 0.0, task=False), gas_run(0, gen, mols), gas_run(0, gen, mols, before=True),
+                window_production(gen, 35), 0.03)
+
+
+# Limitation (information): a purge in half-life with production (the beer
+# absorbs back up to Henry with produced CO2 the half-life does not see).
+ref = gas_run(0, 0.3, 0.0, task=False)
+lost = window_production(0.3, 35)
+print(f"INFO  gas purge -0.8 mol in half-life (0.3 g/L/d): error "
+      f"{ppl(gas_run(0, 0.3, -0.8).per_l - ref.per_l + lost):+.3f} pt "
+      f"(before {ppl(gas_run(0, 0.3, -0.8, before=True).per_l - ref.per_l + lost):+.3f})")
+
+
+# Gas in equilibrium (the transfer is taken as immediate): gas phase frozen in
+# the window, D counted (chosen) against the whole total frozen. Error with
+# the debt left (production it will not count). Freezing the total is right
+# only when the transfer ends inside the window: a fast desorption after a
+# purge. When the transfer goes on after the window (2 h measured in batch
+# 160), the Henry jump discarded in the window comes back as debt or credit.
+def eq_error(gen, mols, tau_h, freeze_total=False, before=False):
+    ref = gas_run(1, gen, 0.0, task=False, tau_h=tau_h, pin=True)
+    r = gas_run(1, gen, mols, tau_h=tau_h, pin=True, freeze_total=freeze_total, before=before)
+    return ppl(r.per_l - ref.per_l + window_production(gen, 35)) - pts(r.debt - ref.debt, 100.0)
+
+
+worst = {False: 0.0, True: 0.0}
+for gen, mols, tau_h, what in ((5.0, -0.8, 0.1, "purge, active, fast desorption"),
+                               (5.0, -0.8, 2.0, "purge, active"),
+                               (5.0, 1.3, 2.0, "injection, active"),
+                               (0.0, 1.3, 24.0, "injection at rest, slow dissolution")):
+    errors = {ft: eq_error(gen, mols, tau_h, ft) for ft in (False, True)}
+    for ft in errors:
+        worst[ft] = max(worst[ft], abs(errors[ft]))
+    print(f"INFO  gas {what} ({mols:+.1f} mol, {gen:g} g/L/d, tau {tau_h:g} h) in equilibrium: "
+          f"gas frozen {errors[False]:+.3f} pt, total frozen {errors[True]:+.3f} pt, "
+          f"before {eq_error(gen, mols, tau_h, before=True):+.3f} pt")
+check("gas in equilibrium: freezing the gas phase bounds the error better than the total",
+      worst[False] < worst[True],
+      f"largest error {worst[False]:.3f} pt (gas frozen) against {worst[True]:.3f} (total frozen)")
+
+# The window ends between two samples (throttle 5 min here, 30 s in the
+# firmware; end 2 min after the last sample): the boundary sample takes the
+# step, otherwise the next sample would count it.
+ref = dump_run(1, 5.0, dump=False, every=5, end_after_s=7 * 60)
+new = dump_run(1, 5.0, every=5, end_after_s=7 * 60)
+late = dump_run(1, 5.0, every=5, end_after_s=7 * 60, at_boundary=False)
+lost = window_production(5.0, 7)
+check("dump window ending between samples: step taken at the boundary",
+      abs(ppl(new.per_l - ref.per_l + lost)) < 0.02 and new.debt < 0.01,
+      f"error {ppl(new.per_l - ref.per_l + lost):+.3f} pt; without the boundary sample "
+      f"{ppl(late.per_l - ref.per_l + lost):+.3f} pt")
 
 print(f"\n{sum(c for _, c in results)}/{len(results)} passed")
 raise SystemExit(0 if all(c for _, c in results) else 1)

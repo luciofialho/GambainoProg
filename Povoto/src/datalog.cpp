@@ -616,6 +616,7 @@ void doTaskDataLog(const TaskLogData &data) {
     GLogAddData("AddSGAfter");
     GLogAddData("AddHeadspaceShift");
     GLogAddData("AddDescription");
+    GLogAddData("CO2NotCounted"); // Dump/Gas: mol not counted as production
     headerWritten = sendLogHeader("Task", headerAttempts);
   }
 
@@ -668,5 +669,6 @@ void doTaskDataLog(const TaskLogData &data) {
   if (data.addHeadspaceShift >= 0) GLogAddData(data.addHeadspaceShift);
   else GLogAddData("");
   GLogAddData(data.addNote);
+  GLogAddData(data.co2NotCounted, 3);
   GLogSend();
 }
