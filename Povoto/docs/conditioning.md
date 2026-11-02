@@ -4,7 +4,7 @@ No modo Conditioning o fermentador vira uma geladeira simples: só a temperatura
 
 ## Entrada
 
-Pela tela de toque (Batch info → "Begin Conditioning") ou pela página Set Points (modo Conditioning). Os dois caminhos chamam `enterConditioning()` (`src/PovotoData.cpp`):
+Pela página Set Points (modo Conditioning); a tela Batch info do TFT traz um QR para a página Batch, não um botão. O caminho chama `enterConditioning()` (`src/PovotoData.cpp`):
 
 - cancela uma task aberta, sem o processamento de fim de task;
 - pressure target = 0 e rampa de pressão desligada (na página Set Points, depois de ler os campos do formulário, então o 0 prevalece);

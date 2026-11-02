@@ -70,6 +70,7 @@ static bool kbActive = false;
 
 // Batch info screen state
 static bool batchInfoActive = false;
+static unsigned long batchInfoOpenTime = 0;
 
 // Task UI state
 static bool          taskUIActive         = false;
@@ -720,6 +721,7 @@ void screenSaver(bool enable) {
       kbActive = false;
       Serial.println(">>> KB: fechado por screensaver (CANCEL) <<<");
     }
+    DisplayMode = 0; // a QR screen closes: the wake draws the main screen
     tft.fillScreen(TFT_BLACK);
     setDisplayBacklight(false);      // Desliga backlight (maior economia!)
     tft.writecommand(0x10);         // Sleep IN (reduz consumo do controlador)
@@ -760,53 +762,61 @@ void forceScreenSaver(bool enable) {
   }
 }
 
-void showConfigQRCode() {
-  char url[100];
+// URL of a page of this Povoto ("/menu", "/batch"...). False without WiFi.
+static bool povotoPageUrl(char* url, size_t size, const char* path) {
+  if (WiFi.status() != WL_CONNECTED) return false;
   IPAddress ip = WiFi.localIP();
-  sprintf(url, "http://%d.%d.%d.%d/menu", ip[0], ip[1], ip[2], ip[3]);
-  
-  Serial.printf(">>> MOSTRANDO QR CODE: %s <<<\n", url);
-  
-  tft.fillScreen(TFT_BLACK);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.setTextDatum(MC_DATUM);
-  
-  // Título
-  tft.drawString("CONFIG QR CODE", TFT_WIDTH/2, 20, 4);
-  
-  // Gerar QR code
+  snprintf(url, size, "http://%d.%d.%d.%d%s", ip[0], ip[1], ip[2], ip[3], path);
+  return true;
+}
+
+// QR (version 3) with its white quiet zone; (qrX, qrY) is the top left of the modules. Returns the module side in px.
+static int drawUrlQRCode(const char* url, int qrX, int qrY, int scale) {
   QRCode qrcode;
   uint8_t qrcodeData[qrcode_getBufferSize(3)];
   qrcode_initText(&qrcode, qrcodeData, 3, ECC_LOW, url);
-  
-  // Calcular tamanho do módulo para caber na tela
-  int scale = 6; // Cada módulo do QR será 6x6 pixels
   int qrSize = qrcode.size * scale;
-  int qrX = (TFT_WIDTH - qrSize) / 2;
-  int qrY = 60;
-  
-  // Desenhar borda branca ao redor
   int border = scale * 2;
   tft.fillRect(qrX - border, qrY - border, qrSize + 2*border, qrSize + 2*border, TFT_WHITE);
-  
-  // Desenhar QR code
   for (uint8_t y = 0; y < qrcode.size; y++) {
     for (uint8_t x = 0; x < qrcode.size; x++) {
       uint16_t color = qrcode_getModule(&qrcode, x, y) ? TFT_BLACK : TFT_WHITE;
       tft.fillRect(qrX + x * scale, qrY + y * scale, scale, scale, color);
     }
   }
-  
-  // Mostra URL abaixo
+  return qrSize;
+}
+
+// Full-screen QR to a page. Any touch after 2 s, or the screensaver, goes back to the main screen.
+static bool showPageQRCode(const char* title, const char* path) {
+  char url[100];
+  if (!povotoPageUrl(url, sizeof(url), path)) return false;
+
+  Serial.printf(">>> MOSTRANDO QR CODE: %s <<<\n", url);
+
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
   tft.setTextDatum(MC_DATUM);
-  tft.drawString(url, TFT_WIDTH/2, qrY + qrSize + border + 20, 2);
-  
+  // tft.width() follows the rotation (landscape 480); TFT_WIDTH is the portrait 320.
+  tft.drawString(title, tft.width()/2, 20, 4);
+
+  const int scale = 6; // Cada módulo do QR será 6x6 pixels
+  const int qrY = 60;
+  // Version 3 is 29 modules wide.
+  const int qrSize = drawUrlQRCode(url, (tft.width() - 29 * scale) / 2, qrY, scale);
+
   tft.setTextDatum(MC_DATUM);
-  tft.drawString("Toque para voltar", TFT_WIDTH/2, TFT_HEIGHT - 20, 2);
+  tft.drawString(url, tft.width()/2, qrY + qrSize + scale * 2 + 20, 2);
 
   DisplayMode = 1;
   displayModeChangeTime = millis();
+  return true;
+}
 
+void showConfigQRCode() {
+  if (!showPageQRCode("CONFIG QR CODE", "/menu")) return;
+  tft.setTextDatum(MC_DATUM);
+  tft.drawString("Toque para voltar", tft.width()/2, tft.height() - 20, 2);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1237,6 +1247,7 @@ static void handleTaskTouch(uint16_t x, uint16_t y) {
   } else {
     // Tarefa ativa: concluir ou cancelar
     if (y >= 115 && y <= 200 && x >= 30 && x <= 450) {
+      const bool wasAddition = taskWindowType == 3;
       switch (taskWindowType) {
         case 1: endDumpTask();          break;
         case 2: endGasTask();           break;
@@ -1245,7 +1256,10 @@ static void handleTaskTouch(uint16_t x, uint16_t y) {
         case 5: endDynamicHoppingTask(); break;
         default: break;
       }
-      taskUIActive = false; mainScreen(); return;
+      taskUIActive = false;
+      // Addition: QR to the page where it is registered (the web goes there too).
+      if (!wasAddition || !showPageQRCode("REGISTER ADDITION", "/additions")) mainScreen();
+      return;
     }
     if (y >= 225 && y <= 280 && x >= 130 && x <= 350) {
       cancelActiveTask(); // same path as the web Cancel (Task log row included)
@@ -1290,8 +1304,17 @@ static const char* modeLabel(byte mode) {
   }
 }
 
+// Draws one line in the 16pt font, or 10pt when it is wider than maxW.
+static void drawFittedString(const char* text, int x, int y, int maxW) {
+  tft.setFreeFont(&Swiss_911_Extra_Compressed_Regular16pt7b);
+  if (tft.textWidth(text) > maxW) tft.setFreeFont(&Swiss_911_Extra_Compressed_Regular10pt7b);
+  tft.drawString(text, x, y);
+}
+
+// Any touch after 2 s closes it, like the QR screens; the screensaver closes it too.
 static void showBatchInfoScreen() {
   batchInfoActive = true;
+  batchInfoOpenTime = millis();
   tft.fillScreen(TFT_BLACK);
 
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -1299,41 +1322,31 @@ static void showBatchInfoScreen() {
   tft.setFreeFont(&Swiss_911_Extra_Compressed_Regular18pt7b);
   tft.drawString("BATCH INFO", 240, 22);
 
+  // With WiFi: text on the left, QR to the /batch page on the right.
+  char url[100];
+  const bool withQr = povotoPageUrl(url, sizeof(url), "/batch");
+  const int textX = withQr ? 135 : 240;
+  const int textMaxW = withQr ? 255 : 470;
+
   char buf[64];
   tft.setTextColor(tft.color565(200, 200, 255), TFT_BLACK);
-  tft.setFreeFont(&Swiss_911_Extra_Compressed_Regular16pt7b);
   snprintf(buf, sizeof(buf), "Batch:  %04d", BatchData.batchNumber);
-  tft.drawString(buf, 240, 80);
+  drawFittedString(buf, textX, 110, textMaxW);
 
   tft.setTextColor(TFT_GREENYELLOW, TFT_BLACK);
-  tft.drawString(BatchData.batchName, 240, 120);
+  drawFittedString(BatchData.batchName, textX, 160, textMaxW);
 
   tft.setTextColor(TFT_YELLOW, TFT_BLACK);
   snprintf(buf, sizeof(buf), "Mode: %s", modeLabel(SetPointData.mode));
-  tft.drawString(buf, 240, 160);
+  drawFittedString(buf, textX, 210, textMaxW);
 
-  if (SetPointData.mode == MODE_FERMENTING) {
-    drawTaskButton(60, 190, 360, 55, tft.color565(40, 140, 80), "Begin Conditioning");
-  }
-  drawTaskButton(130, 260, 220, 50, tft.color565(80, 80, 80), "Close");
-}
-
-static void doBeginConditioning() {
-  batchInfoActive = false;
-  enterConditioning();
-  //Serial.println(">>> Touch: mode changed to CONDITIONING <<<");
-  mainScreen();
+  if (withQr) drawUrlQRCode(url, 282, 75, 6); // 174 px + 12 px quiet zone: x 270..468, y 63..261
 }
 
 static void handleBatchInfoTouch(uint16_t x, uint16_t y) {
-  if (SetPointData.mode == MODE_FERMENTING && y >= 190 && y <= 245 && x >= 60 && x <= 420) {
-    requestKeyboard(doBeginConditioning);
-    return;
-  }
-  if (y >= 260 && y <= 310 && x >= 130 && x <= 350) {
-    batchInfoActive = false;
-    mainScreen();
-  }
+  if (!MILLISDIFF(batchInfoOpenTime, 2000)) return; // the touch that opened it
+  batchInfoActive = false;
+  mainScreen();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1387,10 +1400,12 @@ void processTouch() {
       return;
     }
 
-    if (DisplayMode==1 && MILLISDIFF(displayModeChangeTime, 2000)) {
-      // Se estiver mostrando QR code, volta para tela principal
-      mainScreen();
-      DisplayMode = 0;
+    if (DisplayMode==1) {
+      // Se estiver mostrando QR code, volta para tela principal (os 2 s seguram o toque que abriu o QR)
+      if (MILLISDIFF(displayModeChangeTime, 2000)) {
+        DisplayMode = 0;
+        mainScreen();
+      }
       return;
     }
 
