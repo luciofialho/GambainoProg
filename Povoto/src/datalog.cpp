@@ -14,6 +14,7 @@
 #include "AtmosphericPressure.h"
 #include "DallasSensors.h"
 #include "Additions.h"
+#include "SGReadings.h"
 
 #define BREWFATHER_SEND_INTERVAL_MS 600000UL  // 10 minutos
 #define BREWFATHER_RETRY_INTERVAL_MS 30000UL  // 15 segundos entre tentativas
@@ -282,6 +283,7 @@ void doDataLog() {
     GLogAddData("CO2MolsSol");
     GLogAddData("CO2MolSolIfEq");
     GLogAddData("CO2MolsEjected");
+    GLogAddData("CO2MolsAdjust"); // SG readings: adjustment x beer volume
     GLogAddData("TemperatureMode");
     GLogAddData("TempState");
     GLogAddData("TempStableSince");
@@ -342,6 +344,7 @@ void doDataLog() {
     GLogAddData(CountersData.CO2InSolution,3);
     GLogAddData(CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, beerVolume),3);
     GLogAddData(CountersData.totalMolsEjected,3);
+    GLogAddData(sgAdjustmentMols(), 3);
     GLogAddData(getTemperatureModeLabel());
     GLogAddData(getTempStateLabel());
     char tempStableSinceText[20];
@@ -476,6 +479,7 @@ void doReliefDataLog(const ReliefLogData &data) {
     GLogAddData("HeadSpaceCO2Mols");
     GLogAddData("DissolvedCO2Mols");
     GLogAddData("TotalCO2Mols");
+    GLogAddData("CO2AdjustMols"); // SG readings, not in TotalCO2Mols
     GLogAddData("BeerSG");
     GLogAddData("GasHeadspaceUpdateStatus");
     GLogAddData("PolytropicEstimatedExponent");
@@ -541,6 +545,7 @@ void doReliefDataLog(const ReliefLogData &data) {
   GLogAddData(data.headSpaceCO2Mols, 6);
   GLogAddData((float)data.dissolvedCO2Mols, 6);
   GLogAddData((float)data.totalCO2Mols, 6);
+  GLogAddData(data.co2AdjustMols, 6);
   GLogAddData(data.beerSG, 5);
   GLogAddData(data.ventHeadspaceStatus ? data.ventHeadspaceStatus : "");
   GLogAddData(data.polytropicEstimatedExponent, 6);
@@ -617,6 +622,12 @@ void doTaskDataLog(const TaskLogData &data) {
     GLogAddData("AddHeadspaceShift");
     GLogAddData("AddDescription");
     GLogAddData("CO2NotCounted"); // Dump/Gas: mol not counted as production
+    // SG readings (docs/sg-readings.md)
+    GLogAddData("SGMeasured");
+    GLogAddData("SGBefore");
+    GLogAddData("CO2AdjustMols");
+    GLogAddData("CO2AdjustPrevMols");
+    GLogAddData("FlowLevelFactorCandidate");
     headerWritten = sendLogHeader("Task", headerAttempts);
   }
 
@@ -670,5 +681,10 @@ void doTaskDataLog(const TaskLogData &data) {
   else GLogAddData("");
   GLogAddData(data.addNote);
   GLogAddData(data.co2NotCounted, 3);
+  GLogAddData(data.sgMeasured, 4);
+  GLogAddData(data.sgBefore, 5);
+  GLogAddData(data.co2AdjustMols, 3);
+  GLogAddData(data.co2AdjustPrevMols, 3);
+  GLogAddData(data.flowLevelCandidate, 4);
   GLogSend();
 }

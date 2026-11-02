@@ -2369,9 +2369,11 @@ const char *getCalibrationDisplayLine(uint8_t index) {
   return index < 3 ? calibrationDisplayLines[index] : "";
 }
 
+// The produced CO2 includes the adjustment of the last measured SG (docs/sg-readings.md).
 FermentationInputs currentFermentationInputs() {
   return {CountersData.additionDilution, CountersData.addedExtractPerLiterG,
-          CountersData.addedEthanolPerLiterG, CountersData.CO2MolsProducedPerLiter,
+          CountersData.addedEthanolPerLiterG,
+          CountersData.CO2MolsProducedPerLiter + CountersData.co2AdjustPerLiter,
           CountersData.addCO2ExcessGL};
 }
 
@@ -2659,6 +2661,11 @@ void processPressure(bool afterRelief) {
     ejectedMolsWithVapor = moles; // total moles, with the vapor
     ejectedMols = moles * (1.0f - ventResult.vaporFraction);
     CountersData.totalMolsEjected += ejectedMols;
+    // SG readings: the CO2 of the flow model that enters the produced-CO2
+    // integral, the part a different flowLevelFactor would scale (docs/sg-readings.md).
+    if (ventCountsCO2() && !noEffect && !co2WindowTask(taskWindowType) &&
+        isfinite(beerVolumeBeforeEvent) && beerVolumeBeforeEvent > 0.0f)
+      CountersData.ventFlowPerLiter += ejectedMols / beerVolumeBeforeEvent;
 
     // Apparent headspace of the vent: the 24-hour average and the EMA, except
     // in task windows and for a vent without effect.
@@ -2787,6 +2794,7 @@ void processPressure(bool afterRelief) {
     reliefLog.headSpaceCO2Mols = headSpaceCO2Mols;
     reliefLog.dissolvedCO2Mols = CountersData.CO2InSolution;
     reliefLog.totalCO2Mols = totalCO2Mols;
+    reliefLog.co2AdjustMols = float(CountersData.co2AdjustPerLiter * beerVolume);
     reliefLog.beerSG = beerSG;
     reliefLog.polytropicSourceReliefNumber = polytropicSourceReliefNumber;
     reliefLog.polytropicSampleCount = polytropicResultSampleCount;

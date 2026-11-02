@@ -18,6 +18,7 @@ struct BatchStatsTexts {
   char co2Headspace[2][24];  // mol, g (44.01 g/mol)
   char co2Solution[2][24];
   char co2Vented[2][24];
+  char co2Adjust[2][24];     // SG readings (docs/sg-readings.md)
   // Empty without a batch (Off, manual control), as the main screen's ABV.
   char abvFermentation[12];
   char abvAdded[12];

@@ -217,7 +217,6 @@ struct CountersData_t {
   float dumpedVolume;
   // Dump tasks that added to dumpedVolume.
   uint32_t dumpCount;
-  float correctionPlato;
   long int totalChillTime; // seconds
   long int totalHeatTime;  // seconds
   // Dissolved-CO2 state, restored after reboot (docs/dissolved-co2.md):
@@ -265,6 +264,14 @@ struct CountersData_t {
   double addSugarPoolGL;
   double addSugarPoolExcessGL;
   double addCO2ExcessGL;
+  // SG readings (docs/sg-readings.md), per liter of the current mixture and
+  // diluted by the additions like CO2MolsProducedPerLiter: the CO2 adjustment
+  // added to the integral by the last measured SG (mol/L, either sign), the
+  // CO2 vented and counted by the flow model (mol/L), and the flowLevelFactor
+  // that would explain the adjustment (log only; NAN = none).
+  double co2AdjustPerLiter;
+  double ventFlowPerLiter;
+  float flowLevelCandidate;
 } __attribute__((packed));
 
 #define TEMP_STATE_STABLE          0
@@ -314,6 +321,29 @@ struct AdditionsRecord_t {
 extern AdditionsRecord_t AdditionsRecord;
 bool readAdditionsRecordFromNIV();
 bool writeAdditionsRecordToNIV();
+
+// SG readings of the batch (blob "sgReadings" in pvt_counters, count x entry
+// size), written at each reading; the oldest is dropped when full.
+constexpr uint8_t SG_READINGS_MAX = 16;
+struct SGReadingEntry_t {
+  uint32_t epoch;          // local NTP epoch (0 = no NTP)
+  float sgMeasured;        // degassed, 20/20
+  float sgBefore;          // beerSG just before (with the previous adjustment)
+  float adjustPerLiter;    // co2AdjustPerLiter after (mol/L)
+  float prevAdjustPerLiter;
+  float ventFlowPerLiter;  // mol/L at the reading
+  float beerVolume;        // L
+  float flowLevelFactor;   // configured
+  float flowLevelCandidate; // NAN = none
+  uint8_t mode;            // SetPointData.mode
+} __attribute__((packed));
+struct SGReadingsRecord_t {
+  uint8_t count;
+  SGReadingEntry_t entries[SG_READINGS_MAX];
+};
+extern SGReadingsRecord_t SGReadingsRecord;
+bool readSGReadingsRecordFromNIV();
+bool writeSGReadingsRecordToNIV();
 
 // Function prototypes
 void povotoDataInit();

@@ -44,6 +44,25 @@ def fermentation_state(og, co2_mol_per_l, added_plato=0.0, q_fixed=None):
     return dict(oe=oe, real=real, app=app, sg=sg, abv=abv, q=q)
 
 
+def co2_for_sg(og, sg):
+    """Inverse used by the SG readings (co2PerLiterForSG in src/SGReadings.cpp):
+    bisection from no fermentation to all the extract fermented; None out of range."""
+    oe = sg_to_plato(og)
+    high = 1000.0 * 0.9982 * plato_to_sg(oe) * oe / 100.0 * 0.9565 / (2.0665 * 44.0095)
+    low = 0.0
+    sg_high = fermentation_state(og, low)["sg"]
+    sg_low = fermentation_state(og, high)["sg"]
+    if not (sg_low <= sg <= sg_high):
+        return None
+    for _ in range(40):
+        mid = 0.5 * (low + high)
+        if fermentation_state(og, mid)["sg"] > sg:
+            low = mid
+        else:
+            high = mid
+    return 0.5 * (low + high)
+
+
 def main():
     ok = True
     # Round trip of the polynomial inversion.
@@ -63,6 +82,27 @@ def main():
     good = abs(s["app"] - s["oe"]) < 1e-4 and abs(s["sg"] - 1.048) < 1e-5
     ok &= good
     print("no CO2: SG %.5f, AE %.3f = OE %.3f %s" % (s["sg"], s["app"], s["oe"], "ok" if good else "FAIL"))
+
+    # SG readings: the SG falls monotonically with the CO2 up to all the extract
+    # fermented, and the inversion gives back the CO2 (docs/sg-readings.md).
+    for og in (1.040, 1.060, 1.090):
+        oe = sg_to_plato(og)
+        full = 1000.0 * 0.9982 * plato_to_sg(oe) * oe / 100.0 * 0.9565 / (2.0665 * 44.0095)
+        sgs = [fermentation_state(og, full * i / 200.0)["sg"] for i in range(201)]
+        good = all(b < a for a, b in zip(sgs, sgs[1:]))
+        for c in (0.0, 0.1, 0.35, 0.6):
+            if c > full:
+                continue
+            back = co2_for_sg(og, fermentation_state(og, c)["sg"])
+            good &= back is not None and abs(back - c) < 2e-5
+        good &= co2_for_sg(og, og + 0.001) is None and co2_for_sg(og, sgs[-1] - 0.001) is None
+        ok &= good
+        print("inversion OG %.3f: SG %.5f to %.5f (%.3f mol/L) %s"
+              % (og, sgs[0], sgs[-1], full, "ok" if good else "FAIL"))
+    # Example: calculated 1.012 and measured 1.010 (manual P7: about +5%).
+    c = co2_for_sg(1.050, 1.012)
+    adjust = co2_for_sg(1.050, 1.010) - c
+    print("OG 1.050, SG 1.012 -> 1.010: adjustment %+.4f mol/L (%+.1f%% of the CO2)" % (adjust, 100 * adjust / c))
 
     # Effect of the change from the fixed q = 1/0.8192 (previous firmware).
     print("\nOG     CO2 mol/L  RE (P)  AE q(OE)  AE fixed  SG q(OE)  SG fixed  dSG (points)  ABV")

@@ -52,7 +52,8 @@ left on the second) goes to the other one:
    time and Total heating time (hh:mm:ss, hours unlimited); Headspace,
    Dumped and Added volume (L); Dumps (`CountersData.dumpCount`: Dump tasks
    that added to the dumped volume) and Additions (registered additions).
-2. Total reliefs; CO2 headspace, CO2 solution and CO2 vented in two columns,
+2. Total reliefs; CO2 headspace, CO2 solution, CO2 vented and CO2 adjustment
+   (SG readings, docs/sg-readings.md) in two columns,
    mol and g (44.01 g/mol), under a units line; ABV of the fermentation,
    added and total (the main screen's ABV), split by ethanol mass
    (`estimateFermentation()` `addedAbv`).

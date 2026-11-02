@@ -96,7 +96,6 @@ CountersData_t CountersData = {
   .headSpaceVolume = 0.0f,
   .dumpedVolume = 0.0f,
   .dumpCount = 0,
-  .correctionPlato = 0.0f,
   .totalChillTime = 0,
   .totalHeatTime = 0,
   .co2DissolvedMode = 2, // initial
@@ -120,10 +119,14 @@ CountersData_t CountersData = {
   .addedEthanolPerLiterG = 0.0,
   .addSugarPoolGL = 0.0,
   .addSugarPoolExcessGL = 0.0,
-  .addCO2ExcessGL = 0.0
+  .addCO2ExcessGL = 0.0,
+  .co2AdjustPerLiter = 0.0, // SG readings: none
+  .ventFlowPerLiter = 0.0,
+  .flowLevelCandidate = NAN
 };
 
 AdditionsRecord_t AdditionsRecord = {}; // [ADDITIONS]
+SGReadingsRecord_t SGReadingsRecord = {};
 
 // =============
 
@@ -402,8 +405,6 @@ bool readCountersDataFromEEPROM() {
   if (!isfinite(CountersData.dumpedVolume) || CountersData.dumpedVolume < 0.0f)
     CountersData.dumpedVolume = defaultCountersData.dumpedVolume;
   CountersData.dumpCount = store.getUInt("dumpCount", defaultCountersData.dumpCount);
-  CountersData.correctionPlato = store.getFloat("correctPlato", defaultCountersData.correctionPlato);
-  if (!isfinite(CountersData.correctionPlato)) CountersData.correctionPlato = defaultCountersData.correctionPlato;
   CountersData.totalChillTime = store.getInt("chillTime", defaultCountersData.totalChillTime);
   CountersData.totalHeatTime = store.getInt("heatTime", defaultCountersData.totalHeatTime);
   CountersData.co2DissolvedMode = store.getUChar("co2Mode", defaultCountersData.co2DissolvedMode);
@@ -468,6 +469,13 @@ bool readCountersDataFromEEPROM() {
                                  &CountersData.addCO2ExcessGL};
   for (double *value : addedValues)
     if (!isfinite(*value) || *value < 0.0) *value = 0.0;
+  // SG readings: without the keys, no adjustment.
+  CountersData.co2AdjustPerLiter = store.getDouble("co2AdjL", defaultCountersData.co2AdjustPerLiter);
+  if (!isfinite(CountersData.co2AdjustPerLiter)) CountersData.co2AdjustPerLiter = 0.0;
+  CountersData.ventFlowPerLiter = store.getDouble("ventFlowL", defaultCountersData.ventFlowPerLiter);
+  if (!isfinite(CountersData.ventFlowPerLiter) || CountersData.ventFlowPerLiter < 0.0)
+    CountersData.ventFlowPerLiter = 0.0;
+  CountersData.flowLevelCandidate = store.getFloat("flowCand", defaultCountersData.flowLevelCandidate);
   store.end();
   return true;
 }
@@ -487,7 +495,6 @@ bool writeCountersDataToNIV() {
   saved = (store.putFloat("headSpace", CountersData.headSpaceVolume) == sizeof(CountersData.headSpaceVolume)) && saved;
   saved = (store.putFloat("dumpedVolume", CountersData.dumpedVolume) == sizeof(CountersData.dumpedVolume)) && saved;
   saved = (store.putUInt("dumpCount", CountersData.dumpCount) == sizeof(CountersData.dumpCount)) && saved;
-  saved = (store.putFloat("correctPlato", CountersData.correctionPlato) == sizeof(CountersData.correctionPlato)) && saved;
   saved = (store.putInt("chillTime", CountersData.totalChillTime) == sizeof(CountersData.totalChillTime)) && saved;
   saved = (store.putInt("heatTime", CountersData.totalHeatTime) == sizeof(CountersData.totalHeatTime)) && saved;
   saved = (store.putUChar("co2Mode", CountersData.co2DissolvedMode) == sizeof(CountersData.co2DissolvedMode)) && saved;
@@ -513,6 +520,9 @@ bool writeCountersDataToNIV() {
   saved = (store.putDouble("addPoolGL", CountersData.addSugarPoolGL) == sizeof(CountersData.addSugarPoolGL)) && saved;
   saved = (store.putDouble("addPoolExcGL", CountersData.addSugarPoolExcessGL) == sizeof(CountersData.addSugarPoolExcessGL)) && saved;
   saved = (store.putDouble("addCO2ExcGL", CountersData.addCO2ExcessGL) == sizeof(CountersData.addCO2ExcessGL)) && saved;
+  saved = (store.putDouble("co2AdjL", CountersData.co2AdjustPerLiter) == sizeof(CountersData.co2AdjustPerLiter)) && saved;
+  saved = (store.putDouble("ventFlowL", CountersData.ventFlowPerLiter) == sizeof(CountersData.ventFlowPerLiter)) && saved;
+  saved = (store.putFloat("flowCand", CountersData.flowLevelCandidate) == sizeof(CountersData.flowLevelCandidate)) && saved;
   store.end();
   if (!saved) Serial.println("NVS: CountersData save incomplete");
   return saved;
@@ -549,6 +559,38 @@ bool writeAdditionsRecordToNIV() {
   else saved = store.putBytes("additions", AdditionsRecord.entries, length) == length;
   store.end();
   if (!saved) Serial.println("NVS: additions record save incomplete");
+  return saved;
+}
+
+// SG readings: a blob that is not a whole number of entries starts empty.
+bool readSGReadingsRecordFromNIV() {
+  SGReadingsRecord = {};
+  Preferences store;
+  if (!store.begin("pvt_counters", true)) return false;
+  const size_t length = store.isKey("sgReadings") ? store.getBytesLength("sgReadings") : 0;
+  if (length > 0 && length % sizeof(SGReadingEntry_t) == 0 &&
+      length <= sizeof(SGReadingsRecord.entries) &&
+      store.getBytes("sgReadings", SGReadingsRecord.entries, length) == length) {
+    SGReadingsRecord.count = length / sizeof(SGReadingEntry_t);
+  } else {
+    SGReadingsRecord = {};
+  }
+  store.end();
+  return true;
+}
+
+bool writeSGReadingsRecordToNIV() {
+  Preferences store;
+  if (!store.begin("pvt_counters", false)) {
+    Serial.println("NVS: cannot open pvt_counters");
+    return false;
+  }
+  const size_t length = SGReadingsRecord.count * sizeof(SGReadingEntry_t);
+  bool saved;
+  if (length == 0) saved = !store.isKey("sgReadings") || store.remove("sgReadings");
+  else saved = store.putBytes("sgReadings", SGReadingsRecord.entries, length) == length;
+  store.end();
+  if (!saved) Serial.println("NVS: SG readings record save incomplete");
   return saved;
 }
 
@@ -619,6 +661,7 @@ bool resetPovotoDataToFactoryDefaults() {
   SetPointData = defaultSetPointData;
   CountersData = defaultCountersData;
   AdditionsRecord = {}; // [ADDITIONS] its blob goes with pvt_counters
+  SGReadingsRecord = {}; // the same
   resetAutoSetpointsToDefaults();
 
   bool saved = clearPovotoNamespace("pvt_settings");
@@ -713,6 +756,7 @@ static void rewriteNVSIfSchemaChanged() {
   saved = writeSetPointDataToNIV() && saved;
   saved = writeCountersDataToNIV() && saved;
   saved = writeAdditionsRecordToNIV() && saved; // [ADDITIONS]
+  saved = writeSGReadingsRecordToNIV() && saved;
   saved = writeAutoSetpointsToNIV() && saved;
   if (saved) {
     FMTData.nvsSchemaVersion = PVT_NVS_SCHEMA_VERSION;
@@ -748,6 +792,8 @@ void povotoDataInit() {
     requestDerivedStateRestoreFromCounters();
   if (!readAdditionsRecordFromNIV()) // [ADDITIONS]
     Serial.println("Additions record load failed, using an empty record");
+  if (!readSGReadingsRecordFromNIV())
+    Serial.println("SG readings record load failed, using an empty record");
   if (!readFeedbackFromNIV())
     Serial.println("Feedback data load failed, using defaults");
 
@@ -785,6 +831,12 @@ void resetCountersForNewBatch() {
   CountersData.addCO2ExcessGL = 0.0;
   AdditionsRecord = {};
   writeAdditionsRecordToNIV();
+  // SG readings: the new batch starts without adjustment.
+  CountersData.co2AdjustPerLiter = 0.0;
+  CountersData.ventFlowPerLiter = 0.0;
+  CountersData.flowLevelCandidate = NAN;
+  SGReadingsRecord = {};
+  writeSGReadingsRecordToNIV();
 
   resetHeadspaceFilterTracking();
   resetCO2MolsProducedPerLiterTracking();

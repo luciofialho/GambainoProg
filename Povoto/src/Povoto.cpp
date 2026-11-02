@@ -45,6 +45,7 @@
 #include "ZeroDrift.h"
 #include "Feedback.h"
 #include "Additions.h"
+#include "SGReadings.h"
 #include "BuildId.h"
 #include <esp_system.h>
 #include <esp_heap_caps.h>
@@ -356,6 +357,8 @@ void setup() {
   server.on("/additions/add", HTTP_POST, handleAdditionsAdd);
   server.on("/additions/undo", HTTP_POST, handleAdditionsUndo);
   server.on("/additions", HTTP_GET, handleAdditionsPage);
+  server.on("/sg/add", HTTP_POST, handleSGAdd); // before /sg (prefix matching)
+  server.on("/sg", HTTP_GET, handleSGPage);
 
   server.on("/counters", HTTP_GET, handleCountersDataPage);
   server.on("/counters/update", HTTP_POST, handleCountersDataUpdate);
@@ -565,6 +568,7 @@ void loop() {
   checkTaskExpiration();
   collectTaskLogSamples();
   additionsLoop(); // [ADDITIONS] applies a registration or undo from the page
+  sgReadingsLoop(); // applies an SG reading from the page
   updateTaskUIIfActive();
   handle_IOTK();
   { // controla sinalização de conexão do wifi

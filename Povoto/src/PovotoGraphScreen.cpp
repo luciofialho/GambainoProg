@@ -354,11 +354,11 @@ void drawStats(TFT_eSprite &sprite) {
   };
   const Row page1[] = {
     {"Total reliefs", st.reliefCount, nullptr},
-    {GAP, nullptr, nullptr},
     {nullptr, nullptr, nullptr},
     {"CO2 headspace", st.co2Headspace[0], st.co2Headspace[1]},
     {"CO2 in solution", st.co2Solution[0], st.co2Solution[1]},
     {"CO2 vented", st.co2Vented[0], st.co2Vented[1]},
+    {"CO2 adjustment", st.co2Adjust[0], st.co2Adjust[1]},
     {GAP, nullptr, nullptr},
     {"ABV fermentation (%)", st.abvFermentation, nullptr},
     {"ABV added (%)", st.abvAdded, nullptr},

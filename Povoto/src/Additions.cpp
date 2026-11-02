@@ -448,6 +448,8 @@ static void applyAddition(const AdditionPlan &plan) {
   CountersData.addedExtractPerLiterG = CountersData.addedExtractPerLiterG * f + extractG / total;
   CountersData.addedEthanolPerLiterG = CountersData.addedEthanolPerLiterG * f + ethanolG / total;
   CountersData.CO2MolsProducedPerLiter *= f;
+  CountersData.co2AdjustPerLiter *= f; // SG readings, per liter as the integral
+  CountersData.ventFlowPerLiter *= f;
   CountersData.addSugarPoolGL *= f;
   CountersData.addSugarPoolExcessGL *= f;
   CountersData.addCO2ExcessGL *= f;
@@ -522,6 +524,8 @@ static void undoLastAddition() {
   CountersData.addedExtractPerLiterG = fmax(0.0, CountersData.addedExtractPerLiterG - entry.extractG / total) / f;
   CountersData.addedEthanolPerLiterG = fmax(0.0, CountersData.addedEthanolPerLiterG - entry.ethanolG / total) / f;
   CountersData.CO2MolsProducedPerLiter /= f;
+  CountersData.co2AdjustPerLiter /= f;
+  CountersData.ventFlowPerLiter /= f;
   if (entry.extractG > 0.0f && entry.co2Factor != 1.0f) {
     CountersData.addSugarPoolGL = fmax(0.0, CountersData.addSugarPoolGL - entry.extractG / total);
     CountersData.addSugarPoolExcessGL = fmax(0.0, CountersData.addSugarPoolExcessGL -

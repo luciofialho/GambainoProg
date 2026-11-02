@@ -58,6 +58,7 @@ struct ReliefLogData {
   float headSpaceCO2Mols;
   double dissolvedCO2Mols;
   double totalCO2Mols;
+  float co2AdjustMols;       // SG readings: adjustment x beer volume (not in totalCO2Mols)
   float beerSG;
   unsigned long polytropicSourceReliefNumber;
   uint8_t polytropicSampleCount;
@@ -119,15 +120,23 @@ struct TaskLogData {
   // Dump and Gas: total change not counted as production up to the end of the
   // task, mol (docs/dissolved-co2.md, section 4); NAN in the other tasks.
   float co2NotCounted;
+  // SG readings (docs/sg-readings.md): only in the "SG" rows; NAN in the others.
+  float sgMeasured;
+  float sgBefore;          // calculated SG just before the reading
+  float co2AdjustMols;     // new adjustment x beer volume
+  float co2AdjustPrevMols; // previous adjustment x beer volume
+  float flowLevelCandidate; // NAN = none
 };
 
-// [ADDITIONS] Empty addition columns of a task row.
+// [ADDITIONS] Empty addition columns of a task row (and the SG reading ones).
 inline void clearTaskLogAdditionFields(TaskLogData &data) {
   data.addVolumeBefore = data.addVolume = data.addExtractG = data.addEthanolG = NAN;
   data.addMassKg = data.addBrix = data.addSG = data.addSugarsKg = NAN;
   data.addABV = data.addCO2Factor = data.addOEeq = data.addSGAfter = NAN;
   data.addVolumeSource = data.addMaterial = data.addNote = "";
   data.addHeadspaceShift = -1;
+  data.sgMeasured = data.sgBefore = data.co2AdjustMols = data.co2AdjustPrevMols = NAN;
+  data.flowLevelCandidate = NAN;
 }
 
 void doDataLog();

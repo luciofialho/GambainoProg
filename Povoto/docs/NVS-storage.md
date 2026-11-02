@@ -145,6 +145,15 @@ number of 83-byte entries (83 is prime, at most 16 entries), so it reads as
 empty. The former `addedPlato`
 key of pvt_batch is no longer read or written.
 
+SG readings (docs/sg-readings.md) add to pvt_counters the doubles `co2AdjL`
+(CO2 adjustment, mol/L, either sign) and `ventFlowL` (flow-model CO2 vented,
+mol/L), the float `flowCand` (flowLevelFactor candidate, NAN = none; missing
+keys read as no adjustment) and the blob `sgReadings` (one `SGReadingEntry_t`,
+37 bytes, per reading, up to 16; a blob that is not a whole number of entries
+reads as empty), written at each reading and removed at a new batch.
+`CountersData.correctionPlato` was removed (it never entered a calculation):
+its key `correctPlato` is no longer read or written and stays in NVS, unused.
+
 External health monitoring uses the separate namespace `pvt_health`: `boot`
 (uint32) is incremented once per startup and is never reset by ordinary mode
 or batch changes. SideKick and BrewCore keep their own monitoring snapshots in

@@ -4,6 +4,7 @@
 #include "PovotoCommon.h"
 #include "PovotoData.h"
 #include "PressureControl.h"
+#include "SGReadings.h"
 #include "TemperatureControl.h"
 
 static void duration(char *out, size_t size, long seconds) {
@@ -30,6 +31,7 @@ void batchStatsTexts(BatchStatsTexts &out) {
   molsAndGrams(out.co2Headspace, headSpaceCO2Mols);
   molsAndGrams(out.co2Solution, CountersData.CO2InSolution);
   molsAndGrams(out.co2Vented, CountersData.totalMolsEjected);
+  molsAndGrams(out.co2Adjust, sgAdjustmentMols());
   // ABV of the fermentation, of the additions and the total (the main screen's).
   out.abvFermentation[0] = out.abvAdded[0] = out.abvTotal[0] = '\0';
   if (modeIsOffLike(SetPointData.mode)) return;

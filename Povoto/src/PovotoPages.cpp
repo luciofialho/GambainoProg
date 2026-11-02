@@ -409,6 +409,7 @@ void handleDashboardStatus(AsyncWebServerRequest *request) {
   dashboardMolsAndGrams(json, "co2Headspace", stats.co2Headspace);
   dashboardMolsAndGrams(json, "co2Solution", stats.co2Solution);
   dashboardMolsAndGrams(json, "co2Vented", stats.co2Vented);
+  dashboardMolsAndGrams(json, "co2Adjust", stats.co2Adjust);
   json.remove(json.length() - 1);  // last comma
   json += "},";
 
@@ -2135,15 +2136,6 @@ void handleBatchDataPage(AsyncWebServerRequest *request) {
   strncat(html, "</div>", remaining);
 
   remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, "<div class='form-group'>"
-               "<label for='correctionPlato'>Correction &deg;P:</label>", remaining);
-  sprintf(buffer, "<input type='number' id='correctionPlato' name='correctionPlato' value='%.2f' step='0.01'>", CountersData.correctionPlato);
-  remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, buffer, remaining);
-  remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, "</div>", remaining);
-
-  remaining = BUFFER_SIZE - strlen(html) - 1;
     strncat(html, "<button type='submit'>Save</button> "
                  "<button type='button' class='btn-secondary' onclick='window.location=\"/menu\"'>Cancel</button>"
                  "</form>"
@@ -2183,12 +2175,8 @@ void handleBatchDataUpdate(AsyncWebServerRequest *request) {
   if (request->hasParam("startTemperature", true)) {
     BatchData.startTemperature = request->getParam("startTemperature", true)->value().toFloat();
   }
-  if (request->hasParam("correctionPlato", true)) {
-    CountersData.correctionPlato = request->getParam("correctionPlato", true)->value().toFloat();
-  }
-  
+
   writeBatchDataToNIV();
-  writeCountersDataToNIV();
 
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
@@ -2394,20 +2382,20 @@ void handleCountersDataPage(AsyncWebServerRequest *request) {
   strncat(html, "<small>Manual changes become the new accumulated value.</small></div>", remaining);
 
   remaining = BUFFER_SIZE - strlen(html) - 1;
+  strncat(html, "<div class='form-group'><label for='co2AdjustPerLiter'>CO2 Adjustment Per Liter (mol/L):</label>", remaining);
+  snprintf(buffer, sizeof(buffer), "<input type='number' id='co2AdjustPerLiter' name='co2AdjustPerLiter' value='%.6f' step='0.000001'>", CountersData.co2AdjustPerLiter);
+  remaining = BUFFER_SIZE - strlen(html) - 1;
+  strncat(html, buffer, remaining);
+  remaining = BUFFER_SIZE - strlen(html) - 1;
+  strncat(html, "<small>Set by the SG readings (/sg); 0 removes it.</small></div>", remaining);
+
+  remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<div class='form-group'><label for='headSpaceVolume'>Headspace Volume (L):</label>", remaining);
   snprintf(buffer, sizeof(buffer), "<input type='number' id='headSpaceVolume' name='headSpaceVolume' value='%.2f' step='0.01' min='0'>", CountersData.headSpaceVolume);
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, buffer, remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<small>Changing this recomputes the derived beer volume in RAM after save.</small></div>", remaining);
-
-  remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, "<div class='form-group'><label for='correctionPlato'>Correction Plato:</label>", remaining);
-  snprintf(buffer, sizeof(buffer), "<input type='number' id='correctionPlato' name='correctionPlato' value='%.2f' step='0.01'>", CountersData.correctionPlato);
-  remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, buffer, remaining);
-  remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, "</div>", remaining);
 
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<div class='form-group'><label for='totalChillTime'>Total Chill Time (s):</label>", remaining);
@@ -2486,12 +2474,13 @@ void handleCountersDataUpdate(AsyncWebServerRequest *request) {
     CountersData.CO2MolsProducedPerLiter = value;
     co2ProducedPerLiterChanged = true;
   }
+  if (postedCounterChanged(request, "co2AdjustPerLiter", CountersData.co2AdjustPerLiter, 0.000001, value)) {
+    CountersData.co2AdjustPerLiter = value;
+    calculateFermentationState();
+  }
   if (postedCounterChanged(request, "headSpaceVolume", CountersData.headSpaceVolume, 0.01, value)) {
     CountersData.headSpaceVolume = (float)value;
     co2StateChanged = true;
-  }
-  if (postedCounterChanged(request, "correctionPlato", CountersData.correctionPlato, 0.01, value)) {
-    CountersData.correctionPlato = (float)value;
   }
   if (request->hasParam("totalChillTime", true)) {
     CountersData.totalChillTime = request->getParam("totalChillTime", true)->value().toInt();

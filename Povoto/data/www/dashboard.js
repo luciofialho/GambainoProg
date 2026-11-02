@@ -244,11 +244,11 @@
     }
     return [
       ['Total reliefs', st.reliefCount],
-      [GAP],
       [null],
       ['CO2 headspace', ...pair(st.co2Headspace)],
       ['CO2 in solution', ...pair(st.co2Solution)],
       ['CO2 vented', ...pair(st.co2Vented)],
+      ['CO2 adjustment', ...pair(st.co2Adjust)],
       [GAP],
       ['ABV fermentation (%)', st.abvFermentation],
       ['ABV added (%)', st.abvAdded],

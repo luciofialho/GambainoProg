@@ -266,6 +266,10 @@ fator novo = fator atual × (1 + correção)
 
 Exemplo: calculada 1,012, medida 1,010 → 2 pontos → +5%.
 
+Com leituras registradas em `/sg` (docs/sg-readings.md), use o candidato da coluna
+`FlowLevelFactorCandidate` da aba Task (ou da tabela da página `/sg`) da última leitura do lote no lugar
+da conta acima: ele escala só o CO2 ventado pelo modelo de fluxo.
+
 - Não aplique a correção de um lote só por inteiro: use a média dos lotes (cada
   leitura vale ±1,5–2,5%). Sugestão: até 3 lotes, média simples; depois, média
   dos últimos 5.
