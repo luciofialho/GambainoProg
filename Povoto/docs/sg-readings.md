@@ -44,32 +44,34 @@ F_cand = F · (1 + a / e_L)
 
 F é o fator configurado. Vazio (NAN) com e_L < 0,05 mol/L (≈ 2,2 g/L: no início do lote o erro da leitura
 é amplificado) ou F_cand ≤ 0. Fica em `CountersData.flowLevelCandidate` e no registro da leitura; nunca é
-aplicado. Aproximações: a dívida do integral, os vents "fermenter-side" e um fator alterado no meio do lote
-não entram. Editar o ajuste na página Counters apaga o candidato (e desliga a correção dos gráficos).
+aplicado (nem nos gráficos). Aproximações: a dívida do integral, os vents "fermenter-side" e um fator
+alterado no meio do lote não entram.
 
 ## Gráficos
 
-Cada ponto do histórico (`docs/graph-history.md`, formato PGH2) guarda e_L(t) e o ajuste em vigor a(t). Até
-a hora da última leitura, as linhas de SG e ABV são **substituídas** (não há linha extra) pelas corrigidas
-com o candidato:
+As linhas de SG e ABV são **substituídas** (não há linha extra) pelas corrigidas. Cada leitura tem um
+fator sobre a queda desde a OG (`BatchData.batchOG`):
 
 ```
-ΔP(t) = k · e_L(t) − a(t)        k = F_cand / F_leitura − 1
-SG'   = SG + (dSG/dP) · ΔP       ABV' = ABV + (dABV/dP) · ΔP
+f_i  = (OG − SG medida) / (OG − SG calculada antes)
+SG'  = OG − (OG − SG) · Π f_i        ABV' = ABV · Π f_i
 ```
 
-O erro do modelo de fluxo cresce com o CO2 ventado, e na leitura `k · e_L = a`, então a linha não tem degrau.
-Depois da última leitura os pontos ficam como gravados (já com o ajuste). As inclinações são uma só, no
-estado atual (diferença central de ±0,01 mol/L): no bench o erro contra o recálculo exato fica em 0,02
-ponto. Sem candidato válido (fora de 0,5–1,5, ou vazio), sem correção; pontos PGH1 (sem e_L) e sintéticos
-ficam como estão.
+O produto é das leituras de hora ≥ a do ponto: depois da última leitura os pontos ficam como gravados (já
+com o ajuste); antes da primeira de duas leituras valem os dois fatores, e a linha não tem degrau, porque os
+pontos gravados entre elas já trazem o ajuste da primeira. f_i = 1 (leitura ignorada) com OG − SG antes
+< 0,002 ou f fora de 0,5–1,5. Pontos sintéticos ficam como estão.
+
+Aproximação: a correção é proporcional à queda inteira, inclusive ao CO2 dissolvido e do headspace, que não
+dependem do modelo de fluxo; adições mudam a OG efetiva e o trecho com adição fica menos preciso. Bench (fluxo
+contando 5% a menos): erro máximo contra a SG verdadeira de 0,25 ponto com uma leitura no fim, 0,55–0,82 com
+outra a 60% do lote; degrau na leitura de 0,03 ponto. Editar o ajuste na página Counters não muda os fatores.
 
 - Web `/graphs` e TFT: a correção é feita na leitura (CSV e snapshot da TFT). A TFT refaz o snapshot
-  quando chega uma leitura ou muda o candidato.
-- CSV: `SG` e `ABV_percent` corrigidos; no fim, `SGStored`, `ABVStored`, `VentFlow_mol_L` e
-  `CO2Adjust_mol_L`.
+  quando chega uma leitura.
+- CSV: `SG` e `ABV_percent` corrigidos; no fim, `SGStored` e `ABVStored`.
 - `/graphs/meta.json` traz `readings` ([hora, SG medida]); o gráfico Attenuation as desenha como pontos.
-- Nuvem: fase seguinte (item 7), com os mesmos dados por ponto.
+- Nuvem: a mesma conta, com as leituras recebidas no estado do batch (`docs/cloud-log.md`).
 
 ## Registro
 
@@ -89,4 +91,4 @@ medida, SG calculada antes, ajuste antes e depois (mol/L), e_L, volume, fator e 
 
 Linha "CO2 adjustment" (mol e g) depois de "CO2 vented" na página 2 do dashboard web e da aba STAT da TFT
 (chave `co2Adjust` em `/dashboard/status.json`; o espaço entre "Total reliefs" e a linha das unidades saiu
-para caber). A nuvem é a fase seguinte.
+para caber). Na nuvem, do `ma` do estado do batch.

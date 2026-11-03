@@ -105,28 +105,39 @@ def main():
     print("OG 1.050, SG 1.012 -> 1.010: adjustment %+.4f mol/L (%+.1f%% of the CO2)" % (adjust, 100 * adjust / c))
 
     # Graph correction (graphApplySGCorrection): a batch whose flow model counts
-    # 5% too little; one reading at the end; the history is rescaled with one
-    # slope at the end state. Error against the true SG, in points.
+    # 5% too little; readings at 60% (or none) and at the end. Each reading's
+    # factor (OG - measured) / (OG - before) rescales the drop of the points up
+    # to it; the stored points after a reading carry its adjustment. Error
+    # against the true SG, in points, and the step at the first reading.
     for og in (1.048, 1.072):
         oe = sg_to_plato(og)
         full = 1000.0 * 0.9982 * plato_to_sg(oe) * oe / 100.0 * 0.9565 / (2.0665 * 44.0095)
         p_end, eps, steps = 0.8 * full, 0.05, 100
         true_p = [p_end * (i / steps) ** 2 * (3 - 2 * i / steps) for i in range(steps + 1)]
         retained = [min(p, 0.12) for p in true_p]                # dissolved + headspace
-        counted = [(p - r) * (1 - eps) for p, r in zip(true_p, retained)]
-        stored = [r + e for r, e in zip(retained, counted)]
-        adjust = co2_for_sg(og, fermentation_state(og, true_p[-1])["sg"]) - stored[-1]
-        scale = adjust / counted[-1]                              # candidate / factor - 1
-        h = 0.01
-        slope = (fermentation_state(og, stored[-1] + adjust + h)["sg"]
-                 - fermentation_state(og, stored[-1] + adjust - h)["sg"]) / (2 * h)
-        worst = max(abs(fermentation_state(og, s)["sg"] + slope * scale * e
-                        - fermentation_state(og, p)["sg"]) * 1000
-                    for s, e, p in zip(stored, counted, true_p))
-        good = worst < 0.3 and abs(scale - eps / (1 - eps)) < 1e-3
-        ok &= good
-        print("graph correction OG %.3f: factor x%.4f, worst SG error %.2f points %s"
-              % (og, 1 + scale, worst, "ok" if good else "FAIL"))
+        raw = [r + (p - r) * (1 - eps) for p, r in zip(true_p, retained)]
+        sg = lambda p: fermentation_state(og, p)["sg"]
+        for reading_steps in ((steps,), (60, steps)):
+            adjust, stored, readings = 0.0, [], []
+            for i in range(steps + 1):
+                stored.append(sg(raw[i] + adjust))               # sampled just before the reading
+                if i in reading_steps:
+                    before, measured = sg(raw[i] + adjust), sg(true_p[i])
+                    adjust = co2_for_sg(og, measured) - raw[i]
+                    readings.append((i, (og - measured) / (og - before)))
+            corrected = []
+            for i, s in enumerate(stored):
+                f = 1.0
+                for at, factor in readings:
+                    if i <= at:
+                        f *= factor
+                corrected.append(og - (og - s) * f)
+            worst = max(abs(c - sg(p)) * 1000 for c, p in zip(corrected, true_p))
+            step = abs((corrected[61] - corrected[60]) - (sg(true_p[61]) - sg(true_p[60]))) * 1000
+            good = worst < 1.0 and step < 0.05
+            ok &= good
+            print("graph correction OG %.3f, %d reading(s): worst SG error %.2f points, step %.3f %s"
+                  % (og, len(readings), worst, step, "ok" if good else "FAIL"))
 
     # Effect of the change from the fixed q = 1/0.8192 (previous firmware).
     print("\nOG     CO2 mol/L  RE (P)  AE q(OE)  AE fixed  SG q(OE)  SG fixed  dSG (points)  ABV")

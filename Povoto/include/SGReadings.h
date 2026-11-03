@@ -2,6 +2,7 @@
 #define SG_READINGS_H
 
 #include <Arduino.h>
+#include "PovotoData.h"
 
 class AsyncWebServerRequest;
 
@@ -12,16 +13,17 @@ float sgAdjustmentMols();
 // loop(): applies a reading registered by the page.
 void sgReadingsLoop();
 
-// Graphs: the SG and ABV lines are rescaled up to the last reading by the
-// flowLevelFactor candidate (docs/sg-readings.md, "Gráficos").
+// Graphs: the drop from the OG is rescaled up to each reading by that
+// reading's factor (docs/sg-readings.md, "Gráficos").
 struct GraphHistoryPoint;
 struct GraphSGCorrection {
-  bool active;
-  uint32_t untilEpoch;   // the last reading; later points are as stored
-  float scale;           // candidate / configured factor - 1
-  float sgPerMol;        // dSG/dP at the current state (per mol/L)
-  float abvPerMol;       // dABV/dP
+  float og;
+  uint8_t count;
+  uint32_t epoch[SG_READINGS_MAX];   // a point up to this time takes the factor
+  float factor[SG_READINGS_MAX];     // (OG - SG measured) / (OG - SG before)
 };
+// Factor of one reading, or 1 when it cannot be computed.
+float sgReadingFactor(float og, float sgMeasured, float sgBefore);
 GraphSGCorrection graphSGCorrection();
 // Corrected SG and ABV of a stored point (unchanged when not applicable).
 void graphApplySGCorrection(GraphHistoryPoint &point, const GraphSGCorrection &correction);

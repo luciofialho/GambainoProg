@@ -40,6 +40,15 @@ export interface BatchRow {
   addition_count: number | null;
   abv_total: number | null;
   abv_added: number | null;
+  // Migration 0008, the same.
+  co2_adjust: number | null;
+}
+
+// SG reading of a batch (migration 0008), from the batch state lines.
+export interface SGReadingRow {
+  epoch: number;
+  sg: number;
+  sg_before: number;
 }
 
 export interface LogRow {
@@ -135,9 +144,9 @@ export async function storeRecords(db: D1Database, site: number, records: LogRec
     `INSERT INTO batches (povoto_id, batch, name, date, og, first_epoch, last_epoch, state_epoch,
        chill_seconds, heat_seconds, mol_headspace, mol_dissolved, mol_ejected, reliefs,
        dumped_volume, temp_mode, headspace_volume, added_volume, dump_count, addition_count,
-       abv_total, abv_added)
+       abv_total, abv_added, co2_adjust)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-       ?18, ?19, ?20)
+       ?18, ?19, ?20, ?21)
      ON CONFLICT (povoto_id, batch) DO UPDATE SET
        name = excluded.name, date = excluded.date, og = excluded.og,
        state_epoch = excluded.state_epoch,
@@ -148,13 +157,21 @@ export async function storeRecords(db: D1Database, site: number, records: LogRec
        temp_mode = excluded.temp_mode, headspace_volume = excluded.headspace_volume,
        added_volume = excluded.added_volume, dump_count = excluded.dump_count,
        addition_count = excluded.addition_count,
-       abv_total = excluded.abv_total, abv_added = excluded.abv_added
+       abv_total = excluded.abv_total, abv_added = excluded.abv_added,
+       co2_adjust = excluded.co2_adjust
      WHERE excluded.state_epoch >= COALESCE(batches.state_epoch, 0)`);
+  // Every SG reading seen in a state is kept (the state carries only the last).
+  const insertReading = db.prepare(
+    'INSERT OR IGNORE INTO sg_readings (povoto_id, batch, epoch, sg, sg_before) VALUES (?, ?, ?, ?, ?)');
   for (const s of states) {
     statements.push(upsertState.bind(site * 100 + s.num, s.batch, s.batchName, s.batchDate, s.og,
       s.epoch, s.chillSeconds, s.heatSeconds, s.molHeadspace, s.molDissolved, s.molEjected,
       s.reliefs, s.dumpedVolume, s.tempMode, s.headspaceVolume, s.addedVolume, s.dumpCount,
-      s.additionCount, s.abvTotal, s.abvAdded));
+      s.additionCount, s.abvTotal, s.abvAdded, s.co2Adjust));
+    if (s.batch > 0 && s.readingEpoch !== null && s.readingSG !== null && s.readingSGBefore !== null) {
+      statements.push(insertReading.bind(site * 100 + s.num, s.batch, s.readingEpoch, s.readingSG,
+        s.readingSGBefore));
+    }
   }
   // Batch 0 (no batch open) only feeds the dashboard: two days of rows are kept.
   const pruneNoBatch = db.prepare('DELETE FROM logs WHERE povoto_id = ? AND batch = 0 AND epoch < ?');
@@ -214,6 +231,13 @@ export async function getBatch(db: D1Database, povotoId: number, batch: number):
 export async function latestBatch(db: D1Database, povotoId: number): Promise<BatchRow | null> {
   return db.prepare('SELECT * FROM batches WHERE povoto_id = ? AND batch > 0 ORDER BY last_epoch DESC LIMIT 1')
     .bind(povotoId).first<BatchRow>();
+}
+
+export async function sgReadings(db: D1Database, povotoId: number, batch: number): Promise<SGReadingRow[]> {
+  const { results } = await db.prepare(
+    'SELECT epoch, sg, sg_before FROM sg_readings WHERE povoto_id = ? AND batch = ? ORDER BY epoch')
+    .bind(povotoId, batch).all<SGReadingRow>();
+  return results;
 }
 
 // Fermenting rows only, as the device's own graph history.
@@ -318,11 +342,12 @@ export async function getShare(db: D1Database, token: string): Promise<ShareRow 
      WHERE s.token = ? AND s.revoked_at IS NULL`).bind(token).first<ShareRow>();
 }
 
-// The batch, its log rows and its links.
+// The batch, its log rows, SG readings and links.
 export async function deleteBatch(db: D1Database, povotoId: number, batch: number): Promise<void> {
   await db.batch([
     db.prepare('DELETE FROM logs WHERE povoto_id = ? AND batch = ?').bind(povotoId, batch),
     db.prepare('DELETE FROM shares WHERE povoto_id = ? AND batch = ?').bind(povotoId, batch),
+    db.prepare('DELETE FROM sg_readings WHERE povoto_id = ? AND batch = ?').bind(povotoId, batch),
     db.prepare('DELETE FROM batches WHERE povoto_id = ? AND batch = ?').bind(povotoId, batch),
   ]);
 }

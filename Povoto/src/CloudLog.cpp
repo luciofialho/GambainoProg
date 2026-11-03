@@ -13,6 +13,7 @@
 #include "PovotoCommon.h"
 #include "PovotoData.h"
 #include "PressureControl.h"
+#include "SGReadings.h"
 #include "TemperatureControl.h"
 
 namespace {
@@ -120,6 +121,16 @@ bool buildState(uint32_t epoch, char *out, size_t size) {
   estimateFermentation(currentFermentationInputs(), sg, abv, &addedAbv);
   json.number("ab", beerABV, 2);
   json.number("aa", addedAbv, 2);
+  // SG readings: the adjustment (mol) for the statistics, and the last reading
+  // (time, measured and calculated SG before it): the cloud keeps every one it
+  // sees for the graph correction and points (docs/sg-readings.md).
+  json.number("ma", sgAdjustmentMols(), 3);
+  if (SGReadingsRecord.count) {
+    const SGReadingEntry_t &last = SGReadingsRecord.entries[SGReadingsRecord.count - 1];
+    json.integer("gu", (long)last.epoch);
+    json.number("gm", last.sgMeasured, 4);
+    json.number("gb", last.sgBefore, 4);
+  }
   // Phase 2: versions of the set point and rule snapshots, and whether the
   // Povoto accepts edits; the cloud asks for snapshots when its copy differs.
   char hash[9];

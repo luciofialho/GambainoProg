@@ -50,7 +50,10 @@ Histórico (uma linha JSON, até ~400 bytes):
 | `vol`, `co2`, `tblv` | volume (L; em Off e Manual control é o volume do fermentador, não o da cerveja), g de CO2, TBLV em s (o maior entre o intervalo dos dois últimos vents e o tempo desde o último; vazio antes de dois vents). Firmware antigo mandava `rph` (reliefs por hora), que a nuvem ignora |
 | `ss` | só no log sintético: dia 0 do perfil (epoch local) |
 
-Estado do batch (uma linha JSON, até ~330 bytes; o SideKick aceita até 400):
+Estado do batch (uma linha JSON, até ~370 bytes, ~400 com um nome de 31
+caracteres todos escapados; o SideKick aceita até 399, e um estado maior é
+descartado inteiro: a próxima chave nova pede aumentar o limite do SideKick,
+cuja memória é curta):
 
 | Chave | Conteúdo |
 |---|---|
@@ -63,6 +66,8 @@ Estado do batch (uma linha JSON, até ~330 bytes; o SideKick aceita até 400):
 | `dv` | volume descartado por tarefas Dump (L) |
 | `tm`, `hv` | modo de temperatura (`"chill"`, `"heat"`, `"idle"`; `ChillHeatMode`: a pausa conta como o modo interrompido só enquanto corre o descanso, desde 31/10/2026) e volume do headspace (L), para as estatísticas do dashboard (desde 10/2026; ausentes = firmware anterior) |
 | `av`, `dc`, `ac`, `ab`, `aa` | volume adicionado (L), dumps (`dumpCount`), adições registradas, ABV total e ABV adicionado (%), para as duas páginas de estatísticas (desde 11/2026, migração 0007; ausentes = firmware anterior) |
+| `ma` | ajuste de CO2 das leituras de SG (mol), linha "CO2 adjustment" das estatísticas (desde 11/2026, migração 0008) |
+| `gu`, `gm`, `gb` | última leitura de SG: hora, SG medida e SG calculada antes dela (ausentes sem leitura). A nuvem guarda cada leitura que vê (`sg_readings`) e corrige com elas o SG e o ABV dos gráficos e do CSV como a placa (`docs/sg-readings.md`); duas leituras na mesma janela deixam só a última |
 | `hs`, `hr`, `ae` | fase 2: versões dos snapshots de set points e regras, edições aceitas |
 
 ## Log sintético (modo debug)

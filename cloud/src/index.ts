@@ -182,14 +182,17 @@ app.get('/s/:token/', async c => (await shareFor(c)) ? asset(c, 'graphs.html')
 app.get('/s/:token/data.csv', async c => {
   const share = await shareFor(c);
   if (!share) return c.text('Not found', 404);
-  const rows = await db.graphRows(c.env.DB, share.povoto_id, share.batch);
-  return noStore(c.body(graphCsv(rows), 200, { 'Content-Type': 'text/csv; charset=utf-8' }));
+  const [rows, batch, readings] = await Promise.all([db.graphRows(c.env.DB, share.povoto_id, share.batch),
+    db.getBatch(c.env.DB, share.povoto_id, share.batch), db.sgReadings(c.env.DB, share.povoto_id, share.batch)]);
+  return noStore(c.body(graphCsv(rows, batch?.og ?? null, readings), 200,
+    { 'Content-Type': 'text/csv; charset=utf-8' }));
 });
 app.get('/s/:token/meta.json', async c => {
   const share = await shareFor(c);
   if (!share) return c.json({ og: null, readOnly: true }, 404);
-  const batch = await db.getBatch(c.env.DB, share.povoto_id, share.batch);
-  return noStore(c.json({ og: batch?.og ?? null, readOnly: true }));
+  const [batch, readings] = await Promise.all([db.getBatch(c.env.DB, share.povoto_id, share.batch),
+    db.sgReadings(c.env.DB, share.povoto_id, share.batch)]);
+  return noStore(c.json({ og: batch?.og ?? null, readings: readings.map(r => [r.epoch, r.sg]), readOnly: true }));
 });
 app.get('/s/:token/:file', async c => {
   const file = c.req.param('file');
@@ -437,9 +440,10 @@ app.get('/p/:id/graphs/data.csv', async c => {
   const povoto = await povotoFor(c);
   if (!povoto) return c.text('Not found', 404);
   const batch = await graphBatch(c, povoto.id);
-  const rows = batch ? await db.graphRows(c.env.DB, povoto.id, batch.batch) : [];
+  const [rows, readings] = batch ? await Promise.all([db.graphRows(c.env.DB, povoto.id, batch.batch),
+    db.sgReadings(c.env.DB, povoto.id, batch.batch)]) : [[], []];
   const name = batch ? `povoto-${povoto.id}-batch-${batch.batch}.csv` : 'povoto.csv';
-  return noStore(c.body(graphCsv(rows), 200, {
+  return noStore(c.body(graphCsv(rows, batch?.og ?? null, readings), 200, {
     'Content-Type': 'text/csv; charset=utf-8',
     'Content-Disposition': `attachment; filename="${name}"`,
   }));
@@ -448,8 +452,10 @@ app.get('/p/:id/graphs/meta.json', async c => {
   const povoto = await povotoFor(c);
   if (!povoto) return c.json({ og: null }, 404);
   const [batch, batches] = await Promise.all([graphBatch(c, povoto.id), db.listBatches(c.env.DB, povoto.id)]);
+  const readings = batch ? await db.sgReadings(c.env.DB, povoto.id, batch.batch) : [];
   return noStore(c.json({
     og: batch?.og ?? null,
+    readings: readings.map(r => [r.epoch, r.sg]),
     batch: batch?.batch ?? null,
     batches: batches.map(b => ({ batch: b.batch, label: batchLabel(b) })),
   }));

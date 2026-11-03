@@ -26,11 +26,6 @@ struct GraphHistoryPoint {
   float co2Rate;
   float abv;
   uint32_t flags;
-  // SG readings (docs/sg-readings.md): CountersData.ventFlowPerLiter and
-  // co2AdjustPerLiter at the sample (mol/L), for the corrected SG/ABV lines.
-  // NAN in points from before this field (format PGH1) and synthetic ones.
-  float ventFlowPerLiter;
-  float co2AdjustPerLiter;
 };
 
 // Call only after povotoFilesystemBegin(). A missing or damaged individual record is

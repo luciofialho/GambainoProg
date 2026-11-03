@@ -1,6 +1,6 @@
 // Responses in the same formats as the Povoto's own endpoints, so its
 // /dashboard and /graphs pages run unchanged (Povoto/src/PovotoPages.cpp).
-import type { BatchRow, LogRow } from './db';
+import type { BatchRow, LogRow, SGReadingRow } from './db';
 
 const MODE_OFF = 0;
 const MODE_FERMENTING = 2;
@@ -107,6 +107,7 @@ function batchStats(batch: BatchRow | null) {
     co2Headspace: co2(batch.mol_headspace),
     co2Solution: co2(batch.mol_dissolved),
     co2Vented: co2(batch.mol_ejected),
+    co2Adjust: co2(batch.co2_adjust),
     abvFermentation: fixed(abvFermentation, 2, ''),
     abvAdded: fixed(batch.abv_added, 2, ''),
     abvTotal: fixed(batch.abv_total, 2, ''),
@@ -117,14 +118,39 @@ function csvNumber(value: number | null, decimals: number): string {
   return value === null ? '' : value.toFixed(decimals).replace('.', ',');
 }
 
+// Factor of one SG reading on the drop from the OG; 1 when it cannot be
+// computed. sgReadingFactor() in Povoto/src/SGReadings.cpp: same limits.
+export function sgReadingFactor(og: number | null, measured: number, before: number): number {
+  if (og === null || !Number.isFinite(og)) return 1;
+  const drop = og - before;
+  if (drop < 0.002) return 1;
+  const factor = (og - measured) / drop;
+  return factor >= 0.5 && factor <= 1.5 ? factor : 1;
+}
+
+// SG and ABV corrected by the readings (graphApplySGCorrection on the
+// device): a point up to a reading takes its factor; synthetic points stay.
+export function correctedSgAbv(row: LogRow, og: number | null, readings: SGReadingRow[]): [number | null, number | null] {
+  if (og === null || (row.flags & 4)) return [row.sg, row.abv];
+  let factor = 1;
+  for (const r of readings) {
+    if (row.epoch <= r.epoch) factor *= sgReadingFactor(og, r.sg, r.sg_before);
+  }
+  if (factor === 1) return [row.sg, row.abv];
+  return [row.sg === null ? null : og - (og - row.sg) * factor, row.abv === null ? null : row.abv * factor];
+}
+
 // handleGraphsCSV(): semicolons, decimal commas, blank for missing values.
-export function graphCsv(rows: LogRow[]): string {
+// SG and ABV_percent corrected by the SG readings; the stored values close the row.
+export function graphCsv(rows: LogRow[], og: number | null = null, readings: SGReadingRow[] = []): string {
   const lines = ['epoch_local;datetime_local;SG;TempC;TempSetpointC;PressureBar;' +
-    'PressureSetpointBar;gCO2_L_d;ABV_percent;flags'];
+    'PressureSetpointBar;gCO2_L_d;ABV_percent;flags;SGStored;ABVStored'];
   for (const row of rows) {
-    lines.push([row.epoch, localIso(row.epoch), csvNumber(row.sg, 5), csvNumber(row.temp, 2),
+    const [sg, abv] = correctedSgAbv(row, og, readings);
+    lines.push([row.epoch, localIso(row.epoch), csvNumber(sg, 5), csvNumber(row.temp, 2),
       csvNumber(row.temp_sp, 2), csvNumber(row.press, 3), csvNumber(row.press_sp, 3),
-      csvNumber(row.rate, 3), csvNumber(row.abv, 2), row.flags].join(';'));
+      csvNumber(row.rate, 3), csvNumber(abv, 2), row.flags, csvNumber(row.sg, 5),
+      csvNumber(row.abv, 2)].join(';'));
   }
   return lines.join('\r\n') + '\r\n';
 }

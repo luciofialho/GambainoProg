@@ -113,3 +113,41 @@ test('time between the last vents ("tblv") and the relief count ("rc"; "nx" of o
   assert.equal(old.records[0].tblvSeconds, null);  // it sent reliefs per hour ("rph"), ignored
   assert.equal(old.states[0].reliefs, 57);
 });
+
+test('SG readings: adjustment and last reading in the state line', () => {
+  const [withReading, without] = parseBody(fixture('2026-11-sg-readings.ndjson'), NOW).states;
+  assert.equal(withReading.co2Adjust, 1.234);
+  assert.deepEqual([withReading.readingEpoch, withReading.readingSG, withReading.readingSGBefore],
+    [1790000750, 1.01, 1.008]);
+  assert.deepEqual([without.co2Adjust, without.readingEpoch, without.readingSG], [0, null, null]);
+  const older = parseBody(fixture('2026-11-stats-pages.ndjson'), NOW).states[0];
+  assert.deepEqual([older.co2Adjust, older.readingEpoch], [null, null]);
+});
+
+test('SG readings: graph correction (Povoto/docs/sg-readings.md, "Gráficos")', async () => {
+  const { correctedSgAbv, graphCsv, sgReadingFactor } = await import('../src/format.ts');
+  const og = 1.05;
+  // Example of the analysis: calculated 1.008, measured 1.010 -> 40/42.
+  assert.ok(Math.abs(sgReadingFactor(og, 1.010, 1.008) - 40 / 42) < 1e-12);
+  assert.equal(sgReadingFactor(og, 1.049, 1.0495), 1);  // too early
+  assert.equal(sgReadingFactor(og, 1.040, 1.010), 1);   // factor out of 0.5-1.5
+  assert.equal(sgReadingFactor(null, 1.010, 1.008), 1);
+  const readings = [{ epoch: 2000, sg: 1.030, sg_before: 1.028 }, { epoch: 4000, sg: 1.010, sg_before: 1.008 }];
+  const row = (epoch, sg, flags = 0) => ({ epoch, sg, abv: 2, flags });
+  const f1 = 20 / 22, f2 = 40 / 42;
+  const [sg1, abv1] = correctedSgAbv(row(1000, 1.040), og, readings);   // before both
+  assert.ok(Math.abs(sg1 - (og - 0.010 * f1 * f2)) < 1e-12);
+  assert.ok(Math.abs(abv1 - 2 * f1 * f2) < 1e-12);
+  // Continuity at the first reading: the point stored just before it (the
+  // calculated SG) and the one just after (the measured SG) agree.
+  const before = correctedSgAbv(row(2000, 1.028), og, readings)[0];
+  const after = correctedSgAbv(row(2300, 1.030), og, readings)[0];
+  assert.ok(Math.abs(before - after) < 1e-12);
+  assert.deepEqual(correctedSgAbv(row(5000, 1.009), og, readings), [1.009, 2]);   // after the last
+  assert.deepEqual(correctedSgAbv(row(1000, 1.040, 4), og, readings), [1.040, 2]); // synthetic
+  assert.deepEqual(correctedSgAbv(row(1000, null), og, readings)[0], null);
+  const csv = graphCsv([{ ...row(1000, 1.040), temp: 18, temp_sp: 18, press: 1, press_sp: 1, rate: null }],
+    og, readings).split('\r\n');
+  assert.ok(csv[0].endsWith(';flags;SGStored;ABVStored'));
+  assert.ok(csv[1].endsWith(';0;1,04000;2,00'));
+});

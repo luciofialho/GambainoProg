@@ -54,9 +54,8 @@ uint16_t viewLast = 0;
 uint16_t snapshotBatch = 0;
 char snapshotName[sizeof(BatchData.batchName)] = "";
 float snapshotOG = NAN;
-// SG readings: a new reading or candidate corrects the whole snapshot again.
-uint8_t snapshotReadings = 0;
-float snapshotCandidate = NAN;
+// SG readings: a new reading corrects the whole snapshot again.
+uint32_t snapshotReading = 0;
 uint32_t lastRefreshAt = 0;
 uint32_t lastTouchAt = 0;
 bool touchHeld = false;
@@ -165,6 +164,10 @@ void formatTime(uint32_t epoch, char *out, size_t length) {
            int(hour), int(minute));
 }
 
+uint32_t lastReadingEpoch() {
+  return SGReadingsRecord.count ? SGReadingsRecord.entries[SGReadingsRecord.count - 1].epoch : 0;
+}
+
 void refreshSnapshot(bool resetZoom) {
   const uint16_t previousCount = pointCount;
   const bool wasAtEnd = previousCount && viewLast == previousCount - 1;
@@ -176,8 +179,7 @@ void refreshSnapshot(bool resetZoom) {
   pointCount = snapshot ? graphHistoryCopyPoints(snapshot, GRAPH_HISTORY_CAPACITY) : 0;
   const GraphSGCorrection correction = graphSGCorrection(); // SG and ABV lines (docs/sg-readings.md)
   for (uint16_t i = 0; i < pointCount; ++i) graphApplySGCorrection(snapshot[i], correction);
-  snapshotReadings = SGReadingsRecord.count;
-  snapshotCandidate = CountersData.flowLevelCandidate;
+  snapshotReading = lastReadingEpoch();
   snapshotBatch = BatchData.batchNumber;
   strncpy(snapshotName, BatchData.batchName, sizeof(snapshotName) - 1);
   snapshotName[sizeof(snapshotName) - 1] = '\0';
@@ -730,9 +732,7 @@ void updateGraphScreenIfNeeded() {
   const bool changed = snapshotBatch != BatchData.batchNumber ||
       strncmp(snapshotName, BatchData.batchName, sizeof(snapshotName)) != 0 ||
       ogChanged ||
-      snapshotReadings != SGReadingsRecord.count ||
-      !(snapshotCandidate == CountersData.flowLevelCandidate ||
-        (isnan(snapshotCandidate) && isnan(CountersData.flowLevelCandidate))) ||
+      snapshotReading != lastReadingEpoch() ||
       count != pointCount ||
       (newLast && pointCount && snapshot && newest.epoch != snapshot[pointCount - 1].epoch);
   if (!changed) return;

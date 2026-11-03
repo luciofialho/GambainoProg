@@ -7,10 +7,9 @@ Firmware and LittleFS uploads remain separate operations.
   the mode is Fermenting. No synthetic points are inserted after
   a reboot, clock outage, or power outage.
 - Each point holds local epoch, SG, temperature, temperature setpoint,
-  pressure, pressure setpoint, gCO2/L/d, ABV, rate-quality flags, and the SG
-  readings' vented flow CO2 and CO2 adjustment (mol/L, docs/sg-readings.md;
-  NAN in converted and synthetic points). The SG and ABV lines are corrected
-  by the SG readings when read (CSV, TFT), never in the file. Invalid
+  pressure, pressure setpoint, gCO2/L/d, ABV, and rate-quality flags. The SG
+  and ABV lines are corrected by the SG readings when read (CSV, TFT;
+  docs/sg-readings.md), never in the file. Invalid
   values are `NAN`; the graph API should serialize them as JSON `null`.
   The rate follows Brewfather's `bpm` inclusion criterion exactly: positive,
   finite and outside a pressure/temperature transition. The flags distinguish
@@ -18,18 +17,12 @@ Firmware and LittleFS uploads remain separate operations.
 - PSRAM contains a chronological circular buffer of 5,952 points (62 days at
   96 points/day). A getter copies one point under a mutex. Expired points are
   discarded by epoch on sampling or reading.
-- LittleFS stores fixed 56-byte records (format PGH2) in `/graph-history.bin`. Each record
-  includes a format magic, batch-number key, the 44-byte point, and a checksum. One
+- LittleFS stores fixed 48-byte records in `/graph-history.bin`. Each record
+  includes a format magic, batch-number key, the point, and a checksum. One
   slot is overwritten for each new point once the file reaches 5,952 slots:
-  maximum file size is 333,312 bytes (PSRAM buffer 261,888 bytes). A partly written or corrupt record is
+  maximum file size is 285,696 bytes. A partly written or corrupt record is
   skipped during restore; other records remain available. The file is scanned
-  and sorted into PSRAM when booting. A file of the previous format (PGH1,
-  48-byte records, first record's magic) is converted once at boot: its valid
-  points of the current batch are rewritten in order as PGH2 through the
-  temporary file and backup, without the SG-reading fields. If the conversion
-  fails (LittleFS full: it needs room for both files; watch boards still on the
-  shared legacy filesystem), the old file is removed and its points stay in
-  PSRAM until the next boot.
+  and sorted into PSRAM when booting.
 - Starting a new batch or restoring factory defaults clears the graph file and
   PSRAM buffer. A batch-date/name correction does not clear history. The
   existing LittleFS mount no longer automatically formats on failure, to
@@ -91,8 +84,8 @@ Firmware and LittleFS uploads remain separate operations.
   and quality flags (including synthetic-origin points). These flags are
   metadata, not post-processing: 1 = rate held after reboot, 2 = transition
   (rate blank), 4 = synthetic. Each row is a snapshot, not a 15-minute average.
-  `SG` and `ABV_percent` are the corrected values; `SGStored`, `ABVStored`,
-  `VentFlow_mol_L` and `CO2Adjust_mol_L` close each row (docs/sg-readings.md).
+  `SG` and `ABV_percent` are the corrected values; `SGStored` and `ABVStored`
+  close each row (docs/sg-readings.md).
   CSV export copies the series once to a temporary PSRAM snapshot and streams
   full HTTP chunks from it; it does not lock the live history or call NTP for
   every exported row.

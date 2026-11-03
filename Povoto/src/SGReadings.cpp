@@ -63,33 +63,39 @@ static double co2PerLiterForSG(FermentationInputs in, float sg, float *sgHigh, f
 // by k · e_L(t), the error of the flow model growing with the vented CO2; the
 // two agree at the reading, so the line has no step there. SG and ABV are
 // almost linear in the CO2: one slope, at the current state.
+// Same limits in the cloud (cloud/src/format.ts).
+float sgReadingFactor(float og, float sgMeasured, float sgBefore) {
+  if (!isfinite(og) || !isfinite(sgMeasured) || !isfinite(sgBefore)) return 1.0f;
+  const float before = og - sgBefore;
+  if (before < 0.002f) return 1.0f; // too early: the drop is mostly the error of the reading
+  const float factor = (og - sgMeasured) / before;
+  return factor >= 0.5f && factor <= 1.5f ? factor : 1.0f;
+}
+
 GraphSGCorrection graphSGCorrection() {
   GraphSGCorrection c = {};
-  if (SGReadingsRecord.count == 0 || !isValidFlowLevelFactor(CountersData.flowLevelCandidate)) return c;
-  const SGReadingEntry_t &last = SGReadingsRecord.entries[SGReadingsRecord.count - 1];
-  if (!(last.flowLevelFactor > 0.0f) || last.epoch == 0) return c;
-  FermentationInputs in = currentFermentationInputs();
-  const double h = 0.01; // mol/L
-  const double p = fmax(in.co2MolsProducedPerLiter, h);
-  float sgLow, abvLow, sgHigh, abvHigh;
-  in.co2MolsProducedPerLiter = p - h;
-  estimateFermentation(in, sgLow, abvLow);
-  in.co2MolsProducedPerLiter = p + h;
-  estimateFermentation(in, sgHigh, abvHigh);
-  c.sgPerMol = float((sgHigh - sgLow) / (2.0 * h));
-  c.abvPerMol = float((abvHigh - abvLow) / (2.0 * h));
-  c.scale = CountersData.flowLevelCandidate / last.flowLevelFactor - 1.0f;
-  c.untilEpoch = last.epoch;
-  c.active = isfinite(c.sgPerMol) && isfinite(c.abvPerMol);
+  c.og = BatchData.batchOG;
+  if (!isfinite(c.og) || c.og <= 0.0f) return c;
+  for (uint8_t i = 0; i < SGReadingsRecord.count && i < SG_READINGS_MAX; ++i) {
+    const SGReadingEntry_t &entry = SGReadingsRecord.entries[i];
+    c.epoch[c.count] = entry.epoch;
+    c.factor[c.count] = sgReadingFactor(c.og, entry.sgMeasured, entry.sgBefore);
+    ++c.count;
+  }
   return c;
 }
 
+// Each reading rescales the points stored up to it: the points before the
+// first of two readings take both factors, so the line has no step.
 void graphApplySGCorrection(GraphHistoryPoint &point, const GraphSGCorrection &c) {
-  if (!c.active || point.epoch > c.untilEpoch || !isfinite(point.ventFlowPerLiter) ||
-      !isfinite(point.co2AdjustPerLiter)) return;
-  const float delta = c.scale * point.ventFlowPerLiter - point.co2AdjustPerLiter;
-  if (isfinite(point.sg)) point.sg += c.sgPerMol * delta;
-  if (isfinite(point.abv)) point.abv = fmaxf(0.0f, point.abv + c.abvPerMol * delta);
+  if (point.flags & GRAPH_SYNTHETIC) return;
+  float factor = 1.0f;
+  for (uint8_t i = 0; i < c.count; ++i) {
+    if (point.epoch <= c.epoch[i]) factor *= c.factor[i];
+  }
+  if (factor == 1.0f) return;
+  if (isfinite(point.sg)) point.sg = c.og - (c.og - point.sg) * factor;
+  if (isfinite(point.abv)) point.abv *= factor;
 }
 
 // ===== Registration (loop) =====

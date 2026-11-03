@@ -235,10 +235,10 @@ void handleGraphsCSV(AsyncWebServerRequest *request) {
             cursor->position = 0;
             if (!cursor->headerSent) {
               // SG and ABV_percent are corrected by the SG readings; the stored
-              // values and their inputs follow (docs/sg-readings.md).
+              // values follow (docs/sg-readings.md).
               const char *header = "epoch_local;datetime_local;SG;TempC;TempSetpointC;"
                                    "PressureBar;PressureSetpointBar;gCO2_L_d;ABV_percent;flags;"
-                                   "SGStored;ABVStored;VentFlow_mol_L;CO2Adjust_mol_L\r\n";
+                                   "SGStored;ABVStored\r\n";
               cursor->used = strlen(header);
               memcpy(cursor->line, header, cursor->used + 1);
               cursor->headerSent = true;
@@ -254,11 +254,9 @@ void handleGraphsCSV(AsyncWebServerRequest *request) {
               GraphHistoryPoint point = stored;
               graphApplySGCorrection(point, cursor->correction);
               char date[24], sg[20], temp[20], tempSp[20], press[20], pressSp[20], rate[20], abv[20];
-              char sgStored[20], abvStored[20], vent[20], adjust[20];
+              char sgStored[20], abvStored[20];
               graphCsvFloat(sgStored, sizeof(sgStored), stored.sg, 5);
               graphCsvFloat(abvStored, sizeof(abvStored), stored.abv, 2);
-              graphCsvFloat(vent, sizeof(vent), stored.ventFlowPerLiter, 5);
-              graphCsvFloat(adjust, sizeof(adjust), stored.co2AdjustPerLiter, 5);
               formatLocalEpochISO(point.epoch, date, sizeof(date));
               graphCsvFloat(sg, sizeof(sg), point.sg, 5);
               graphCsvFloat(temp, sizeof(temp), point.temperature, 2);
@@ -268,10 +266,10 @@ void handleGraphsCSV(AsyncWebServerRequest *request) {
               graphCsvFloat(rate, sizeof(rate), point.co2Rate, 3);
               graphCsvFloat(abv, sizeof(abv), point.abv, 2);
               const int length = snprintf(cursor->line, sizeof(cursor->line),
-                  "%lu;%s;%s;%s;%s;%s;%s;%s;%s;%lu;%s;%s;%s;%s\r\n",
+                  "%lu;%s;%s;%s;%s;%s;%s;%s;%s;%lu;%s;%s\r\n",
                   static_cast<unsigned long>(point.epoch), date, sg, temp, tempSp,
                   press, pressSp, rate, abv, static_cast<unsigned long>(point.flags),
-                  sgStored, abvStored, vent, adjust);
+                  sgStored, abvStored);
               cursor->used = length > 0 && static_cast<size_t>(length) < sizeof(cursor->line)
                   ? static_cast<size_t>(length) : 0;
               if (!cursor->used) continue;
@@ -2502,7 +2500,6 @@ void handleCountersDataUpdate(AsyncWebServerRequest *request) {
   }
   if (postedCounterChanged(request, "co2AdjustPerLiter", CountersData.co2AdjustPerLiter, 0.000001, value)) {
     CountersData.co2AdjustPerLiter = value;
-    CountersData.flowLevelCandidate = NAN; // no longer the readings': the graphs stop correcting
     calculateFermentationState();
   }
   if (postedCounterChanged(request, "headSpaceVolume", CountersData.headSpaceVolume, 0.01, value)) {
