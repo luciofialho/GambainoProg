@@ -3,6 +3,10 @@
 Código: `src/SensorZero.cpp`; página Calibration, aba **Pressure**, seção "Sensor zero".
 Procedimento de operação: `docs/manual-calibracao-manutencao.md`, P1.
 
+O zero de calibração vem do ensaio de deriva (`docs/zero-drift.md`), que dá o zero e a inclinação juntos ("Use
+test zero and slope"). Esta rotina de 5 min é a **reancoragem rápida** do zero quando a inclinação já existe: ela
+leva o zero gravado à temperatura do momento pela compensação e grava a diferença que sobra.
+
 ## Por que pela corrente
 
 `convertCurrentToPressure()` corta em 0 qualquer corrente abaixo de
@@ -88,7 +92,8 @@ O ganho não é compensado.
 - O alarme do sensor (faixa de corrente) usa a reta gravada: a margem de 1,5 mA cobre a deriva.
 - "Use test slope" só aparece com o ensaio parado, faixa de temperatura ≥ 2 °C, R² ≥ 0,8 e |inclinação| ≥ 3
   erros-padrão. O erro-padrão supõe resíduos independentes, e as amostras de 1 min são correlacionadas: a
-  faixa e o R² são os critérios que pesam.
+  faixa e o R² são os critérios que pesam. "Use test zero and slope" grava também o zero (desvio dos resíduos
+  ≤ 2 mbar; evento `zero-from-drift-test`; `docs/zero-drift.md`).
 - Mudanças digitadas entram nos eventos (`drift-compensation-edited`).
 
 ## Casas decimais

@@ -1263,7 +1263,8 @@ static String pressureSensorSectionHtml(float pageCurrentReading, bool usingAver
           "<p style='text-align:center;color:#666;margin-top:0'>Requirements of the routines: mode OFF, no task. "
           "Do not press Save before analysing the data (docs/manual-calibracao-manutencao.md). "
           "Vent diagnostics: <a href='/ventstatus'>/ventstatus</a>.</p><hr>";
-  html += "<h3>Sensor zero</h3><ul>"
+  html += "<h3>Sensor zero (quick)</h3><ul>"
+    "<li>Quick re-anchoring of the zero, after a zero drift test (below), which gives the slope.</li>"
     "<li>Keep the board on for at least 30 min (the transmitter and the INA226 warm up).</li>"
     "<li>Open the fermenter to the atmosphere (ideally one opening at the top and one at the bottom) and wait a few minutes.</li>"
     "<li>The routine takes 5 min and opens no valve.</li>"
@@ -1573,19 +1574,6 @@ static String holdTestSectionHtml() {
   return html;
 }
 
-// The test slope can be the compensation: conservative limits (docs/pressure-sensor-zero.md).
-static bool driftSlopeUsable(const ZeroDriftResult &r, const char *&why) {
-  const ZeroDriftFit &f = r.byAmbient;
-  why = nullptr;
-  if (r.running) why = "the test is running";
-  else if (!f.valid) why = "no fit";
-  else if (!(f.tMax - f.tMin >= 2.0f)) why = "temperature range below 2 &deg;C";
-  else if (!(f.r2 >= 0.8f)) why = "R&sup2; below 0.8";
-  else if (!(fabsf(f.slope) >= 3.0f * f.slopeError)) why = "slope within 3 standard errors of zero";
-  else if (!isValidPressureDriftSlope(f.slope)) why = "slope out of range";
-  return !why;
-}
-
 // Last section of the Pressure tab: the compensation and the zero drift test (docs/zero-drift.md).
 static String driftCompensationSectionHtml() {
   const ZeroDriftResult r = getZeroDriftResult();
@@ -1594,7 +1582,7 @@ static String driftCompensationSectionHtml() {
     "Zero drift (mbar/&deg;C, 0 = off):</label><div class='input-row'><input type='number' id='pressureDriftSlope' "
     "name='pressureDriftSlope' form='calForm' value='" + String(FMTData.pressureDriftSlope, 2) + "' step='0.01'>";
   const char *why = nullptr;
-  if (driftSlopeUsable(r, why))
+  if (zeroDriftSlopeUsable(r, why))
     html += "<button type='button' class='btn-use' onclick=\"document.getElementById('pressureDriftSlope').value='" +
       String(r.byAmbient.slope, 2) + "'\">Use test slope</button>";
   html += "</div></div>";
@@ -1613,8 +1601,9 @@ static String driftCompensationSectionHtml() {
 
   html += "<h3>Zero drift test</h3><ul>"
     "<li>With the fermenter open to the atmosphere the real pressure is zero: the change of the reading is the sensor.</li>"
-    "<li>Open the fermenter (mode OFF) and press Start. It logs once a minute until Stop, and fits the reading, without "
-    "the compensation, against the ambient temperature.</li></ul>";
+    "<li>Open the fermenter (mode OFF) and press Start. It logs once a minute until Stop (at least 1 day, 2 &deg;C of "
+    "ambient range), and fits the current against the ambient temperature, after the first 30 min.</li>"
+    "<li>It gives the slope and the zero: \"Use test zero and slope\" saves both.</li></ul>";
   if (zeroDriftActive()) {
     html += "<form action='/calibration/zerodrift/stop' method='POST'><button>Stop</button></form>";
   } else {
@@ -1633,11 +1622,25 @@ static String driftCompensationSectionHtml() {
     num(r.ambientMin, 2) + " to " + num(r.ambientMax, 2) + "); current " + num(r.current, 4) + " mA, reading " +
     num(r.pressure, 1) + " mbar (not clipped).</p>";
   if (!f.valid) return html + "<p>The fit needs 10 samples and a 0.5 &deg;C span.</p>";
-  html += "<table class='grid'><tr><th>n</th><th>range &deg;C</th><th>mbar/&deg;C</th><th>&plusmn;</th><th>zero at &deg;C</th>"
-    "<th>R&sup2;</th><th>sd mbar</th><th>over range mbar</th></tr><tr><td>" + String(f.samples) + "</td><td>" +
-    num(f.tMin, 1) + " to " + num(f.tMax, 1) + "</td><td>" + num(f.slope, 2) + "</td><td>" + num(f.slopeError, 2) +
-    "</td><td>" + num(f.zeroTemp, 1) + "</td><td>" + num(f.r2, 3) + "</td><td>" + num(f.residual, 2) + "</td><td>" +
-    num(f.spread, 1) + "</td></tr></table>";
+  html += "<table class='grid'><tr><th>n</th><th>range &deg;C</th><th>mbar/&deg;C</th><th>&plusmn;</th>"
+    "<th>R&sup2;</th><th>sd mbar</th><th>over range mbar</th><th>residuals mbar/day</th></tr><tr><td>" + String(f.samples) +
+    "</td><td>" + num(f.tMin, 1) + " to " + num(f.tMax, 1) + "</td><td>" + num(f.slope, 2) + "</td><td>" + num(f.slopeError, 2) +
+    "</td><td>" + num(f.r2, 3) + "</td><td>" + num(f.residual, 2) + "</td><td>" + num(f.spread, 1) + "</td><td>" +
+    num(f.residualPerDay, 2) + "</td></tr></table>";
+  const auto sign = [](float v) { return v >= 0.0f ? "+" : ""; };
+  html += "<p>" + String(f.samples) + " samples after the first 30 min. Zero: " + num(f.meanCurrent, 4) + " mA at " +
+    num(f.meanCelsius, 2) + " &deg;C; stored zero at that temperature (test slope): difference " + sign(r.zeroDifference) +
+    num(r.zeroDifference, 4) + " mA = " + sign(r.zeroDifferenceMbar) + num(r.zeroDifferenceMbar, 2) + " mbar.</p>";
+  if (r.zeroSaved) {
+    html += "<p>Zero and slope saved.</p>";
+  } else if (zeroDriftZeroUsable(r, why)) {
+    html += "<form action='/calibration/zerodrift/save' method='POST' onsubmit=\"return confirm('Save the test zero (" +
+      num(f.meanCurrent, 4) + " mA at " + num(f.meanCelsius, 2) + " C) and slope (" + num(f.slope, 2) +
+      " mbar/C)? Point B moves by " + sign(r.zeroDifference) + num(r.zeroDifference, 4) +
+      " mA.')\"><button>Use test zero and slope</button></form>";
+  } else {
+    html += "<p>Test zero not usable: " + String(why) + ".</p>";
+  }
   return html;
 }
 
@@ -1784,6 +1787,15 @@ void handleZeroDriftStart(AsyncWebServerRequest *request) {
 
 void handleZeroDriftStop(AsyncWebServerRequest *request) {
   stopZeroDrift();
+  request->redirect(CAL_TAB_PRESSURE);
+}
+
+void handleZeroDriftSave(AsyncWebServerRequest *request) {
+  char reason[100];
+  if (!saveZeroDriftZeroAndSlope(reason, sizeof(reason))) {
+    sendCalibrationMessage(request, "Zero and slope not saved", reason, CAL_TAB_PRESSURE);
+    return;
+  }
   request->redirect(CAL_TAB_PRESSURE);
 }
 

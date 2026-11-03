@@ -343,6 +343,7 @@ void setup() {
   server.on("/calibration/holdtest.csv", HTTP_GET, handleHoldTestCSV);
   server.on("/calibration/zerodrift/start", HTTP_POST, handleZeroDriftStart);
   server.on("/calibration/zerodrift/stop", HTTP_POST, handleZeroDriftStop);
+  server.on("/calibration/zerodrift/save", HTTP_POST, handleZeroDriftSave);
   server.on("/calibration/zerodrift.csv", HTTP_GET, handleZeroDriftCSV);
   server.on("/calibration/feedback/exponent", HTTP_POST, handleFeedbackUseExponent);
   server.on("/calibration/feedback/nucleation", HTTP_POST, handleFeedbackUseNucleation);

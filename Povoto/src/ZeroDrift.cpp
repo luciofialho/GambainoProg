@@ -21,6 +21,12 @@ unsigned long int NTPEpoch(); // IOTK_NTP (not #included: see AtmosphericPressur
 static constexpr uint16_t DRIFT_MAX_SAMPLES = 10080;      // 7 days at one sample per minute
 static constexpr uint16_t DRIFT_MIN_FIT_SAMPLES = 10;
 static constexpr float DRIFT_MIN_SPAN = 0.5f;             // C of temperature span for a fit
+static constexpr uint32_t DRIFT_WARMUP_SECONDS = 1800;    // first samples left out of the fit (the board warms up)
+// To offer the slope (and the zero) as the compensation: conservative limits.
+static constexpr float DRIFT_USE_MIN_SPAN = 2.0f;         // C
+static constexpr float DRIFT_USE_MIN_R2 = 0.8f;
+static constexpr float DRIFT_USE_MIN_SLOPE_ERRORS = 3.0f; // |slope| in standard errors
+static constexpr float DRIFT_ZERO_MAX_RESIDUAL_MBAR = 2.0f;
 static unsigned long sampleMs() { return debugging ? 5000UL : 60000UL; }
 
 struct DriftSample {
@@ -41,6 +47,7 @@ static float lineP0 = NAN, lineB = NAN, lineBBar = NAN; // the pressure line whe
 static portMUX_TYPE driftLock = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool stopRequested = false;
 static char statusText[120] = "Not run";
+static bool zeroSaved = false; // this run's zero and slope were saved
 
 bool zeroDriftActive() { return running; }
 bool zeroDriftHasData() { return sampleCount > 0; }
@@ -57,42 +64,71 @@ static float gasCelsius() {
 // The stored line without the drift compensation: the test measures the drift itself.
 static float readingMbar(float current) { return 1000.0f * convertCurrentToPressureAt(current, NAN); }
 
-// Least squares of the reading (mbar) against the ambient temperature (C), over the samples that have it.
+// mbar per mA at the gain of the stored line (NAN when the line is not valid).
+static float mbarPerMilliamp() {
+  const float span = FMTData.pressure1Current - FMTData.pressure0Current;
+  return span > 0.0f && FMTData.pressure1Bar > 0.0f ? 1000.0f * FMTData.pressure1Bar / span : NAN;
+}
+
+static bool inFit(const DriftSample &s) { return s.seconds > DRIFT_WARMUP_SECONDS && isfinite(s.ta) && s.current > 0.0f; }
+
+// Least squares of the current (mA) against the ambient temperature (C), over the samples after the warm-up
+// that have it. In the current domain the fit does not depend on the stored line; only the mbar values do.
 static ZeroDriftFit fit(uint16_t count) {
   ZeroDriftFit r = {};
-  double n = 0, sx = 0, sy = 0;
+  double n = 0, sx = 0, sy = 0, sTime = 0;
   float lo = NAN, hi = NAN;
   for (uint16_t i = 0; i < count; ++i) {
-    const float t = samples[i].ta;
-    if (!isfinite(t) || !(samples[i].current > 0.0f)) continue;
-    n += 1; sx += t; sy += readingMbar(samples[i].current);
-    lo = isfinite(lo) ? min(lo, t) : t;
-    hi = isfinite(hi) ? max(hi, t) : t;
+    const DriftSample &s = samples[i];
+    if (!inFit(s)) continue;
+    n += 1; sx += s.ta; sy += s.current; sTime += s.seconds;
+    lo = isfinite(lo) ? min(lo, s.ta) : s.ta;
+    hi = isfinite(hi) ? max(hi, s.ta) : s.ta;
   }
   r.samples = (uint16_t)n;
   r.tMin = lo;
   r.tMax = hi;
-  if (n < DRIFT_MIN_FIT_SAMPLES || !(hi - lo >= DRIFT_MIN_SPAN)) return r;
-  const double mx = sx / n, my = sy / n;
+  const float mbar = mbarPerMilliamp();
+  if (n < DRIFT_MIN_FIT_SAMPLES || !(hi - lo >= DRIFT_MIN_SPAN) || !isfinite(mbar)) return r;
+  const double mx = sx / n, my = sy / n, mTime = sTime / n;
   double sxx = 0, sxy = 0, syy = 0;
   for (uint16_t i = 0; i < count; ++i) {
-    const float t = samples[i].ta;
-    if (!isfinite(t) || !(samples[i].current > 0.0f)) continue;
-    const double dx = t - mx, dy = readingMbar(samples[i].current) - my;
+    if (!inFit(samples[i])) continue;
+    const double dx = samples[i].ta - mx, dy = samples[i].current - my;
     sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
   }
   if (!(sxx > 0.0)) return r;
-  const double b = sxy / sxx, a = my - b * mx;
+  const double b = sxy / sxx;
+  // The residuals against the time (days).
+  double stt = 0, str = 0;
+  for (uint16_t i = 0; i < count; ++i) {
+    const DriftSample &s = samples[i];
+    if (!inFit(s)) continue;
+    const double dt = (s.seconds - mTime) / 86400.0, residual = s.current - my - b * (s.ta - mx);
+    stt += dt * dt; str += dt * residual;
+  }
   const double rss = max(0.0, syy - b * sxy);
   const double sd = sqrt(rss / (n - 2.0));
   r.valid = true;
-  r.slope = float(b);
-  r.slopeError = float(sd / sqrt(sxx));
-  r.zeroTemp = fabs(b) > 1e-6 ? float(-a / b) : NAN;
+  r.slopeMilliamp = float(b);
+  r.slope = float(b * mbar);
+  r.slopeError = float(sd / sqrt(sxx) * mbar);
+  r.meanCurrent = float(my);
+  r.meanCelsius = float(mx);
   r.r2 = syy > 0.0 ? float(sxy * sxy / (sxx * syy)) : 0.0f;
-  r.residual = float(sd);
-  r.spread = float(b * (hi - lo));
+  r.residual = float(sd * mbar);
+  r.residualPerDay = stt > 0.0 ? float(str / stt * mbar) : NAN;
+  r.spread = float(b * mbar * (hi - lo));
   return r;
+}
+
+// The stored zero taken to the mean temperature of the test with the TEST slope (mA/C), not the stored one:
+// after saving, points A and B are both moved by the new slope, so the additive offset that the test sees at
+// its mean temperature is the one left against the old point A moved by that same slope.
+static float zeroDifference(const ZeroDriftFit &f) {
+  const float oldAtMean = FMTData.pressure0Current +
+      (isfinite(FMTData.pressure0Celsius) ? f.slopeMilliamp * (f.meanCelsius - FMTData.pressure0Celsius) : 0.0f);
+  return f.meanCurrent - oldAtMean;
 }
 
 ZeroDriftResult getZeroDriftResult() {
@@ -121,7 +157,78 @@ ZeroDriftResult getZeroDriftResult() {
   r.current = last.current;
   r.pressure = readingMbar(last.current);
   r.byAmbient = fit(count);
+  r.zeroDifference = r.zeroDifferenceMbar = NAN;
+  if (r.byAmbient.valid) {
+    r.zeroDifference = zeroDifference(r.byAmbient);
+    r.zeroDifferenceMbar = r.zeroDifference * mbarPerMilliamp();
+  }
+  r.zeroSaved = zeroSaved;
   return r;
+}
+
+bool zeroDriftSlopeUsable(const ZeroDriftResult &r, const char *&why) {
+  const ZeroDriftFit &f = r.byAmbient;
+  why = nullptr;
+  if (r.running) why = "the test is running";
+  else if (!f.valid) why = "no fit";
+  else if (!(f.tMax - f.tMin >= DRIFT_USE_MIN_SPAN)) why = "temperature range below 2 &deg;C";
+  else if (!(f.r2 >= DRIFT_USE_MIN_R2)) why = "R&sup2; below 0.8";
+  else if (!(fabsf(f.slope) >= DRIFT_USE_MIN_SLOPE_ERRORS * f.slopeError)) why = "slope within 3 standard errors of zero";
+  else if (!isValidPressureDriftSlope(f.slope)) why = "slope out of range";
+  return !why;
+}
+
+bool zeroDriftZeroUsable(const ZeroDriftResult &r, const char *&why) {
+  if (!zeroDriftSlopeUsable(r, why)) return false;
+  if (r.zeroSaved) why = "already saved";
+  else if (!(r.byAmbient.residual <= DRIFT_ZERO_MAX_RESIDUAL_MBAR)) why = "residual sd above 2 mbar";
+  return !why;
+}
+
+bool saveZeroDriftZeroAndSlope(char *reason, size_t reasonSize) {
+  const char *blocked = nullptr;
+  if (SetPointData.mode != MODE_OFF) blocked = "Mode must be OFF";
+  else if (taskWindowType != 0 || calibrationRoutineActive() || inTheMiddleOfRelief()) blocked = "Process in progress";
+  const ZeroDriftResult r = getZeroDriftResult();
+  const char *why = nullptr;
+  if (!blocked && !zeroDriftZeroUsable(r, why)) blocked = why;
+  const ZeroDriftFit &f = r.byAmbient;
+  // An offset of the transmitter or of the shunt is additive: point B moves by the same difference and the
+  // gain is kept; its temperature does not change. Point A becomes the mean current at the mean temperature.
+  const float shift = r.zeroDifference;
+  const float newB = FMTData.pressure1Current + shift;
+  // mbar/C at the span that is stored: pressureThermalShiftMilliamp scales the slope by it, so the zero then
+  // moves by the measured mA/C (the span changes by shift - (mean - old A), a fraction of a percent).
+  const float newSpan = newB - f.meanCurrent;
+  const float newSlope = newSpan > 0.0f ? f.slopeMilliamp * 1000.0f * FMTData.pressure1Bar / newSpan : NAN;
+  if (!blocked && !isValidPressureDriftSlope(newSlope)) blocked = "slope out of range";
+  if (blocked) {
+    snprintf(reason, reasonSize, "%s", blocked);
+    return false;
+  }
+  const float oldA = FMTData.pressure0Current, oldACelsius = FMTData.pressure0Celsius;
+  const float oldB = FMTData.pressure1Current, oldSlope = FMTData.pressureDriftSlope;
+  FMTData.pressure0Current = f.meanCurrent;
+  FMTData.pressure0Celsius = f.meanCelsius;
+  FMTData.pressure1Current = newB;
+  FMTData.pressureDriftSlope = newSlope;
+  if (!writeFMTDataToNIV()) {
+    FMTData.pressure0Current = oldA;
+    FMTData.pressure0Celsius = oldACelsius;
+    FMTData.pressure1Current = oldB;
+    FMTData.pressureDriftSlope = oldSlope;
+    snprintf(reason, reasonSize, "Could not save to NVS");
+    return false;
+  }
+  zeroSaved = true;
+  char details[260];
+  snprintf(details, sizeof(details),
+           "zero %.4f mA at %.2f C (was %.4f mA at %.2f C); slope %.2f mbar/C (was %.2f); shift %+.4f mA (%+.2f mbar); "
+           "%u samples, %.1f to %.1f C, sd %.2f mbar",
+           f.meanCurrent, f.meanCelsius, oldA, oldACelsius, newSlope, oldSlope, shift, r.zeroDifferenceMbar, f.samples,
+           f.tMin, f.tMax, f.residual);
+  calibrationEventAppend("zero-from-drift-test", details);
+  return true;
 }
 
 String zeroDriftStatusText() {
@@ -160,8 +267,8 @@ static void finish(const char *outcome) {
     int n = snprintf(details, sizeof(details), "%lu min, %u samples", (unsigned long)(r.elapsedSeconds / 60UL), r.samples);
     auto add = [&](const char *name, const ZeroDriftFit &f) {
       if (n > 0 && n < (int)sizeof(details) && f.valid)
-        n += snprintf(details + n, sizeof(details) - n, "; %s %.1f to %.1f C: %.2f +-%.2f mbar/C, zero at %.1f C, sd %.2f mbar", name, f.tMin,
-                      f.tMax, f.slope, f.slopeError, f.zeroTemp, f.residual);
+        n += snprintf(details + n, sizeof(details) - n, "; %s %.1f to %.1f C: %.2f +-%.2f mbar/C, mean %.4f mA at %.2f C, sd %.2f mbar",
+                      name, f.tMin, f.tMax, f.slope, f.slopeError, f.meanCurrent, f.meanCelsius, f.residual);
     };
     add("ambient", r.byAmbient);
     if (strcmp(outcome, "Completed") && n > 0 && n < (int)sizeof(details)) snprintf(details + n, sizeof(details) - n, " (%s)", outcome);
@@ -196,6 +303,7 @@ bool startZeroDrift(char *reason, size_t reasonSize) {
   lineP0 = FMTData.pressure0Current;
   lineB = FMTData.pressure1Current;
   lineBBar = FMTData.pressure1Bar;
+  zeroSaved = false;
   intervalIndex = 0;
   accI = accTa = accTg = 0;
   accN = accA = accG = 0;
@@ -299,7 +407,7 @@ void handleZeroDriftCSV(AsyncWebServerRequest *request) {
               if (isfinite(s.tg)) snprintf(tg, sizeof(tg), "%.2f", s.tg);
               cursor->used = snprintf(cursor->line, sizeof(cursor->line), "%s;%lu;%s;%s;%.4f;%.4f;%.4f;%.6f;%.4f;%.4f;%.4f;%s\n", when,
                                       (unsigned long)s.seconds, ta, tg, s.current, s.currentMin, s.currentMax,
-                                      convertCurrentToPressureAt(s.current, NAN), p0, pb, pbBar, BUILD_ID);
+                                      pb - p0 > 0.000001f ? (s.current - p0) / (pb - p0) * pbBar : 0.0f, p0, pb, pbBar, BUILD_ID);
               for (size_t i = 0; i < cursor->used; ++i)
                 if (cursor->line[i] == '.') cursor->line[i] = ','; // decimal comma, as the other calibration files
             } else {

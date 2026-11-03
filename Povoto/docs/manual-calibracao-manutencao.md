@@ -51,7 +51,7 @@ Regras gerais:
 
 ```mermaid
 flowchart TD
-    A([Instalação nova, placa trocada<br/>ou fermentador novo]) --> B[P1 Zero do sensor de pressão]
+    A([Instalação nova, placa trocada<br/>ou fermentador novo]) --> B[P1 Ensaio de deriva<br/>zero e inclinação do sensor]
     B --> B2[P1b Ponto B do sensor<br/>manômetro digital de referência]
     B2 --> C[P2 Intercalibração dos Dallas<br/>fermentador × ambiente × headspace]
     C --> D[P3 Fonte da Patm<br/>SideKick / altitude]
@@ -116,24 +116,38 @@ perdas ficarem sempre < 1%.
 Quando: instalação, troca de sensor ou placa, antes de P4b e de P5.
 
 Não confie na pressão do status para isso: o firmware corta em 0 qualquer
-leitura abaixo do zero gravado, e um zero deslocado para baixo fica escondido. A
-rotina usa a corrente bruta do sensor.
+leitura abaixo do zero gravado, e um zero deslocado para baixo fica escondido. As
+rotinas usam a corrente bruta do sensor.
+
+Ordem: ensaio de deriva (dá o zero e a inclinação) → "Use test zero and slope" → ponto B (P1b). O zero
+curto (5 min) serve depois, quando a inclinação já existe.
+
+**Ensaio de deriva (instalação, troca de sensor ou placa)** — `docs/zero-drift.md`:
 
 1. Modo OFF, fermentador sem lote.
 2. Abra o fermentador para a atmosfera com bastante circulação: de preferência
-   uma abertura em cima e outra embaixo (sem gradiente de pressão). Espere
-   alguns minutos.
-3. Calibration → marque que o fermentador está aberto e aperte "Run sensor zero test:". A
-   rotina mede a corrente por 5 min (ela não abre válvula nenhuma, e o tempo não é ajustável). A placa deve estar
-   ligada há pelo menos 30 min (a página lembra; o firmware não impede a gravação).
-4. Se aparecer "Unstable reading", a corrente variou demais durante a medição:
+   uma abertura em cima e outra embaixo (sem gradiente de pressão).
+3. Calibration → aba Pressure → "Zero drift test": marque que o fermentador está aberto e aperte Start.
+4. Deixe rodar pelo menos 1 dia, até a faixa de temperatura ambiente passar de 2 °C; Stop. Os primeiros
+   30 min ficam fora do ajuste. Não reinicie a placa antes de baixar o CSV e gravar.
+5. Confira na página: inclinação, R², desvio dos resíduos, o zero (`Ī` a `T̄`) e a diferença para o zero
+   gravado. Se o resultado servir, "Use test zero and slope" grava o zero e a inclinação juntos (o ponto B
+   se desloca pela mesma diferença, sem mudar o ganho). Se não, a página diz o motivo (faixa, R², desvio).
+6. Ganho: a conversão é a reta pelos pontos A e B; o ponto B se mede em seguida, em P1b.
+
+**Zero curto (reancoragem, com a inclinação já gravada):**
+
+1. Modo OFF, fermentador sem lote, aberto como acima; espere alguns minutos.
+2. Calibration → "Sensor zero (quick)": marque que o fermentador está aberto e aperte "Run sensor zero
+   test". A rotina mede a corrente por 5 min (não abre válvula nenhuma, o tempo não é ajustável). A placa
+   deve estar ligada há pelo menos 30 min (a página lembra; o firmware não impede a gravação).
+3. Se aparecer "Unstable reading", a corrente variou demais durante a medição:
    confira as aberturas, se não há gás saindo da cerveja ou do compressor, e
    repita. O botão de gravar não aparece nesse caso.
-5. Resultado: diferença entre a corrente medida e o zero gravado, em mA e em
-   mbar (sem corte). Dentro de ±2 mbar: não precisa gravar.
-6. Fora disso: "Save zero" (desloca os dois pontos da calibração pela mesma
+4. Resultado: diferença entre a corrente medida e o zero gravado levado à temperatura do momento, em mA e
+   em mbar (sem corte). Dentro de ±2 mbar: não precisa gravar.
+5. Fora disso: "Save zero" (desloca os dois pontos da calibração pela mesma
    diferença, sem mudar o ganho). Repita para conferir.
-7. Ganho: a conversão é a reta pelos pontos A e B; o ponto B se mede em P1b.
 
 ### P1b. Ponto B do sensor de pressão
 
@@ -373,7 +387,8 @@ Uma linha por evento. Guarde junto com os CSV.
 
 | Procedimento | Quando |
 |---|---|
-| P1 Zero | instalação; troca de sensor/placa; antes de P4b e P5 de calibração; se a pressão em repouso não for 0 |
+| P1 Ensaio de deriva (zero e inclinação) | instalação; troca de sensor/placa |
+| P1 Zero curto | antes de P4b e P5 de calibração; se a pressão em repouso não for 0 (com a inclinação já gravada) |
 | P1b Ponto B | instalação; troca de sensor/placa (depois do zero); se divergir do manômetro digital |
 | P2 Dallas | instalação; troca de sensor; anual |
 | P3 Patm | instalação; troca de placa ou de SideKick |
@@ -441,7 +456,7 @@ que define o valor.
 
 | Parâmetro | O que representa | Origem |
 |---|---|---|
-| Ponto A: pressão 0 bar, corrente (mA) | Corrente do transmissor com o fermentador aberto à atmosfera (pressão manométrica zero) | Rotina Sensor zero, 5 min, botão "Save zero" (P1); ou "Use actual" |
+| Ponto A: pressão 0 bar, corrente (mA) | Corrente do transmissor com o fermentador aberto à atmosfera (pressão manométrica zero) | Ensaio de deriva, botão "Use test zero and slope" (P1); reancoragem pela rotina Sensor zero, 5 min, botão "Save zero"; ou "Use actual" |
 | Ponto B: pressão (bar) | Pressão de referência em que se mediu a corrente do ponto B | Manômetro digital de referência, digitada na rotina "Point B reading" (P1b) |
 | Ponto B: corrente (mA) | Corrente média do transmissor nessa pressão | Rotina "Point B reading", 2 min, botão "Save point B" (P1b); ou "Use actual" |
 | Maximum security pressure | Pressão acima da qual a válvula abre sempre, com qualquer opção do Valve | Decisão de projeto: acima de 2,0 e até 2,3 bar, o limite em que o sensor de 0 a 2 bar lê bem |
@@ -723,7 +738,8 @@ primeiros 400 ms depois de abrir e a mediana atenua vales de poucas dezenas de m
 ### 10.4 Eventos de calibração (`PovotoCalibration-Events-FMT<n>-<hora>.txt`)
 
 Calibration → aba Events → "all". Texto, uma linha por evento: `hora local;tipo;detalhes`. Tipos:
-`sensor-zero`, `sensor-point-b`, `fermenter-volume`, `venting-test`, `flow-curve-saved`,
+`sensor-zero`, `sensor-point-b`, `zero-drift`, `zero-from-drift-test` (zero e inclinação do ensaio de deriva:
+antigos e novos), `drift-compensation-edited`, `fermenter-volume`, `venting-test`, `flow-curve-saved`,
 `reference-curve-saved`, `flow-curve-edited`, `valve-cleaning`, `nucleation-estimate`, `exponent-from-feedback` e
 `nucleation-from-feedback` (botões "Use" da aba Feedback: valor antigo e novo). Os detalhes trazem os
 números do que foi gravado ou medido.
