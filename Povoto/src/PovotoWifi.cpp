@@ -27,8 +27,12 @@ constexpr char SETUP_AP_SSID[] = "Povoto Setup";
 constexpr char SETUP_AP_PASSWORD[] = "povoto123";
 constexpr int MAX_SCANNED_NETWORKS = 30;
 constexpr unsigned long WIFI_CONNECT_RETRY_MS = 20000UL;
+constexpr unsigned long SCAN_START_DELAY_MS = 1500UL; // radio settles after the AP_STA mode change
+constexpr unsigned long SCAN_TIMEOUT_MS = 15000UL;
+constexpr uint8_t SCAN_MAX_ATTEMPTS = 3;
 
 enum class WiFiState : uint8_t { Unconfigured, Connecting, Configuring, Connected };
+enum class ScanState : uint8_t { Idle, Requested, Running };
 
 DNSServer dnsServer;
 WiFiState wifiState = WiFiState::Configuring;
@@ -37,12 +41,15 @@ String configuredPassword;
 String pendingSsid;
 String pendingPassword;
 bool connectPending = false;
+bool configurationPending = false;
 bool screenDirty = true;
 unsigned long lastStatusTapAt = 0;
 bool statusTouchHeld = false;
 String scannedSsids[MAX_SCANNED_NETWORKS];
-int scannedNetworkCount = -1;
-bool scanStartRequested = false;
+int scannedNetworkCount = -1; // -1 while no scan has finished
+ScanState scanState = ScanState::Idle;
+unsigned long scanStateMillis = 0;
+uint8_t scanAttempts = 0;
 unsigned long lastStationConnectAttemptMillis = 0;
 uint16_t stationConnectAttemptCount = 0;
 bool debugModeIpApplied = false;
@@ -159,6 +166,8 @@ void retryStationConnection() {
                 configuredSsid.c_str(), stationConnectAttemptCount);
 }
 
+void requestNetworkScan();
+
 void startAccessPoint() {
   WiFi.disconnect(true, false);
   WiFi.mode(WIFI_AP_STA);
@@ -166,26 +175,77 @@ void startAccessPoint() {
   dnsServer.start(53, "*", WiFi.softAPIP());
   wifiState = WiFiState::Configuring;
   scannedNetworkCount = -1;
-  scanStartRequested = true;
+  scanState = ScanState::Idle; // the mode change aborts any scan in progress
+  requestNetworkScan();
   screenDirty = true;
   Serial.printf("WiFi: configuration AP '%s' at %s\n", SETUP_AP_SSID,
                 WiFi.softAPIP().toString().c_str());
 }
 
+void requestNetworkScan() {
+  if (scanState != ScanState::Idle) return;
+  scanState = ScanState::Requested;
+  scanStateMillis = millis();
+  scanAttempts = 0;
+}
+
+// A failed or timed-out scan is retried; after the last attempt the list is
+// released empty so the SSID field can still be typed.
+void networkScanFailed(const char *reason) {
+  WiFi.scanDelete();
+  Serial.printf("WiFi: network scan %s (attempt %u)\n", reason, scanAttempts);
+  scanStateMillis = millis();
+  if (scanAttempts < SCAN_MAX_ATTEMPTS) {
+    scanState = ScanState::Requested;
+    return;
+  }
+  scanState = ScanState::Idle;
+  if (scannedNetworkCount < 0) scannedNetworkCount = 0;
+}
+
 void processNetworkScan() {
-  if (scanStartRequested) {
-    if (WiFi.scanComplete() == WIFI_SCAN_RUNNING) return;
+  const unsigned long now = millis();
+  if (scanState == ScanState::Requested) {
+    if (now - scanStateMillis < SCAN_START_DELAY_MS) return;
     WiFi.scanDelete();
-    WiFi.scanNetworks(true, true);
-    scanStartRequested = false;
+    ++scanAttempts;
+    scanStateMillis = now;
+    if (WiFi.scanNetworks(true, true) == WIFI_SCAN_FAILED) networkScanFailed("failed to start");
+    else scanState = ScanState::Running;
+    return;
+  }
+  if (scanState != ScanState::Running) return;
+
+  const int16_t result = WiFi.scanComplete();
+  if (result == WIFI_SCAN_RUNNING) {
+    if (now - scanStateMillis >= SCAN_TIMEOUT_MS) networkScanFailed("timed out");
+    return;
+  }
+  if (result < 0) {
+    networkScanFailed("failed");
     return;
   }
 
-  const int result = WiFi.scanComplete();
-  if (result < 0) return;
-  scannedNetworkCount = min(result, MAX_SCANNED_NETWORKS);
-  for (int i = 0; i < scannedNetworkCount; ++i) scannedSsids[i] = WiFi.SSID(i);
+  // Strongest first (the driver sorts by RSSI); one entry per SSID, hidden ones skipped.
+  int count = 0;
+  for (int i = 0; i < result && count < MAX_SCANNED_NETWORKS; ++i) {
+    const String ssid = WiFi.SSID(i);
+    if (ssid.isEmpty()) continue;
+    bool duplicate = false;
+    for (int j = 0; j < count && !duplicate; ++j) duplicate = scannedSsids[j] == ssid;
+    if (!duplicate) scannedSsids[count++] = ssid;
+  }
+  scannedNetworkCount = count;
+  scanState = ScanState::Idle;
   WiFi.scanDelete();
+}
+
+String scannedNetworkOptions() {
+  String options;
+  for (int i = 0; i < scannedNetworkCount; ++i) {
+    options += "<option value='" + htmlEscape(scannedSsids[i]) + "'></option>";
+  }
+  return options;
 }
 
 void drawQrCode(const char *text, int centerX, int topY) {
@@ -221,13 +281,18 @@ void povotoWiFiProcess() {
     configuredPassword = pendingPassword;
     beginStationConnection();
   }
+  // The web handlers run on the async TCP task; the radio is reconfigured here.
+  if (configurationPending) {
+    configurationPending = false;
+    startAccessPoint();
+  }
 
   updateWiFiStatusLed();
   syncDebugModeWithStationIp();
+  processNetworkScan();
 
   if (wifiState == WiFiState::Configuring) {
     dnsServer.processNextRequest();
-    processNetworkScan();
     return;
   }
 
@@ -380,15 +445,18 @@ int povotoWiFiStatusIndicator(char *text, size_t size) {
 
 void handlePovotoWiFiPage(AsyncWebServerRequest *request) {
   String html = "<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Configure WiFi</title>";
-  if (scannedNetworkCount < 0) html += "<meta http-equiv='refresh' content='2'>";
-  html += "<style>body{font-family:Arial;margin:20px;background:#f0f0f0;color:#333}.box{max-width:560px;margin:auto;background:#fff;padding:20px;border-radius:10px}label{display:block;font-weight:bold;margin:16px 0 5px}select,input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #bbb;border-radius:4px}.password{position:relative}.password input{padding-right:48px}.eye{position:absolute;right:2px;top:2px;margin:0;padding:8px 10px;background:transparent;color:#333;font-size:20px}button{margin-top:20px;padding:10px 18px;border:0;border-radius:4px;background:#4caf50;color:white;font-size:16px}</style></head><body><div class='box'><h1>Configure WiFi network</h1><p>Select the network and enter its password.</p><form method='POST' action='/wifi/save'><label for='ssid'>Network</label><select id='ssid' name='ssid' required>";
-  for (int i = 0; i < scannedNetworkCount; ++i) {
-    const String &ssid = scannedSsids[i];
-    if (!ssid.isEmpty()) html += "<option value='" + htmlEscape(ssid) + "'>" + htmlEscape(ssid) + "</option>";
-  }
-  html += "</select>";
-  if (scannedNetworkCount < 0) html += "<p>Scanning nearby networks...</p>";
-  html += "<label for='password'>Password</label><div class='password'><input id='password' name='password' type='password' maxlength='63' autocomplete='current-password'><button class='eye' type='button' aria-label='Show password' onclick=\"var p=document.getElementById('password');p.type=p.type==='password'?'text':'password';\">&#128065;</button></div><button type='submit'>Connect</button></form></div></body></html>";
+  if (scannedNetworkCount < 0) requestNetworkScan();
+  html += "<style>body{font-family:Arial;margin:20px;background:#f0f0f0;color:#333}.box{max-width:560px;margin:auto;background:#fff;padding:20px;border-radius:10px}label{display:block;font-weight:bold;margin:16px 0 5px}select,input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #bbb;border-radius:4px}.password{position:relative}.password input{padding-right:48px}.eye{position:absolute;right:2px;top:2px;margin:0;padding:8px 10px;background:transparent;color:#333;font-size:20px}button{margin-top:20px;padding:10px 18px;border:0;border-radius:4px;background:#4caf50;color:white;font-size:16px}.scan{margin:8px 0 0;padding:6px 12px;background:#777;font-size:14px}</style>"
+          "<script>function scanMsg(t){document.getElementById('scan').textContent=t}"
+          "function poll(r){fetch('/wifi/networks'+(r?'?rescan=1':'')).then(function(x){if(x.status==202){setTimeout(function(){poll(0)},2000);return null}return x.text()})"
+          ".then(function(t){if(t===null)return;document.getElementById('networks').innerHTML=t;scanMsg('')}).catch(function(){setTimeout(function(){poll(0)},2000)})}</script>"
+          "</head><body><div class='box'><h1>Configure WiFi network</h1><p>Choose or type the network name and enter its password.</p><form method='POST' action='/wifi/save'><label for='ssid'>Network</label>"
+          "<input id='ssid' name='ssid' list='networks' maxlength='32' required autocomplete='off' autocapitalize='none' spellcheck='false'><datalist id='networks'>";
+  html += scannedNetworkOptions();
+  html += "</datalist><span id='scan'>";
+  if (scanState != ScanState::Idle || scannedNetworkCount < 0) html += "Scanning nearby networks...";
+  html += "</span> <button class='scan' type='button' onclick=\"scanMsg('Scanning nearby networks...');poll(1)\">Scan again</button>";
+  html += "<label for='password'>Password</label><div class='password'><input id='password' name='password' type='password' maxlength='63' autocomplete='current-password'><button class='eye' type='button' aria-label='Show password' onclick=\"var p=document.getElementById('password');p.type=p.type==='password'?'text':'password';\">&#128065;</button></div><button type='submit'>Connect</button></form></div><script>if(document.getElementById('scan').textContent)poll(0)</script></body></html>";
   request->send(200, "text/html", html);
 }
 
@@ -410,14 +478,26 @@ void handlePovotoWiFiSave(AsyncWebServerRequest *request) {
 }
 
 void handlePovotoWiFiReconfigure(AsyncWebServerRequest *request) {
-  povotoWiFiStartConfiguration();
+  configurationPending = true; // the AP is started by povotoWiFiProcess()
   request->redirect("/wifi");
 }
 
+// Polled by the /wifi page: 202 while scanning, otherwise the datalist options.
+void handlePovotoWiFiNetworks(AsyncWebServerRequest *request) {
+  if (request->hasParam("rescan")) requestNetworkScan();
+  if (scanState != ScanState::Idle || scannedNetworkCount < 0) {
+    request->send(202, "text/plain", "");
+    return;
+  }
+  request->send(200, "text/html", scannedNetworkOptions());
+}
+
 void povotoWiFiRegisterRoutes() {
-  server.on("/wifi", HTTP_GET, handlePovotoWiFiPage);
+  // "/wifi" also matches "/wifi/..." in AsyncWebServer: register the subpaths first.
   server.on("/wifi/save", HTTP_POST, handlePovotoWiFiSave);
   server.on("/wifi/reconfigure", HTTP_GET, handlePovotoWiFiReconfigure);
+  server.on("/wifi/networks", HTTP_GET, handlePovotoWiFiNetworks);
+  server.on("/wifi", HTTP_GET, handlePovotoWiFiPage);
   server.on("/generate_204", HTTP_GET, [](AsyncWebServerRequest *request) { request->redirect("/wifi"); });
   server.on("/hotspot-detect.html", HTTP_GET, [](AsyncWebServerRequest *request) { request->redirect("/wifi"); });
   server.on("/connecttest.txt", HTTP_GET, [](AsyncWebServerRequest *request) { request->redirect("/wifi"); });
