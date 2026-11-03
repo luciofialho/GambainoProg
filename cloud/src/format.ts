@@ -129,12 +129,13 @@ export function sgReadingFactor(og: number | null, measured: number, before: num
 }
 
 // SG and ABV corrected by the readings (graphApplySGCorrection on the
-// device): a point up to a reading takes its factor; synthetic points stay.
+// device): a row from before a reading's SG was typed takes its factor;
+// synthetic points stay.
 export function correctedSgAbv(row: LogRow, og: number | null, readings: SGReadingRow[]): [number | null, number | null] {
   if (og === null || (row.flags & 4)) return [row.sg, row.abv];
   let factor = 1;
   for (const r of readings) {
-    if (row.epoch <= r.epoch) factor *= sgReadingFactor(og, r.sg, r.sg_before);
+    if (row.epoch < r.registered_epoch) factor *= sgReadingFactor(og, r.sg, r.sg_before);
   }
   if (factor === 1) return [row.sg, row.abv];
   return [row.sg === null ? null : og - (og - row.sg) * factor, row.abv === null ? null : row.abv * factor];

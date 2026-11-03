@@ -50,10 +50,12 @@ export interface StateRecord {
   additionCount: number | null;
   abvTotal: number | null;
   abvAdded: number | null;
-  // SG readings: adjustment (mol) and the last reading (time, measured and
-  // calculated SG before it); null: none, or older firmware.
+  // SG readings: adjustment (mol) and the last reading (collection and typing
+  // times, measured and calculated SG at the collection); null: none, or older
+  // firmware.
   co2Adjust: number | null;
   readingEpoch: number | null;
+  readingRegistered: number | null;
   readingSG: number | null;
   readingSGBefore: number | null;
   // Phase 2: versions of the set point and rule snapshots, edits accepted.
@@ -176,6 +178,7 @@ function stateFrom(raw: Record<string, unknown>, nowUtc: number): StateRecord | 
     abvAdded: num(raw.aa),
     co2Adjust: num(raw.ma),
     readingEpoch: raw.gu === undefined || raw.gu === null ? null : int(raw.gu, MIN_EPOCH, nowUtc + 86400),
+    readingRegistered: raw.gr === undefined || raw.gr === null ? null : int(raw.gr, MIN_EPOCH, nowUtc + 86400),
     readingSG: num(raw.gm),
     readingSGBefore: num(raw.gb),
     setpointHash: hash(raw.hs),

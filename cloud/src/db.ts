@@ -46,7 +46,8 @@ export interface BatchRow {
 
 // SG reading of a batch (migration 0008), from the batch state lines.
 export interface SGReadingRow {
-  epoch: number;
+  epoch: number;             // collection
+  registered_epoch: number;  // SG typed
   sg: number;
   sg_before: number;
 }
@@ -162,15 +163,17 @@ export async function storeRecords(db: D1Database, site: number, records: LogRec
      WHERE excluded.state_epoch >= COALESCE(batches.state_epoch, 0)`);
   // Every SG reading seen in a state is kept (the state carries only the last).
   const insertReading = db.prepare(
-    'INSERT OR IGNORE INTO sg_readings (povoto_id, batch, epoch, sg, sg_before) VALUES (?, ?, ?, ?, ?)');
+    `INSERT OR IGNORE INTO sg_readings (povoto_id, batch, epoch, registered_epoch, sg, sg_before)
+     VALUES (?, ?, ?, ?, ?, ?)`);
   for (const s of states) {
     statements.push(upsertState.bind(site * 100 + s.num, s.batch, s.batchName, s.batchDate, s.og,
       s.epoch, s.chillSeconds, s.heatSeconds, s.molHeadspace, s.molDissolved, s.molEjected,
       s.reliefs, s.dumpedVolume, s.tempMode, s.headspaceVolume, s.addedVolume, s.dumpCount,
       s.additionCount, s.abvTotal, s.abvAdded, s.co2Adjust));
-    if (s.batch > 0 && s.readingEpoch !== null && s.readingSG !== null && s.readingSGBefore !== null) {
-      statements.push(insertReading.bind(site * 100 + s.num, s.batch, s.readingEpoch, s.readingSG,
-        s.readingSGBefore));
+    if (s.batch > 0 && s.readingEpoch !== null && s.readingRegistered !== null && s.readingSG !== null &&
+        s.readingSGBefore !== null) {
+      statements.push(insertReading.bind(site * 100 + s.num, s.batch, s.readingEpoch, s.readingRegistered,
+        s.readingSG, s.readingSGBefore));
     }
   }
   // Batch 0 (no batch open) only feeds the dashboard: two days of rows are kept.
@@ -235,7 +238,7 @@ export async function latestBatch(db: D1Database, povotoId: number): Promise<Bat
 
 export async function sgReadings(db: D1Database, povotoId: number, batch: number): Promise<SGReadingRow[]> {
   const { results } = await db.prepare(
-    'SELECT epoch, sg, sg_before FROM sg_readings WHERE povoto_id = ? AND batch = ? ORDER BY epoch')
+    'SELECT epoch, registered_epoch, sg, sg_before FROM sg_readings WHERE povoto_id = ? AND batch = ? ORDER BY epoch')
     .bind(povotoId, batch).all<SGReadingRow>();
   return results;
 }
