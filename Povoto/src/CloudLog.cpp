@@ -22,6 +22,8 @@ constexpr uint32_t CLOUD_SLOT_SECONDS = 300;
 constexpr uint32_t MIN_VALID_EPOCH = 1577836800UL; // 2020-01-01
 constexpr unsigned long RETRY_MS = 5000;
 constexpr float SYNTHETIC_PROFILE_DAYS = 14.0f;
+// STATE_MAX_BYTES of the SideKick (SideKick/src/Sidekick-cloud.cpp), terminator included.
+constexpr size_t SIDEKICK_STATE_MAX_BYTES = 400;
 
 bool syntheticStored = false;
 uint32_t syntheticStart = 0;
@@ -90,7 +92,8 @@ bool buildRecord(uint32_t epoch, char *out, size_t size) {
 
 // Batch state: only its latest version is kept, by the SideKick (RAM) and by
 // the cloud (one row per batch), so it never takes space in the spool.
-bool buildState(uint32_t epoch, char *out, size_t size) {
+// withReading = false leaves out the last SG reading (a state too long).
+bool buildState(uint32_t epoch, char *out, size_t size, bool withReading) {
   const float og = cloudSyntheticLogActive() ? GRAPH_SYNTHETIC_OG : BatchData.batchOG;
   JsonOut json(out, size);
   json.raw("{");
@@ -121,15 +124,17 @@ bool buildState(uint32_t epoch, char *out, size_t size) {
   estimateFermentation(currentFermentationInputs(), sg, abv, &addedAbv);
   json.number("ab", beerABV, 2);
   json.number("aa", addedAbv, 2);
-  // SG readings: the adjustment (mol) for the statistics, and the last reading
-  // (time, measured and calculated SG before it): the cloud keeps every one it
-  // sees for the graph correction and points (docs/sg-readings.md).
+  // SG readings: the adjustment (mol) for the statistics, and the last
+  // registered reading (collection and typing times, measured and calculated
+  // SG at the collection): the cloud keeps every one it sees for the graph
+  // correction and points (docs/sg-readings.md).
   json.number("ma", sgAdjustmentMols(), 3);
-  if (SGReadingsRecord.count) {
-    const SGReadingEntry_t &last = SGReadingsRecord.entries[SGReadingsRecord.count - 1];
-    json.integer("gu", (long)last.epoch);
-    json.number("gm", last.sgMeasured, 4);
-    json.number("gb", last.sgBefore, 4);
+  const SGReadingEntry_t *last = withReading ? lastRegisteredSGReading() : nullptr;
+  if (last) {
+    json.integer("gu", (long)last->epoch);
+    json.integer("gr", (long)last->registeredEpoch);
+    json.number("gm", last->sgMeasured, 4);
+    json.number("gb", last->sgBefore, 4);
   }
   // Phase 2: versions of the set point and rule snapshots, and whether the
   // Povoto accepts edits; the cloud asks for snapshots when its copy differs.
@@ -219,7 +224,14 @@ void maybeSendCloudLog() {
 
   // Batch state, same slot: a lost one is replaced by the next slot's.
   if (slot != lastStateSlot) {
-    if (!buildState(epoch, payload, sizeof(payload))) {
+    // The SideKick drops a whole state of STATE_MAX_BYTES or more: a long
+    // escaped name goes without the last SG reading (the next one may fit).
+    bool built = buildState(epoch, payload, sizeof(payload), true);
+    if (built && strlen(payload) >= SIDEKICK_STATE_MAX_BYTES) {
+      built = buildState(epoch, payload, sizeof(payload), false);
+      Serial.println("[CLOUD] State too long for the SideKick; sent without the SG reading");
+    }
+    if (!built) {
       Serial.println("[CLOUD] State does not fit the buffer");
       lastStateSlot = slot;
       ++sendErrors;

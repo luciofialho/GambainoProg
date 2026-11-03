@@ -171,10 +171,13 @@ void handleGraphsMeta(AsyncWebServerRequest *request) {
     snprintf(text, sizeof(text), "{\"og\":null");
   json += text;
   json += ",\"readings\":[";
+  bool first = true;
   for (uint8_t i = 0; i < SGReadingsRecord.count; ++i) {
     const SGReadingEntry_t &e = SGReadingsRecord.entries[i];
-    snprintf(text, sizeof(text), "%s[%lu,%.4f]", i ? "," : "", (unsigned long)e.epoch, e.sgMeasured);
+    if (e.state != SG_READING_REGISTERED) continue; // no SG yet
+    snprintf(text, sizeof(text), "%s[%lu,%.4f]", first ? "" : ",", (unsigned long)e.epoch, e.sgMeasured);
     json += text;
+    first = false;
   }
   json += "]}";
   AsyncWebServerResponse *response = request->beginResponse(

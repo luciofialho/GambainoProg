@@ -14,6 +14,10 @@ void startGasTask();
 void startLiquidTask();
 void startDryHoppingTask();
 void startDynamicHoppingTask();
+// SG sample (docs/sg-readings.md): a Dump task named "SG sample"; its end
+// leaves the SG reading waiting for the measured SG, its cancel removes it.
+void startSGSampleTask();
+bool sgSampleTaskActive();
 
 void endDumpTask();
 void endGasTask();

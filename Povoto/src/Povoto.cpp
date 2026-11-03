@@ -358,7 +358,7 @@ void setup() {
   server.on("/additions/add", HTTP_POST, handleAdditionsAdd);
   server.on("/additions/undo", HTTP_POST, handleAdditionsUndo);
   server.on("/additions", HTTP_GET, handleAdditionsPage);
-  server.on("/sg/add", HTTP_POST, handleSGAdd); // before /sg (prefix matching)
+  server.on("/sg/action", HTTP_POST, handleSGAction); // before /sg (prefix matching)
   server.on("/sg", HTTP_GET, handleSGPage);
 
   server.on("/counters", HTTP_GET, handleCountersDataPage);

@@ -165,7 +165,8 @@ void formatTime(uint32_t epoch, char *out, size_t length) {
 }
 
 uint32_t lastReadingEpoch() {
-  return SGReadingsRecord.count ? SGReadingsRecord.entries[SGReadingsRecord.count - 1].epoch : 0;
+  const SGReadingEntry_t *last = lastRegisteredSGReading();
+  return last ? last->registeredEpoch : 0;
 }
 
 void refreshSnapshot(bool resetZoom) {

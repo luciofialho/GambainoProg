@@ -323,19 +323,29 @@ bool readAdditionsRecordFromNIV();
 bool writeAdditionsRecordToNIV();
 
 // SG readings of the batch (blob "sgReadings" in pvt_counters, count x entry
-// size), written at each reading; the oldest is dropped when full.
+// size), written at each step; the oldest is dropped when full. Only the last
+// entry can be open (collecting or pending): docs/sg-readings.md.
 constexpr uint8_t SG_READINGS_MAX = 16;
+enum : uint8_t {
+  SG_READING_REGISTERED = 0,
+  SG_READING_COLLECTING = 1, // sample being taken (in Fermenting, the SG sample task)
+  SG_READING_PENDING = 2,    // sample taken, waiting for the measured SG
+};
 struct SGReadingEntry_t {
-  uint32_t epoch;          // local NTP epoch (0 = no NTP)
-  float sgMeasured;        // degassed, 20/20
-  float sgBefore;          // beerSG just before (with the previous adjustment)
+  uint32_t epoch;          // start of the collection, local NTP epoch (0 = no NTP)
+  float sgMeasured;        // degassed, 20/20; NAN while open
+  float sgBefore;          // beerSG at the collection (with the previous adjustment)
   float adjustPerLiter;    // co2AdjustPerLiter after (mol/L)
-  float prevAdjustPerLiter;
-  float ventFlowPerLiter;  // mol/L at the reading
-  float beerVolume;        // L
-  float flowLevelFactor;   // configured
+  float prevAdjustPerLiter; // at the collection
+  float ventFlowPerLiter;  // mol/L at the collection
+  float beerVolume;        // L at the registration
+  float flowLevelFactor;   // configured at the collection
   float flowLevelCandidate; // NAN = none
-  uint8_t mode;            // SetPointData.mode
+  uint8_t mode;            // SetPointData.mode at the collection
+  float rawPerLiter;       // CO2MolsProducedPerLiter at the collection
+  float dilution;          // additionDilution at the collection
+  uint32_t registeredEpoch; // when the SG was typed (the adjustment changed); 0 while open
+  uint8_t state;           // SG_READING_*
 } __attribute__((packed));
 struct SGReadingsRecord_t {
   uint8_t count;

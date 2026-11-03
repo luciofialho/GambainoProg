@@ -8,6 +8,7 @@
 #include "datalog.h"
 #include "NucleationRecord.h"
 #include "Additions.h"
+#include "SGReadings.h"
 #include "IOTK.h"
 #include <IOTK_NTP.h>
 
@@ -18,6 +19,8 @@ static float dumpStartPressureBar = 0.0f;
 static float dumpStartHeadspaceL = 0.0f;
 static float dumpStartBeerVolumeL = 0.0f;
 static bool taskRestWindowActive = false;
+// The running Dump is an SG sample (docs/sg-readings.md).
+static bool sgSampleTask = false;
 
 bool tasksAllowed() {
   return SetPointData.mode != MODE_CONDITIONING;
@@ -102,8 +105,17 @@ void collectTaskLogSamples() {
   if (taskLogNextSample >= TASK_LOG_PRESSURE_SAMPLES) sendTaskLog();
 }
 
+// An SG sample ends with its Dump: collected (finished or timed out) or
+// removed (cancelled, or replaced by another task).
+static void endSGSample(bool collected) {
+  if (!sgSampleTask) return;
+  sgSampleTask = false;
+  sgSampleTaskEnded(collected);
+}
+
 static void startTask(byte type) {
   if (!tasksAllowed()) return;
+  endSGSample(false);
   nucleationTaskStarted(type); // reference of the nucleation estimate (hopping) or a disturbance
   openTaskLog(type);
   taskRestWindowActive = false;
@@ -129,6 +141,7 @@ static void endTask(unsigned long restWindowMinutes) {
 
 
 void cancelActiveTask() {
+  endSGSample(false);
   nucleationTaskCancelled();
   closeTaskLog("cancelled", nullptr);
   if (taskWindowType != 0) endTask(0);
@@ -150,6 +163,17 @@ void startLiquidTask() {
 void startDryHoppingTask()     { startTask(4); }
 void startDynamicHoppingTask() { startTask(5); }
 
+void startSGSampleTask() {
+  startDumpTask();
+  if (taskWindowType != 1) return;
+  sgSampleTask = true;
+  taskLog.task = "SG sample";
+}
+
+bool sgSampleTaskActive() {
+  return sgSampleTask && taskWindowType == 1;
+}
+
 void endDumpTask() {
   if (taskWindowType != 1) return; // finish URL reloaded, or another task running
   const DumpRecalcResult dump =
@@ -165,6 +189,7 @@ void endDumpTask() {
   }
   closeTaskLog(taskEndOutcome, &dump);
   endTask(0);
+  endSGSample(true);
 }
 
 void endGasTask() {
@@ -215,9 +240,14 @@ void checkTaskExpiration() {
 
 // ========== TASKS HANDLERS ==========
 
+// An open SG reading is shown on its button until the SG is registered.
+static const char *sgReadingLabel() {
+  return sgReadingOpen() ? "SG reading (pending)" : "SG reading";
+}
+
 static const char* taskName(byte type) {
   switch (type) {
-    case 1: return "Dump";
+    case 1: return sgSampleTask ? "SG sample" : "Dump";
     case 2: return "Gas venting/injection";
     case 3: return "Addition";
     case 4: return "Dry hopping";
@@ -245,7 +275,7 @@ void handleTasksPage(AsyncWebServerRequest *request) {
   html += "<h1>&#9881;&#65039; Tasks</h1>";
   if (!tasksAllowed()) {
     html += "<p style='text-align:center;color:#555;'>Tasks are disabled in Conditioning: the fermenter works as a plain refrigerator.</p>";
-    html += "<div class='menu-grid'><a href='/sg' class='menu-button'>Register SG</a></div>";
+    html += "<div class='menu-grid'><a href='/sg' class='menu-button'>"; html += sgReadingLabel(); html += "</a></div>";
     html += "<div class='back-link'><a href='/menu'>&#8592; Back to menu</a></div>";
     html += "</div></body></html>";
     request->send(200, "text/html", html);
@@ -264,7 +294,7 @@ void handleTasksPage(AsyncWebServerRequest *request) {
   html += "<a href='/tasks/start?type=4' class='menu-button'>Dry hopping</a>";
   html += "<a href='/tasks/start?type=5' class='menu-button'>Dynamic hopping</a>";
   html += "<a href='/additions' class='menu-button'>Register addition</a>"; // [ADDITIONS]
-  html += "<a href='/sg' class='menu-button'>Register SG</a>"; // docs/sg-readings.md
+  html += "<a href='/sg' class='menu-button'>"; html += sgReadingLabel(); html += "</a>"; // docs/sg-readings.md
   html += "</div>";
   html += "<div class='back-link'><a href='/menu'>&#8592; Back to menu</a></div>";
   html += "</div></body></html>";
@@ -347,6 +377,7 @@ void handleTaskFinish(AsyncWebServerRequest *request) {
   if (request->hasParam("type")) {
     type = (byte)request->getParam("type")->value().toInt();
   }
+  const bool sample = type == 1 && sgSampleTaskActive();
   switch (type) {
     case 1: endDumpTask();          break;
     case 2: endGasTask();           break;
@@ -355,12 +386,15 @@ void handleTaskFinish(AsyncWebServerRequest *request) {
     case 5: endDynamicHoppingTask();break;
     default: closeTaskLog(taskEndOutcome, nullptr); endTask(0); break;
   }
-  // [ADDITIONS] After a Liquid task, register what was added.
-  request->redirect(type == 3 ? "/additions" : "/menu");
+  // [ADDITIONS] After a Liquid task, register what was added; after an SG
+  // sample, its SG.
+  request->redirect(type == 3 ? "/additions" : sample ? "/sg" : "/menu");
 }
 
 void handleTaskCancel(AsyncWebServerRequest *request) {
+  const bool sample = sgSampleTask;
+  endSGSample(false);
   closeTaskLog("cancelled", nullptr);
   endTask(0);
-  request->redirect("/menu");
+  request->redirect(sample ? "/sg" : "/menu");
 }

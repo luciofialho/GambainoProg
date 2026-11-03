@@ -1201,7 +1201,8 @@ void showActiveTaskScreen() {
   tft.fillScreen(TFT_BLACK);
 
   static const char* const taskNames[] = {"", "Dump", "Gas", "Addition", "Dry Hopping", "Dynamic Hopping"};
-  const char* name = (taskWindowType >= 1 && taskWindowType <= 5) ? taskNames[taskWindowType] : "?";
+  const char* name = sgSampleTaskActive() ? "SG sample"
+      : (taskWindowType >= 1 && taskWindowType <= 5) ? taskNames[taskWindowType] : "?";
 
   tft.setTextColor(tft.color565(180, 180, 180), TFT_BLACK);
   tft.setTextDatum(MC_DATUM);
@@ -1248,6 +1249,7 @@ static void handleTaskTouch(uint16_t x, uint16_t y) {
     // Tarefa ativa: concluir ou cancelar
     if (y >= 115 && y <= 200 && x >= 30 && x <= 450) {
       const bool wasAddition = taskWindowType == 3;
+      const bool wasSGSample = sgSampleTaskActive();
       switch (taskWindowType) {
         case 1: endDumpTask();          break;
         case 2: endGasTask();           break;
@@ -1257,8 +1259,9 @@ static void handleTaskTouch(uint16_t x, uint16_t y) {
         default: break;
       }
       taskUIActive = false;
-      // Addition: QR to the page where it is registered (the web goes there too).
-      if (!wasAddition || !showPageQRCode("REGISTER ADDITION", "/additions")) mainScreen();
+      // Addition and SG sample: QR to the page where it is registered (the web goes there too).
+      if (wasAddition ? !showPageQRCode("REGISTER ADDITION", "/additions")
+          : !wasSGSample || !showPageQRCode("REGISTER SG", "/sg")) mainScreen();
       return;
     }
     if (y >= 225 && y <= 280 && x >= 130 && x <= 350) {
