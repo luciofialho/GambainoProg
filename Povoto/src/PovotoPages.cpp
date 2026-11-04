@@ -645,7 +645,7 @@ void handleDebugParamsUpdate(AsyncWebServerRequest *request) {
 
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
-  html += "<meta http-equiv='refresh' content='2;url=/menu'>";
+  html += "<script>setTimeout(function(){location.replace('/menu');},2000);</script>"; // not kept in the history
   html += "<style>body { font-family: Arial, sans-serif; text-align: center; margin-top: 50px; }</style>";
   html += "</head><body>";
   html += "<h1>Debug Params Saved!</h1>";
@@ -801,7 +801,7 @@ void handleDallasIdentify(AsyncWebServerRequest *request) {
 void handleDallasScan(AsyncWebServerRequest *request) {
   requestDallasScan();
   request->send(200, "text/html",
-    "<!DOCTYPE html><html><head><meta charset='UTF-8'><meta http-equiv='refresh' content='3;url=/fmtsettings'>"
+    "<!DOCTYPE html><html><head><meta charset='UTF-8'><script>setTimeout(function(){location.replace('/fmtsettings');},3000);</script>"
     "<style>body { font-family: Arial, sans-serif; text-align: center; margin-top: 50px; }</style></head>"
     "<body><h1>Scanning the Dallas bus...</h1><p>Back to Settings in 3 seconds.</p></body></html>");
 }
@@ -1074,7 +1074,7 @@ void handleFMTDataUpdate(AsyncWebServerRequest *request) {
 
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
-  html += "<meta http-equiv='refresh' content='2;url=/menu'>";
+  html += "<script>setTimeout(function(){location.replace('/menu');},2000);</script>"; // not kept in the history
   html += "<style>body { font-family: Arial, sans-serif; text-align: center; margin-top: 50px; }</style>";
   html += "</head><body>";
   html += "<h1>FMT Data Saved!</h1>";
@@ -1673,7 +1673,10 @@ static const char *const CAL_TAB_LEAKS = "/calibration?tab=leaks";
 
 static void sendCalibrationMessage(AsyncWebServerRequest *request, const char *title, const char *text,
                                    const char *backTo = "/calibration") {
-  String html = String("<!DOCTYPE html><html><head><meta charset='UTF-8'><meta http-equiv='refresh' content='3;url=") + backTo + "'>"
+  // Goes back in the history instead of loading backTo, so this page does not stay behind the form and
+  // Back does not return to it; backTo only when the page has no history (opened directly).
+  String html = String("<!DOCTYPE html><html><head><meta charset='UTF-8'><script>setTimeout(function(){"
+    "if(history.length>1)history.back();else location.replace('") + backTo + "');},3000);</script>"
     "<style>body{font-family:Arial;text-align:center;margin-top:50px;}</style></head><body><h1>";
   html += title;
   html += "</h1><p>";
@@ -2076,7 +2079,7 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
 
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
-  html += "<meta http-equiv='refresh' content='2;url=/menu'>";
+  html += "<script>setTimeout(function(){location.replace('/menu');},2000);</script>"; // not kept in the history
   html += "<style>body { font-family: Arial, sans-serif; text-align: center; margin-top: 50px; }</style>";
   html += "</head><body>";
   html += "<h1>Calibration Data Saved!</h1>";
@@ -2253,7 +2256,7 @@ void handleBatchDataUpdate(AsyncWebServerRequest *request) {
 
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
-  html += "<meta http-equiv='refresh' content='2;url=/menu'>";
+  html += "<script>setTimeout(function(){location.replace('/menu');},2000);</script>"; // not kept in the history
   html += "<style>body { font-family: Arial, sans-serif; text-align: center; margin-top: 50px; }</style>";
   html += "</head><body>";
   html += "<h1>Batch Data Saved!</h1>";
@@ -2603,7 +2606,7 @@ void handleCountersDataUpdate(AsyncWebServerRequest *request) {
 
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
-  html += "<meta http-equiv='refresh' content='2;url=/menu'>";
+  html += "<script>setTimeout(function(){location.replace('/menu');},2000);</script>"; // not kept in the history
   html += "<style>body { font-family: Arial, sans-serif; text-align: center; margin-top: 50px; }</style>";
   html += "</head><body>";
   html += "<h1>Counters Data Saved!</h1>";
@@ -3246,7 +3249,7 @@ void handleSetPointDataUpdate(AsyncWebServerRequest *request) {
   
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
-  html += "<meta http-equiv='refresh' content='2;url=/menu'>";
+  html += "<script>setTimeout(function(){location.replace('/menu');},2000);</script>"; // not kept in the history
   html += "<style>body { font-family: Arial, sans-serif; text-align: center; margin-top: 50px; }</style>";
   html += "</head><body>";
   html += "<h1>SetPoint Data Saved!</h1>";
@@ -3413,7 +3416,7 @@ void handleControlDataUpdate(AsyncWebServerRequest *request) {
   }
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
-  html += "<meta http-equiv='refresh' content='2;url=/menu'>";
+  html += "<script>setTimeout(function(){location.replace('/menu');},2000);</script>"; // not kept in the history
   html += "<style>body { font-family: Arial, sans-serif; text-align: center; margin-top: 50px; }</style>";
   html += "</head><body>";
   html += "<h1>Control Data Saved!</h1>";
