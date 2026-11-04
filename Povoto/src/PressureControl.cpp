@@ -423,8 +423,14 @@ static void planVent(float pOnGauge) {
   ventPlan.plannedSeconds = fminf(seconds, VENT_MAX_SECONDS);
 }
 
+// The CO2 balance stays as it is: Conditioning (docs/conditioning.md) and the
+// pressure sensor disabled (docs/pressure-sensor-disabled.md).
+static bool co2AccountingFrozen() {
+  return SetPointData.mode == MODE_CONDITIONING || FMTData.pressureSensorDisabled;
+}
+
 static bool ventCountsCO2() {
-  return SetPointData.mode == MODE_FERMENTING;
+  return SetPointData.mode == MODE_FERMENTING && !FMTData.pressureSensorDisabled;
 }
 
 // Keep a persistent progress integral in mol/L. The snapshot is deliberately
@@ -510,6 +516,10 @@ static void updateCO2MolsProducedPerLiter(float beerVolumeBeforeEvent) {
 }
 
 void co2ProducedTaskChange(byte nextType) {
+  if (co2AccountingFrozen()) {
+    co2WindowNotCountedMols = 0.0;
+    return;
+  }
   const bool closing = co2WindowTask(taskWindowType);
   if (!closing && !co2WindowTask(nextType)) return;
   sampleCO2MolsProduced(beerVolume, closing);
@@ -649,7 +659,7 @@ void notifyFermentablesAdded() {
 // Initial -> equilibrium once reliefs show CO2 leaving the liquid; the armed
 // half-life expires after CO2_ARMED_MAX_AGE_S (by NTP; without NTP it waits).
 static void updateCO2DissolvedStateFromEvents() {
-  if (SetPointData.mode == MODE_CONDITIONING) return; // frozen
+  if (co2AccountingFrozen()) return;
   if (co2DissolvedState == CO2_STATE_INITIAL &&
       SetPointData.mode == MODE_FERMENTING &&
       CountersData.totalReliefCount >= CO2_INITIAL_CONFIRM_RELIEFS)
@@ -1424,7 +1434,7 @@ static bool co2RateHeldApplies() {
 // Signed rate for display and logs; automatic rules use only the calculated
 // beerCO2EvolutionGramsPerLiterPerDay.
 float getReportedCO2EvolutionGramsPerLiterPerDay() {
-  if (SetPointData.mode == MODE_CONDITIONING) return 0.0f; // balance frozen
+  if (co2AccountingFrozen()) return 0.0f;
   return co2RateHeldApplies() ? CountersData.co2RateHeld : beerCO2EvolutionGramsPerLiterPerDay;
 }
 
@@ -1646,7 +1656,7 @@ float getCO2TransitionStableRate(uint32_t *epoch) {
 // production; while it absorbs (or the direction is unknown or mixed) there is
 // no usable rate.
 float getRuleCO2EvolutionGramsPerLiterPerDay() {
-  if (co2EvolutionCount < CO2_RULE_MIN_SAMPLES) return NAN;
+  if (co2AccountingFrozen() || co2EvolutionCount < CO2_RULE_MIN_SAMPLES) return NAN;
   if (co2RateInTransition() &&
       !(CountersData.co2TransStart > 1 && CountersData.co2TransDir == CO2_TRANS_RELEASING))
     return NAN;
@@ -2047,6 +2057,13 @@ void readPressure() {
         lastCurrentMedianSampleMillis = millis();
       }
 
+      // Sensor disabled: the current is still read (/getstatus), the pressure is not.
+      if (FMTData.pressureSensorDisabled) {
+        ControlData.pressure = 0.0f;
+        pressureAcquisitionValid = false;
+        return;
+      }
+
       if (!simulatedPressure && !(debugging && currentReading == 0.0f)) {
         updateCompensationCelsius();
         ControlData.pressure = convertCurrentToPressure(currentReading);
@@ -2056,7 +2073,8 @@ void readPressure() {
       }
     }
 
-    if (debugging && (simulatedPressure || !pressureSensorConnected || currentReading == 0.0f)) {
+    if (debugging && !FMTData.pressureSensorDisabled &&
+        (simulatedPressure || !pressureSensorConnected || currentReading == 0.0f)) {
       pressureAcquiredMillis = millis();
       pressureAcquisitionValid = true;
       static unsigned long lastPressureIncrease = 0;
@@ -2067,7 +2085,7 @@ void readPressure() {
         } 
       }
     }
-    else if (!pressureSensorConnected) {
+    else if (!pressureSensorConnected || FMTData.pressureSensorDisabled) {
     pressureAcquisitionValid = false;
     // Se não tem sensor, zera a pressão - Lucio urgente - precisar alertar
     ControlData.pressure = 0.0;
@@ -2137,7 +2155,9 @@ void checkPressureSensor() {
   const bool controlling = (SetPointData.mode == MODE_FERMENTING || SetPointData.mode == MODE_CONDITIONING ||
                             SetPointData.mode == MODE_MANUAL) &&
       SetPointData.setPointPressure != NOTaTEMP;
-  pressureSensorAlarm = controlling && invalid && now - invalidSince >= PRESSURE_SENSOR_INVALID_TOLERANCE_MS;
+  // Disabled: the INA226 is still probed for /getstatus; no alarm.
+  pressureSensorAlarm = !FMTData.pressureSensorDisabled && controlling && invalid &&
+                        now - invalidSince >= PRESSURE_SENSOR_INVALID_TOLERANCE_MS;
 }
 
 bool pressureSensorAlarmActive() {
@@ -2589,10 +2609,11 @@ void processPressure(bool afterRelief) {
   float ejectedMolsWithVapor = 0.0f;
   double ventGasK = NAN;
 
- // Conditioning: plain refrigerator. The CO2 balance stays as it was at the
+  // Conditioning: plain refrigerator. The CO2 balance stays as it was at the
   // entry (docs/conditioning.md); only the derived SG/ABV are recomputed from
-  // the counters (after a reboot they would otherwise be missing).
-  if (SetPointData.mode == MODE_CONDITIONING) {
+  // the counters (after a reboot they would otherwise be missing). Same with
+  // the pressure sensor disabled (docs/pressure-sensor-disabled.md).
+  if (co2AccountingFrozen()) {
     if (afterRelief) { // safety vent: close the cycle without accounting
       pressureAfterRelief = ControlData.pressure;
       pressureAfterReliefMillis = pressureAcquiredMillis;
@@ -2960,6 +2981,7 @@ int64_t routineValve(bool open) {
 // Why "Relief once" (Control page) cannot run now; nullptr when it can.
 const char *manualReliefBlockedReason() {
   if (calibrationRoutineActive()) return "A calibration routine is running";
+  if (FMTData.pressureSensorDisabled) return "The pressure sensor is disabled";
   if (ControlData.transferOverride != VALVE_OVERRIDE_AUTO) return "Set the Valve to Auto first";
   if (inTheMiddleOfRelief()) return "A relief is already in progress";
   return nullptr;
@@ -3034,7 +3056,7 @@ const char *getPressStateLabel() {
 }
 
 bool pressureReadingValid() {
-  return (pressureSensorConnected || debugging) && isfinite(ControlData.pressure);
+  return !FMTData.pressureSensorDisabled && (pressureSensorConnected || debugging) && isfinite(ControlData.pressure);
 }
 
 void markPressureSetpointChanged(bool slow) {
@@ -3043,6 +3065,42 @@ void markPressureSetpointChanged(bool slow) {
   pressureStabilityLastTarget = pressureFinalTarget();
   pressureStabilityTargetKnown = true;
   writePressureStabilityToNIV();
+}
+
+// Contingency for a failed sensor (docs/pressure-sensor-disabled.md); the Calibration page sets
+// FMTData.pressureSensorDisabled and the main loop applies the change here. Disabling freezes the CO2
+// balance (the gCO2 window is emptied: no stale rate for the rules); enabling restarts its references
+// like the return from Conditioning, without touching the dissolved-CO2 state, so what changed
+// meanwhile is neither production nor debt.
+static void applyPressureSensorDisabledChange() {
+  static bool known = false, applied = false;
+  const bool disabled = FMTData.pressureSensorDisabled;
+  if (!known) { // boot: the state was saved as it is
+    known = true;
+    applied = disabled;
+    return;
+  }
+  if (disabled == applied) return;
+  applied = disabled;
+  if (disabled) {
+    ControlData.pressure = 0.0f;
+    resetBeerCO2Evolution();
+    invalidateCO2BufferFile();
+    resetCO2Transition(false);
+    co2StateConditionSinceMillis = 0;
+    co2StateHoldMs = 0;
+    co2GasRate = NAN;
+    co2StateDecision = "no-decision";
+  } else {
+    resetCO2Transition(true);
+    requestDerivedStateRestoreFromCounters();
+    // The pressure must reach the band again before it counts as stable.
+    CountersData.pressState = TEMP_STATE_UNSTABLE;
+    CountersData.pressStableSince = 0;
+    writePressureStabilityToNIV();
+  }
+  writeCountersDataToNIV();
+  Serial.printf("[PRESSURE] sensor %s\n", disabled ? "disabled" : "enabled");
 }
 
 static void updatePressureStability() {
@@ -3086,6 +3144,7 @@ void pressureControl() {
   if (beerSG == 0) {
     beerSG = BatchData.batchOG;
   }
+  applyPressureSensorDisabledChange();
   // A debug board's routine simulates the pressure itself (the zero drift test reads the sensor).
   if (!(debugging && valveRoutineActive() && !zeroDriftActive())) readPressure();
   pressureDropFactor = 1.0f - FMTData.ventTargetDropPercent / 100.0f;
@@ -3175,9 +3234,13 @@ char *getPressureControlStatus(char *st) {
     const double totalCO2Mols = CountersData.totalMolsEjected
       + CountersData.CO2InSolution + headSpaceCO2Mols;
 
-    snprintf(tmp, sizeof(tmp),
-             "Measured pressure: %.3f bar<br>Target pressure: %.3f bar<br>",
-             ControlData.pressure, SetPointData.setPointPressure);
+    if (FMTData.pressureSensorDisabled)
+      snprintf(tmp, sizeof(tmp), "Measured pressure: N/A (sensor disabled, CO2 accounting frozen)<br>Target pressure: %.3f bar<br>",
+               SetPointData.setPointPressure);
+    else
+      snprintf(tmp, sizeof(tmp),
+               "Measured pressure: %.3f bar<br>Target pressure: %.3f bar<br>",
+               ControlData.pressure, SetPointData.setPointPressure);
     strnncat(st, tmp, PRESSURE_STATUS_SIZE);
     appendAtmosphericPressureStatus(st, PRESSURE_STATUS_SIZE);
     snprintf(tmp, sizeof(tmp),

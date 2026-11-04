@@ -189,6 +189,7 @@ bool saveZeroDriftZeroAndSlope(char *reason, size_t reasonSize) {
   const char *blocked = nullptr;
   if (SetPointData.mode != MODE_OFF) blocked = "Mode must be OFF";
   else if (taskWindowType != 0 || calibrationRoutineActive() || inTheMiddleOfRelief()) blocked = "Process in progress";
+  else if (FMTData.pressureSensorDisabled) blocked = "Pressure sensor disabled";
   const ZeroDriftResult r = getZeroDriftResult();
   const char *why = nullptr;
   if (!blocked && !zeroDriftZeroUsable(r, why)) blocked = why;
@@ -293,6 +294,7 @@ bool startZeroDrift(char *reason, size_t reasonSize) {
   const char *blocked = nullptr;
   if (SetPointData.mode != MODE_OFF) blocked = "Mode must be OFF";
   else if (taskWindowType != 0 || calibrationRoutineActive() || inTheMiddleOfRelief()) blocked = "Process in progress";
+  else if (FMTData.pressureSensorDisabled) blocked = "Pressure sensor disabled";
   if (!blocked && !samples) {
     samples = static_cast<DriftSample *>(heap_caps_malloc(sizeof(DriftSample) * DRIFT_MAX_SAMPLES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!samples) blocked = "Not enough PSRAM";

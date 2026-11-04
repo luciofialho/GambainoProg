@@ -197,6 +197,7 @@ bool startExpansionTank(float volume, char *reason, size_t reasonSize) {
   const char *blocked = nullptr;
   if (SetPointData.mode != MODE_OFF) blocked = "Mode must be OFF";
   else if (taskWindowType != 0 || calibrationRoutineActive() || inTheMiddleOfRelief()) blocked = "Process in progress";
+  else if (FMTData.pressureSensorDisabled) blocked = "Pressure sensor disabled";
   else if (!isfinite(ControlData.pressure) || ControlData.pressure < TANK_MIN_START_PRESSURE)
     blocked = "Insufficient pressure (min 0.3 bar)";
   else if (!(volume > 0.5f && volume < 500.0f)) blocked = "Invalid expansion tank volume";

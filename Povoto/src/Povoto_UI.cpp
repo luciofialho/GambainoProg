@@ -224,7 +224,7 @@ void screenData() {
   snprintf(screenSignature, sizeof(screenSignature),
     "%d|%.1f|%.1f|%.1f|%.2f|%.2f|%s|%.0f|%.0f|%.3f|%.2f", (int)SetPointData.mode,
     ControlData.temperature, SetPointData.setPointTemp, SetPointData.setPointSlowTemp,
-    ControlData.pressure, SetPointData.setPointPressure, co2RateLabel,
+    FMTData.pressureSensorDisabled ? NAN : ControlData.pressure, SetPointData.setPointPressure, co2RateLabel,
     CO2Mass(), noBatch ? FMTData.FMTVolume : beerVolume, beerSG, beerABV);
   const bool drawDynamic = screenDataInvalidated ||
     strcmp(screenSignature, lastScreenDataSignature) != 0;
@@ -320,7 +320,10 @@ void screenData() {
 
   // PRESSURE 
   tft.setTextColor(TFT_WHITE,tft.color565(153,153,255)); 
-  textOut(CENTER,&Swiss_911_Extra_Compressed_Regular18pt7b,170,259, " %.2f ",ControlData.pressure);
+  if (FMTData.pressureSensorDisabled)
+    textOut(CENTER,&Swiss_911_Extra_Compressed_Regular18pt7b,170,259, " N/A ");
+  else
+    textOut(CENTER,&Swiss_911_Extra_Compressed_Regular18pt7b,170,259, " %.2f ",ControlData.pressure);
   textOut(CENTER,&Swiss_911_Extra_Compressed_Regular12pt7b,170,284, "bar");
 
   // PRESSURE TARGET (none in Off)

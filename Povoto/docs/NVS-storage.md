@@ -132,6 +132,9 @@ point are no longer read or written and stay in NVS, unused.
 The zero drift compensation adds `p0Celsius` and `p1Celsius` (reference
 temperatures of points A and B, NAN = unknown) and `driftSlope` (mbar/C, 0 =
 off); missing keys read as unknown and off (docs/pressure-sensor-zero.md).
+`FMTData.pressureSensorDisabled` is the boolean key `pressDisabled` (default
+false; docs/pressure-sensor-disabled.md). It is not in the JSON backup: a
+restore keeps the current state.
 
 Material additions (docs/additions.md) add doubles to pvt_counters: `addDilution`
 (1 = none), `addExtractGL`, `addEthanolGL`, `addPoolGL`, `addPoolExcGL` and

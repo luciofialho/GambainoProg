@@ -68,6 +68,9 @@ aberta não apaga. E-mail com as pressões; tela "VALVE / OPEN".
 
 Só detecta: o controle de pressão não muda.
 
+Com o sensor desabilitado na Calibração (docs/pressure-sensor-disabled.md) o
+alarme não dispara; o INA226 continua sondado para o `/getstatus`.
+
 ## Modo debug
 
 Os alarmes seguem só o valor considerado (o da página de debug, quando

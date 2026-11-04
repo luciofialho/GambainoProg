@@ -78,6 +78,7 @@ static bool startRoutine(RoutineKind routine, float minutes, float reference, ch
   const char *blocked = nullptr;
   if (SetPointData.mode != MODE_OFF) blocked = "Mode must be OFF";
   else if (taskWindowType != 0 || calibrationRoutineActive()) blocked = "Process in progress";
+  else if (FMTData.pressureSensorDisabled) blocked = "Pressure sensor disabled";
   else if (!pressureSensorConnected) blocked = "Pressure sensor (INA226) not connected";
   else if (!isfinite(barPerMilliamp())) blocked = "Invalid pressure calibration (point B current must be above point A)";
   else if (routine == KIND_POINT_B && !(reference > 0.5f && reference < FMTData.maximumPressure))
@@ -273,6 +274,10 @@ bool saveSensorZero(char *reason, size_t reasonSize) {
     snprintf(reason, reasonSize, "Mode must be OFF");
     return false;
   }
+  if (FMTData.pressureSensorDisabled) {
+    snprintf(reason, reasonSize, "Pressure sensor disabled");
+    return false;
+  }
   if (pressureCompensationConfigured() && !isfinite(result.celsius)) {
     snprintf(reason, reasonSize, "No ambient temperature during the test (the drift compensation needs it)");
     return false;
@@ -306,6 +311,10 @@ bool saveSensorPointB(char *reason, size_t reasonSize) {
   }
   if (SetPointData.mode != MODE_OFF) {
     snprintf(reason, reasonSize, "Mode must be OFF");
+    return false;
+  }
+  if (FMTData.pressureSensorDisabled) {
+    snprintf(reason, reasonSize, "Pressure sensor disabled");
     return false;
   }
   if (!(result.meanCurrent > FMTData.pressure0Current) || !(result.referenceBar > 0.5f) ||

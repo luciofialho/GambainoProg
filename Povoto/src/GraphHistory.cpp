@@ -107,6 +107,7 @@ GraphHistoryPoint capturePoint(uint32_t epoch) {
   const char *source = getCO2EvolutionSource();
   if (strcmp(source, "held") == 0) point.flags |= GRAPH_RATE_HELD;
   if (strcmp(source, "transition") == 0) point.flags |= GRAPH_RATE_TRANSITION;
+  if (FMTData.pressureSensorDisabled) point.flags |= GRAPH_PRESSURE_DISABLED;
   const float rate = getBeerCO2EvolutionGramsPerLiterPerDay();
   if (isfinite(rate) && rate > 0.0f && !co2RateInTransition()) point.co2Rate = rate;
   return point;

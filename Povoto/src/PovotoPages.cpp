@@ -86,7 +86,8 @@ void handleMainMenu(AsyncWebServerRequest *request) {
           "<a href='/dashboard'>FMT " + String(FMTData.PovotoNum) + "</a></h1>";
   html += "<div class='status-box'>";
   html += "<div class='status-item'><strong>Temperature:</strong> " + String(ControlData.temperature, 1) + " °C</div>";
-  html += "<div class='status-item'><strong>Pressure:</strong> " + String(ControlData.pressure, 2) + " bar</div>";
+  html += "<div class='status-item'><strong>Pressure:</strong> " +
+          (FMTData.pressureSensorDisabled ? String("N/A") : String(ControlData.pressure, 2) + " bar") + "</div>";
   html += "<div class='status-item'><strong>Volume:</strong> " + String(beerVolume, 1) + " L</div>";
   // During a pressure/temperature transition the last stable rate is shown;
   // an info icon gives its time and the preliminary reading on hover.
@@ -397,7 +398,10 @@ void handleDashboardStatus(AsyncWebServerRequest *request) {
   else
     snprintf(text, sizeof(text), "n/a");
   dashboardJsonString(json, "slowTarget", offMode ? "" : text);
-  snprintf(text, sizeof(text), "%.2f", ControlData.pressure);
+  if (FMTData.pressureSensorDisabled)
+    snprintf(text, sizeof(text), "N/A");
+  else
+    snprintf(text, sizeof(text), "%.2f", ControlData.pressure);
   dashboardJsonString(json, "pressure", text);
   if (SetPointData.setPointPressure != 0)
     snprintf(text, sizeof(text), "%.2f", SetPointData.setPointPressure);
@@ -1222,43 +1226,55 @@ static String ventSettingsHtml() {
 }
 
 // Reference temperature of a calibration point (empty = unknown).
-static String pointCelsiusFieldHtml(const char *id, float celsius) {
+static String pointCelsiusFieldHtml(const char *id, float celsius, bool readOnly) {
   return String("<div class='form-group'><label for='") + id + "'>Ref. temp (&deg;C):</label><input type='number' id='" + id +
-    "' name='" + id + "' form='calForm' value='" + (isfinite(celsius) ? String(celsius, 2) : String()) + "' step='0.01'></div>";
+    "' name='" + id + "' form='calForm' value='" + (isfinite(celsius) ? String(celsius, 2) : String()) + "' step='0.01'" +
+    (readOnly ? " readonly" : "") + "></div>";
 }
 
 // Pressure sensor: points A and B (a straight line) and the sensor zero
 // routine (docs/pressure-sensor-zero.md).
 static String pressureSensorSectionHtml(float pageCurrentReading, bool usingAverageCurrent) {
   auto num = [](float v, int d) { return isfinite(v) ? String(v, d) : String("n/a"); };
+  // Disabled (docs/pressure-sensor-disabled.md): the points are read only, no routine.
+  const bool disabled = FMTData.pressureSensorDisabled;
+  const char *ro = disabled ? " readonly" : "";
   char buffer[420];
   snprintf(buffer, sizeof(buffer),
     "<h2>Pressure sensor</h2><div class='current-row'><div class='current-badge'>&#128268; Actual current reading%s: <b>%.3f mA</b>"
     "</div><a class='btn-refresh' href='/calibration/refresh-current'>Update</a></div>",
     usingAverageCurrent ? " (30s avg)" : "", pageCurrentReading);
   String html = buffer;
+  html += String("<input type='hidden' name='pressureSensorDisabledShown' value='1' form='calForm'>"
+    "<p><label><input type='checkbox' name='pressureSensorDisabled' value='1' form='calForm'") + (disabled ? " checked" : "") +
+    "> Disable pressure sensor</label></p>";
+  if (disabled)
+    html += "<p><b>Pressure sensor disabled: pressure N/A, no vents, no alarm, CO2 accounting frozen.</b></p>";
+  const auto useActual = [&](const char *id) {
+    return disabled ? String() : String("<button type='button' class='btn-use' onclick=\"document.getElementById('") + id +
+      "').value='" + String(pageCurrentReading, 3) + "'\">Use actual</button>";
+  };
   html += "<div class='point-row'><div class='point-caption'>Point A</div><div class='form-group'><label>Pressure (bar):</label>"
           "<input type='number' value='0.00' disabled></div>";
   snprintf(buffer, sizeof(buffer),
     "<div class='form-group'><label for='pressure0Current'>Current (mA):</label><div class='input-row'>"
-    "<input type='number' id='pressure0Current' name='pressure0Current' form='calForm' value='%.3f' step='0.001'>"
-    "<button type='button' class='btn-use' onclick=\"document.getElementById('pressure0Current').value='%.3f'\">Use actual</button>"
-    "</div></div>", FMTData.pressure0Current, pageCurrentReading);
-  html += buffer;
-  html += pointCelsiusFieldHtml("pressure0Celsius", FMTData.pressure0Celsius) + "</div>";
+    "<input type='number' id='pressure0Current' name='pressure0Current' form='calForm' value='%.3f' step='0.001'%s>",
+    FMTData.pressure0Current, ro);
+  html += buffer + useActual("pressure0Current") + "</div></div>";
+  html += pointCelsiusFieldHtml("pressure0Celsius", FMTData.pressure0Celsius, disabled) + "</div>";
   snprintf(buffer, sizeof(buffer),
     "<div class='point-row'><div class='point-caption'>Point B</div><div class='form-group'>"
     "<label for='pressure1Bar'>Pressure (bar):</label>"
-    "<input type='number' id='pressure1Bar' name='pressure1Bar' form='calForm' value='%.3f' step='0.001'></div>",
-    FMTData.pressure1Bar);
+    "<input type='number' id='pressure1Bar' name='pressure1Bar' form='calForm' value='%.3f' step='0.001'%s></div>",
+    FMTData.pressure1Bar, ro);
   html += buffer;
   snprintf(buffer, sizeof(buffer),
     "<div class='form-group'><label for='pressure1Current'>Current (mA):</label><div class='input-row'>"
-    "<input type='number' id='pressure1Current' name='pressure1Current' form='calForm' value='%.3f' step='0.001'>"
-    "<button type='button' class='btn-use' onclick=\"document.getElementById('pressure1Current').value='%.3f'\">Use actual</button>"
-    "</div></div>", FMTData.pressure1Current, pageCurrentReading);
-  html += buffer;
-  html += pointCelsiusFieldHtml("pressure1Celsius", FMTData.pressure1Celsius) + "</div>";
+    "<input type='number' id='pressure1Current' name='pressure1Current' form='calForm' value='%.3f' step='0.001'%s>",
+    FMTData.pressure1Current, ro);
+  html += buffer + useActual("pressure1Current") + "</div></div>";
+  html += pointCelsiusFieldHtml("pressure1Celsius", FMTData.pressure1Celsius, disabled) + "</div>";
+  if (disabled) return html;
 
   const SensorZeroResult r = getSensorZeroResult();
   // The routines start here: a title, the requirements as a centred subtitle, and a line each side.
@@ -1583,7 +1599,9 @@ static String driftCompensationSectionHtml() {
   auto num = [](float v, int d) { return isfinite(v) ? String(v, d) : String("n/a"); };
   String html = "<hr><h2>Temperature drift compensation</h2><div class='form-group'><label for='pressureDriftSlope'>"
     "Zero drift (mbar/&deg;C, 0 = off):</label><div class='input-row'><input type='number' id='pressureDriftSlope' "
-    "name='pressureDriftSlope' form='calForm' value='" + String(FMTData.pressureDriftSlope, 2) + "' step='0.01'>";
+    "name='pressureDriftSlope' form='calForm' value='" + String(FMTData.pressureDriftSlope, 2) + "' step='0.01'" +
+    (FMTData.pressureSensorDisabled ? " readonly>" : ">");
+  if (FMTData.pressureSensorDisabled) return html + "</div></div>"; // no test while the sensor is disabled
   const char *why = nullptr;
   if (zeroDriftSlopeUsable(r, why))
     html += "<button type='button' class='btn-use' onclick=\"document.getElementById('pressureDriftSlope').value='" +
@@ -1939,11 +1957,21 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
   auto value = [request](const char *name, float current) {
     return request->hasParam(name, true) ? request->getParam(name, true)->value().toFloat() : current;
   };
+  // Pressure tab: an unchecked box is not posted, the hidden field says the box was on the page.
+  const bool sensorDisabled = request->hasParam("pressureSensorDisabledShown", true)
+      ? request->hasParam("pressureSensorDisabled", true) : FMTData.pressureSensorDisabled;
+  if (sensorDisabled != FMTData.pressureSensorDisabled && calibrationRoutineActive()) {
+    request->send(409, "text/plain", "A calibration routine is running: the pressure sensor cannot be disabled or enabled now.");
+    return;
+  }
+  // While disabled (or being disabled) the calibration of the sensor is kept as stored.
+  const bool sensorLocked = sensorDisabled || FMTData.pressureSensorDisabled;
+  const auto sensorValue = [&](const char *name, float current) { return sensorLocked ? current : value(name, current); };
   const float exponent = value("FMTEffectiveVentingExponent", FMTData.FMTEffectiveVentingExponent);
   const float level = value("flowLevelFactor", FMTData.flowLevelFactor);
-  const float p1 = value("pressure1Bar", FMTData.pressure1Bar);
-  const float c0 = value("pressure0Current", FMTData.pressure0Current);
-  const float c1 = value("pressure1Current", FMTData.pressure1Current);
+  const float p1 = sensorValue("pressure1Bar", FMTData.pressure1Bar);
+  const float c0 = sensorValue("pressure0Current", FMTData.pressure0Current);
+  const float c1 = sensorValue("pressure1Current", FMTData.pressure1Current);
   if (!isValidFlowLevelFactor(level)) {
     request->send(400, "text/plain", "Invalid flow level factor: it must be from 0.5 to 1.5.");
     return;
@@ -1952,15 +1980,15 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
     request->send(400, "text/plain", "Effective venting exponent must be between 1.00 and 1.30.");
     return;
   }
-  if (!(p1 > 0.5f && p1 < FMTData.maximumPressure) || !isfinite(c0) || !isfinite(c1) || !(c1 > c0)) {
+  if (!sensorLocked && (!(p1 > 0.5f && p1 < FMTData.maximumPressure) || !isfinite(c0) || !isfinite(c1) || !(c1 > c0))) {
     request->send(400, "text/plain", "Invalid calibration values: point B must be above 0.5 bar and below the maximum security "
                   "pressure, and its current above that of point A.");
     return;
   }
   // Drift compensation: an empty reference temperature is unknown (NAN). The page shows 2 decimals:
   // a value within that rounding of the stored one is kept (the routines store more digits).
-  const auto postedCelsius = [request](const char *name, float stored) {
-    if (!request->hasParam(name, true)) return stored;
+  const auto postedCelsius = [request, sensorLocked](const char *name, float stored) {
+    if (sensorLocked || !request->hasParam(name, true)) return stored;
     String text = request->getParam(name, true)->value();
     text.trim();
     if (!text.length()) return NAN;
@@ -1969,15 +1997,15 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
   };
   const float t0 = postedCelsius("pressure0Celsius", FMTData.pressure0Celsius);
   const float t1 = postedCelsius("pressure1Celsius", FMTData.pressure1Celsius);
-  float driftSlope = value("pressureDriftSlope", FMTData.pressureDriftSlope);
+  float driftSlope = sensorValue("pressureDriftSlope", FMTData.pressureDriftSlope);
   if (fabsf(driftSlope - FMTData.pressureDriftSlope) <= 6e-3f) driftSlope = FMTData.pressureDriftSlope;
-  if ((!isnan(t0) && !isValidPressureCelsius(t0)) || (!isnan(t1) && !isValidPressureCelsius(t1)) ||
-      !isValidPressureDriftSlope(driftSlope)) {
+  if (!sensorLocked && ((!isnan(t0) && !isValidPressureCelsius(t0)) || (!isnan(t1) && !isValidPressureCelsius(t1)) ||
+      !isValidPressureDriftSlope(driftSlope))) {
     request->send(400, "text/plain", "Invalid drift compensation: reference temperatures from -10 to 50 C (or empty), "
                   "zero drift from -50 to 50 mbar/C.");
     return;
   }
-  if (driftSlope != 0.0f && (isnan(t0) || isnan(t1))) {
+  if (!sensorLocked && driftSlope != 0.0f && (isnan(t0) || isnan(t1))) {
     request->send(400, "text/plain", "The drift compensation needs the reference temperatures of points A and B.");
     return;
   }
@@ -2039,6 +2067,10 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
   }
   if (request->hasParam("nucleationWindow", true)) {
     FMTData.nucleationWindow = request->getParam("nucleationWindow", true)->value().toInt();
+  }
+  if (sensorDisabled != FMTData.pressureSensorDisabled) {
+    FMTData.pressureSensorDisabled = sensorDisabled; // applied by the main loop (pressureControl)
+    calibrationEventAppend(sensorDisabled ? "pressure-sensor-disabled" : "pressure-sensor-enabled", "calibration page");
   }
   writeFMTDataToNIV();
 
@@ -3293,7 +3325,10 @@ void handleControlDataPage(AsyncWebServerRequest *request) {
   strncat(html, buffer, remaining);
   
   remaining = BUFFER_SIZE - strlen(html) - 1;
-  sprintf(buffer, "<div class='r'><label>Press:</label><input type='number' step='0.01' value='%.1f' readonly></div>", ControlData.pressure);
+  if (FMTData.pressureSensorDisabled)
+    sprintf(buffer, "<div class='r'><label>Press:</label><input type='text' value='N/A' readonly></div>");
+  else
+    sprintf(buffer, "<div class='r'><label>Press:</label><input type='number' step='0.01' value='%.1f' readonly></div>", ControlData.pressure);
   strncat(html, buffer, remaining);
   
   remaining = BUFFER_SIZE - strlen(html) - 1;

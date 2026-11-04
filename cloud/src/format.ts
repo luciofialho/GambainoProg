@@ -5,6 +5,8 @@ import type { BatchRow, LogRow, SGReadingRow } from './db';
 const MODE_OFF = 0;
 const MODE_FERMENTING = 2;
 const MODE_MANUAL = 4;
+// GraphHistoryPoint.flags (Povoto/include/GraphHistory.h).
+const FLAG_PRESSURE_DISABLED = 1 << 3;
 
 function fixed(value: number | null, decimals: number, missing: string): string {
   return value === null ? missing : value.toFixed(decimals);
@@ -58,7 +60,7 @@ export function dashboardStatus(log: LogRow, batch: BatchRow | null, num: number
     temperature: fixed(log.temp, 1, 'ERR'),
     tempTarget: off ? '' : fixed(log.temp_sp, 1, 'n/a'),
     slowTarget: off ? '' : fixed(log.temp_slow, 1, 'n/a'),
-    pressure: fixed(log.press, 2, 'ERR'),
+    pressure: (log.flags & FLAG_PRESSURE_DISABLED) ? 'N/A' : fixed(log.press, 2, 'ERR'),
     pressureTarget: off ? '' : log.press_sp ? log.press_sp.toFixed(2) : 'n/a',
     co2Label: noBatch ? '' : co2Label,
     co2Mass: noBatch ? '' : fixed(log.co2_mass, 0, ''),

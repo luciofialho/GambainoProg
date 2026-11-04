@@ -224,6 +224,7 @@ bool startHoldTest(float minutes, uint8_t steps, const char *label, char *reason
   char text[100];
   if (SetPointData.mode != MODE_OFF) blocked = "Mode must be OFF";
   else if (taskWindowType != 0 || calibrationRoutineActive() || inTheMiddleOfRelief()) blocked = "Process in progress";
+  else if (FMTData.pressureSensorDisabled) blocked = "Pressure sensor disabled";
   else if (!isfinite(ControlData.pressure) || ControlData.pressure < HOLD_MIN_START_PRESSURE)
     blocked = "Insufficient pressure (min 0.3 bar)";
   else if (!(minutes >= HOLD_MIN_MINUTES && minutes <= HOLD_MAX_MINUTES)) blocked = "Duration must be from 1 to 4320 min";

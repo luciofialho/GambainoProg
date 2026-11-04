@@ -147,7 +147,7 @@ extern float sgPointGenerationTime;
 extern bool pressureSensorUnstable;
 extern bool pressureSensorConnected;
 extern bool debugPressureOverride;
-// Connected sensor (or debugging) and a finite reading.
+// Connected sensor (or debugging), not disabled (docs/pressure-sensor-disabled.md), and a finite reading.
 bool pressureReadingValid();
 // Acquisition time (millis) of the latest filtered pressure/current.
 unsigned long pressureAcquisitionMillis();

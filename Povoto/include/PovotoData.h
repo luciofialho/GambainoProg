@@ -75,7 +75,10 @@ struct FMTData_t {
   // Standard error of that slope, mbar/C, saved with it by "Use test zero and slope" (NAN = unknown: typed,
   // or saved before; the venting test then takes 10% of the slope).
   float pressureDriftSlopeError;
-  float maximumPressure;      // security pressure (valve opens above it)
+  // Contingency for a failed sensor (docs/pressure-sensor-disabled.md): the INA226 is still read,
+  // the pressure is 0 and shown as N/A, no alarm, the CO2 accounting is frozen.
+  bool pressureSensorDisabled;
+  float maximumPressure;     // security pressure (valve opens above it)
   float maxSetPointPressure;   // highest pressure set point accepted (NVS maxSetPress)
   float lastExpTankVolume;     // last expansion tank volume typed on the fermenter volume routine (NVS lastExpTankVol)
   int   nucleationWindow;

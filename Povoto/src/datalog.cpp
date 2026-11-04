@@ -65,7 +65,8 @@ static bool buildBrewfatherPayload(char *out, size_t outSize) {
   const float extTemp = isValidTemp(environmentTemp) ? environmentTemp : NAN;
   const float targetTemp = isValidTemp(SetPointData.setPointTemp) ? SetPointData.setPointTemp : NAN;
   const float gravity = (beerSG >= 0.0f && beerSG <= 1.1f) ? beerSG : NAN;
-  const float pressure = (ControlData.pressure >= 0.0f && ControlData.pressure <= 3.0f) ? ControlData.pressure : NAN;
+  const float pressure = (!FMTData.pressureSensorDisabled && ControlData.pressure >= 0.0f && ControlData.pressure <= 3.0f)
+      ? ControlData.pressure : NAN;
   const float bpm = getBeerCO2EvolutionGramsPerLiterPerDay();
 
   char tempField[40] = "";
@@ -332,7 +333,7 @@ void doDataLog() {
     GLogAddData(CountersData.totalReliefCount,0);
     GLogAddData(ControlData.temperature, 2);
     GLogAddData(SetPointData.setPointTemp, 2);
-    GLogAddData(ControlData.pressure, 6);
+    GLogAddData(FMTData.pressureSensorDisabled ? NAN : ControlData.pressure, 6); // blank while disabled
     GLogAddData(SetPointData.setPointPressure, 6);
     GLogAddData(getReportedCO2EvolutionGramsPerLiterPerDay(), 3); // source in gCO2Source
     GLogAddData(CountersData.headSpaceVolume, 3);

@@ -13,6 +13,8 @@ enum GraphHistoryFlags : uint32_t {
   GRAPH_RATE_HELD = 1U << 0,
   GRAPH_RATE_TRANSITION = 1U << 1,
   GRAPH_SYNTHETIC = 1U << 2,
+  // Pressure sensor disabled (docs/pressure-sensor-disabled.md): pressure NAN shown as N/A, not ERR.
+  GRAPH_PRESSURE_DISABLED = 1U << 3,
 };
 
 // Unavailable numeric values are NAN, never zero or NOTaTEMP.

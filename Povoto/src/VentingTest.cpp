@@ -520,6 +520,7 @@ bool startVentingTest(uint8_t label, bool co2, float volume, char *reason, size_
   if (label >= VENTING_LABEL_COUNT) blocked = "Invalid label";
   else if (SetPointData.mode != MODE_OFF) blocked = "Mode must be OFF";
   else if (taskWindowType != 0 || calibrationRoutineActive() || inTheMiddleOfRelief()) blocked = "Process in progress";
+  else if (FMTData.pressureSensorDisabled) blocked = "Pressure sensor disabled";
   else if (!isfinite(ControlData.pressure) || ControlData.pressure < VT_MIN_START_PRESSURE)
     blocked = "Insufficient pressure (min 0.8 bar; start at ~1.9 bar)";
   else if (!(volume > 1.0f && volume <= 1000.0f)) blocked = "Invalid test volume";
