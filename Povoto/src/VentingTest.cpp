@@ -35,6 +35,14 @@ static constexpr float VT_END_PRESSURE = 0.1f;            // below it the test e
 // Reduced chi-square: noise floor of a settled reading and timing noise.
 static constexpr float VT_NOISE_FLOOR_BAR = 0.00005f;
 static constexpr float VT_TIMING_NOISE_S = 0.002f;
+// Settling error of each settled reading (the slow errors the noise of the 10 s mean does not see), in the
+// chi-square only. PROVISIONAL: 0.3 mbar took the chi-square of the Aimbere test of 26/10/2026 (68.25 L, no zero
+// compensation) from 4.77 to 0.89 (0.2 -> 1.60, 0.4 -> 0.55), so part of it is zero drift. To be fixed by the
+// rms of the residuals of two or three new tests with the compensation on (docs/venting-test.md, section 2).
+static constexpr float VT_SETTLE_BAR = 0.0003f;
+// Standard error of a zero drift slope with none saved (typed, or saved before it was kept): this fraction of it.
+static constexpr float VT_ZERO_SLOPE_ERROR_FRACTION = 0.1f;
+static constexpr uint8_t VT_ZERO_SE_NONE = 0, VT_ZERO_SE_STORED = 1, VT_ZERO_SE_FRACTION = 2;
 static constexpr float VT_MIN_START_PRESSURE = 0.8f;
 static constexpr float VT_LEVEL_MARGIN = 0.15f;     // a level must be this far below the start
 // The maximum of a step: with a flow restriction at the valve outlet (docs/vent.md) a step of 0.4 bar in 130 L takes 100-175 s.
@@ -74,8 +82,13 @@ struct VentReleaseRaw {
   float pInf, tauSeconds, ampBar; // exponential recovery of the wait (PressureWait::fitRecovery): settled pressure, tau, amplitude
   float endSlope, tempEndK;       // least-squares slope of the last 60 s of the wait (bar/min) and the fermenter temperature at its end
   float p1Noise, p2Noise;     // standard error of the P1 / P2 means (bar)
+  float ambientEndC;          // ambient of the zero compensation (pressureCompensationCelsius) at the end of the wait
+  uint16_t ambientAgeS;       // age of that reading, s (0xFFFF = none)
+  float pinfPredicted;        // residual the P_inf would predict, s (NAN: not fitted or without both P_inf)
   uint8_t level, kind;
 } __attribute__((packed));
+
+static constexpr uint16_t VT_AGE_NONE = 0xFFFF;
 
 static inline uint8_t releaseKind(const VentReleaseRaw &x) { return x.kind & ~VT_KIND_UNSETTLED; }
 
@@ -87,7 +100,13 @@ struct VentTestRecord {
   char firmware[24];
   VentModel::Curve curve;
   float shapeRmsPercent, driftPercent, driftSePercent;
-  float chiSquare;            // reduced chi-square of the fit
+  float chiSquare;            // reduced chi-square of the fit: mean noise, settling and zero drift
+  float chiSquareWhite;       // with the mean noise and the timing only (the chi-square before 03/11/2026)
+  float chiSquareNoSettle, chiSquareNoZero; // without the settling term / without the zero term
+  float pinfCorrelation;      // residuals against the ones the P_inf would predict
+  float settleMbar;           // VT_SETTLE_BAR of the test, mbar
+  float zeroSlope, zeroSlopeError; // compensation slope in use and the sigma of it used, mbar/C (0 / NAN = off)
+  uint8_t zeroCompensated, zeroSeSource; // VT_ZERO_SE_*
   float vsReference[3], vsSaved[3];
   VentReleaseRaw rel[VT_MAX_RELEASES];
 } __attribute__((packed));
@@ -99,8 +118,8 @@ struct VentHistoryHeader {
 } __attribute__((packed));
 
 // New file and magic with the (k, beta) curve: the cubic history "/venttests.bin" (magic "VTH3") is left alone for the fallback firmware.
-static constexpr const char *VT_FILE = "/venttest6.bin";
-static constexpr uint32_t VT_MAGIC = 0x38485456UL; // "VTH8" (48 releases, noise, chi-square; Patm source 0 SideKick / 1 altitude; curve k, beta without t0; ambient per release; P_inf, end slope and end temperature of each wait)
+static constexpr const char *VT_FILE = "/venttest7.bin";
+static constexpr uint32_t VT_MAGIC = 0x39485456UL; // "VTH9" (48 releases, noise, chi-square; Patm source 0 SideKick / 1 altitude; curve k, beta without t0; ambient per release; P_inf, end slope and end temperature of each wait; ambient at the end of each wait, chi-square diagnostics and the zero compensation)
 static constexpr uint8_t VT_HISTORY = 50;
 
 static bool readHeader(File &f, VentHistoryHeader &h) {
@@ -152,6 +171,23 @@ static bool appendRecord(const VentTestRecord &r) {
 }
 
 // ----- Fit -----
+// Change of the sensor zero between the P1 reading (end of the previous wait) and the P2 reading (end of this
+// one), bar: the sigma of the compensation slope times the change of its ambient temperature. NAN (no term)
+// without compensation, for the first release or without both ambient temperatures.
+static float zeroSigmaBar(const VentTestRecord &r, uint8_t i) {
+  if (!r.zeroCompensated || i == 0 || i >= r.count || !isfinite(r.zeroSlopeError)) return NAN;
+  const float now = r.rel[i].ambientEndC, before = r.rel[i - 1].ambientEndC;
+  return isfinite(now) && isfinite(before) ? r.zeroSlopeError * fabsf(now - before) / 1000.0f : NAN;
+}
+
+// The ambient reading at the end of this wait is the one of the end of the previous wait (a SideKick packet comes
+// every 60 s): its change is 0 and the zero term is underestimated. -1 = unknown.
+static int sameAmbientReading(const VentTestRecord &r, uint8_t i) {
+  const VentReleaseRaw &x = r.rel[i];
+  if (i == 0 || x.ambientAgeS == VT_AGE_NONE || !isfinite(x.seconds) || !isfinite(x.waitSeconds)) return -1;
+  return x.ambientAgeS > x.seconds + x.waitSeconds ? 1 : 0;
+}
+
 static float tauRatioMinusOne(const VentModel::Curve &other, const VentModel::Curve &test, float p) {
   if (!VentModel::validCurve(other)) return NAN;
   return float(VentModel::tauRef(other, p, Patm) / VentModel::tauRef(test, p, Patm) - 1.0); // test flow / other flow - 1
@@ -166,8 +202,11 @@ static void fitRecord(VentTestRecord &r) {
   VentModel::Release rel[VT_MAX_RELEASES];
   uint8_t index[VT_MAX_RELEASES];
   float exponents[VT_MAX_RELEASES], residuals[VT_MAX_RELEASES], measured[VT_MAX_RELEASES];
-  float noise1[VT_MAX_RELEASES], noise2[VT_MAX_RELEASES];
+  float noise1[VT_MAX_RELEASES], noise2[VT_MAX_RELEASES], zero[VT_MAX_RELEASES];
   uint8_t n = 0, nm = 0;
+  for (uint8_t i = 0; i < r.count; ++i) r.rel[i].pinfPredicted = NAN;
+  r.chiSquare = r.chiSquareWhite = r.chiSquareNoSettle = r.chiSquareNoZero = r.pinfCorrelation = NAN;
+  r.settleMbar = 1000.0f * VT_SETTLE_BAR;
   for (uint8_t i = 0; i < r.count; ++i) {
     const VentReleaseRaw &x = r.rel[i];
     // The first release is left out: its P1 is the pressure of the start, not the settled P2 of a release, and it was the
@@ -177,6 +216,7 @@ static void fitRecord(VentTestRecord &r) {
     rel[n] = {x.seconds, x.p1, x.pClose, x.p2, x.tempK};
     noise1[n] = x.p1Noise;
     noise2[n] = x.p2Noise;
+    zero[n] = zeroSigmaBar(r, i);
     index[n++] = i;
     if (isfinite(x.pClose)) {
       const double m = VentModel::releaseExponent(x.p1, x.pClose, x.p2, r.patm, NAN);
@@ -233,10 +273,28 @@ static void fitRecord(VentTestRecord &r) {
   r.shapeRmsPercent = shapeN ? float(100.0 * sqrt(shape / shapeN)) : NAN;
   r.driftPercent = driftN ? float(100.0 * drift / driftN) : NAN;
   r.driftSePercent = driftN ? float(100.0 * shortSd * sqrt(2.0) / 2.0 / sqrt((double)driftN)) : NAN;
-  // Residuals against the noise of each reading: ~1 when the model follows the
-  // data; well above 1 (limit 3), the shape does not follow.
-  r.chiSquare = float(VentModel::reducedChiSquare(curve, rel, noise1, noise2, residuals, exponents, n, r.volume,
-                                                  r.patm, r.co2, VT_NOISE_FLOOR_BAR, VT_TIMING_NOISE_S));
+  // Residuals against the expected error of each reading (mean noise, settling, zero drift): ~1 when the model
+  // follows the data; above 3, the shape, the waits or the drift are off (the chi-squares without each term tell
+  // how much each one changes it).
+  const auto chi = [&](float settle, bool withZero) {
+    return float(VentModel::reducedChiSquare(curve, rel, noise1, noise2, residuals, exponents, n, r.volume, r.patm,
+                                             r.co2, VT_NOISE_FLOOR_BAR, VT_TIMING_NOISE_S, settle,
+                                             withZero ? zero : nullptr));
+  };
+  r.chiSquare = chi(VT_SETTLE_BAR, true);
+  r.chiSquareWhite = chi(0.0f, false);
+  r.chiSquareNoSettle = chi(0.0f, true);
+  r.chiSquareNoZero = chi(VT_SETTLE_BAR, false);
+  // Diagnostic only: does the extrapolated P_inf predict the residual of each release? (The P1 of a release is the
+  // P2 of the record before it.)
+  float predicted[VT_MAX_RELEASES];
+  for (uint8_t i = 0; i < n; ++i) {
+    const float pInf1 = r.rel[index[i] - 1].pInf; // index[i] >= 1: the first release is not fitted
+    predicted[i] = float(VentModel::pinfPredictedResidual(curve, rel[i], r.volume, r.patm, exponents[i], r.co2, pInf1,
+                                                          r.rel[index[i]].pInf));
+    r.rel[index[i]].pinfPredicted = predicted[i];
+  }
+  r.pinfCorrelation = float(VentModel::finiteCorrelation(residuals, predicted, n));
   const float pressures[3] = {1.8f, 1.2f, 0.8f};
   for (uint8_t i = 0; i < 3; ++i) {
     r.vsReference[i] = tauRatioMinusOne(FMTData.ventReferenceCurve, curve, pressures[i]);
@@ -260,6 +318,7 @@ static void summaryFrom(const VentTestRecord &r, VentingTestSummary &s) {
   s.curve = r.curve;
   s.shapeRmsPercent = r.shapeRmsPercent;
   s.chiSquare = r.chiSquare;
+  s.chiSquareWhite = r.chiSquareWhite;
   s.driftPercent = r.driftPercent;
   s.driftSePercent = r.driftSePercent;
   for (uint8_t i = 0; i < 3; ++i) {
@@ -434,10 +493,11 @@ static void finishTest(const char *outcome) {
   if (test && test->count > 0) {
     fitRecord(*test);
     const bool saved = appendRecord(*test);
-    char details[240];
-    snprintf(details, sizeof(details), "%s, %s, %u releases, %s; chi2 %.2f, drift %+.2f%%, "
+    char details[280];
+    snprintf(details, sizeof(details), "%s, %s, %u releases, %s; chi2 %.2f (white %.2f%s), drift %+.2f%%, "
              "vs reference %+.2f/%+.2f/%+.2f%%, fit %lu ms%s", ventingTestLabelName(test->label), test->co2 ? "CO2" : "air",
-             test->count, outcome, test->chiSquare, test->driftPercent,
+             test->count, outcome, test->chiSquare, test->chiSquareWhite,
+             test->zeroCompensated ? "" : ", zero not compensated", test->driftPercent,
              100.0f * test->vsReference[0], 100.0f * test->vsReference[1], 100.0f * test->vsReference[2],
              lastFitMillis, saved ? "" : " (history NOT saved)");
     calibrationEventAppend("venting-test", details);
@@ -486,6 +546,20 @@ bool startVentingTest(uint8_t label, bool co2, float volume, char *reason, size_
   test->ambientC = ambientNow();
   test->fermenterC = ControlData.temperature;
   snprintf(test->firmware, sizeof(test->firmware), "%s", BUILD_ID); // 20 characters, fits the 24 of the stored record
+  // Zero compensation in use: the sigma of its slope enters the chi-square (zero term). Without it the term is
+  // 0 and the chi-square includes the uncompensated drift.
+  test->zeroCompensated = pressureCompensationConfigured() ? 1 : 0;
+  test->zeroSlope = FMTData.pressureDriftSlope;
+  if (!test->zeroCompensated) {
+    test->zeroSlopeError = NAN;
+    test->zeroSeSource = VT_ZERO_SE_NONE;
+  } else if (isfinite(FMTData.pressureDriftSlopeError)) {
+    test->zeroSlopeError = FMTData.pressureDriftSlopeError;
+    test->zeroSeSource = VT_ZERO_SE_STORED;
+  } else {
+    test->zeroSlopeError = VT_ZERO_SLOPE_ERROR_FRACTION * fabsf(FMTData.pressureDriftSlope);
+    test->zeroSeSource = VT_ZERO_SE_FRACTION;
+  }
   // Level 1 is the start pressure; then each table level well below it.
   levelCount = 0;
   levelTargets[levelCount++] = ControlData.pressure;
@@ -523,7 +597,8 @@ static void openRelease(float p1, unsigned long now) {
   x.p1 = p1;
   x.p1Noise = currentP1Noise;
   x.pClose = x.p2 = x.p2Noise = NAN;
-  x.pInf = x.tauSeconds = x.ampBar = x.endSlope = x.tempEndK = NAN;
+  x.pInf = x.tauSeconds = x.ampBar = x.endSlope = x.tempEndK = x.ambientEndC = x.pinfPredicted = NAN;
+  x.ambientAgeS = VT_AGE_NONE;
   x.tempK = 273.15f + ControlData.temperature;
   x.ambientC = ambientNow(); // SideKick packet every 60 s: it can be missing for a while after a reboot
   x.level = currentLevel;
@@ -607,6 +682,10 @@ void processVentingTest() {
       // The pressure still falling at the end of the wait is a leak or the gas still cooling (10 mbar per K at 2 bar): both are logged.
       x.endSlope = wait->slopePerMinute(60000UL);
       x.tempEndK = 273.15f + ControlData.temperature;
+      // The ambient the zero compensation applied to this P2, and the age of that reading.
+      x.ambientEndC = pressureCompensationCelsius();
+      const unsigned long ageMs = pressureCompensationAgeMs();
+      x.ambientAgeS = ageMs == ULONG_MAX ? VT_AGE_NONE : (uint16_t)std::min<unsigned long>(ageMs / 1000UL, VT_AGE_NONE - 1);
       const float slope = waitSlope; // set by waitDone() in this same pass
       if (!(isfinite(slope) && fabsf(slope) < stableLimit)) x.kind |= VT_KIND_UNSETTLED;
       portENTER_CRITICAL(&testLock);
@@ -688,6 +767,17 @@ static bool appendCsvRow(VentCsvExport &e, String &line) {
   line += ';';
   csvNumber(line, 1000.0f * x.p1Noise, 4);
   csvNumber(line, 1000.0f * x.p2Noise, 4);
+  csvNumber(line, x.ambientEndC, 2);
+  if (x.ambientAgeS != VT_AGE_NONE) line += String(x.ambientAgeS);
+  line += ';';
+  const int same = sameAmbientReading(r, e.releaseIndex);
+  line += same < 0 ? "" : (same ? "yes" : "no");
+  line += ';';
+  // The sigmas of the chi-square, computed from what is stored.
+  csvNumber(line, 1000.0f * fmaxf(isfinite(x.p1Noise) ? x.p1Noise : 0.0f, VT_NOISE_FLOOR_BAR), 4);
+  csvNumber(line, 1000.0f * fmaxf(isfinite(x.p2Noise) ? x.p2Noise : 0.0f, VT_NOISE_FLOOR_BAR), 4);
+  csvNumber(line, 1000.0f * zeroSigmaBar(r, e.releaseIndex), 4);
+  csvNumber(line, 1000.0f * x.pinfPredicted, 1);
   csvNumber(line, r.fitted ? r.curve.k : NAN, 4);
   csvNumber(line, r.fitted ? r.curve.beta : NAN, 5);
   csvNumber(line, r.shapeRmsPercent, 3);
@@ -695,6 +785,16 @@ static bool appendCsvRow(VentCsvExport &e, String &line) {
   csvNumber(line, r.driftPercent, 3);
   csvNumber(line, r.driftSePercent, 3);
   for (uint8_t i = 0; i < 3; ++i) csvNumber(line, 100.0f * r.vsReference[i], 3);
+  csvNumber(line, r.settleMbar, 2);
+  csvNumber(line, r.chiSquareWhite, 3);
+  csvNumber(line, r.chiSquareNoSettle, 3);
+  csvNumber(line, r.chiSquareNoZero, 3);
+  csvNumber(line, r.pinfCorrelation, 3);
+  line += r.zeroCompensated ? "on;" : "off;";
+  csvNumber(line, r.zeroCompensated ? r.zeroSlope : NAN, 3);
+  csvNumber(line, r.zeroSlopeError, 4);
+  line += r.zeroSeSource == VT_ZERO_SE_STORED ? "stored" : r.zeroSeSource == VT_ZERO_SE_FRACTION ? "10pct" : "";
+  line += ';';
   line.remove(line.length() - 1);
   line += '\n';
   return true;
@@ -720,6 +820,8 @@ void handleVentingTestCSV(AsyncWebServerRequest *request) {
     e->live = true;
     e->record.fitted = 0;
     e->record.shapeRmsPercent = e->record.chiSquare = NAN;
+    e->record.chiSquareWhite = e->record.chiSquareNoSettle = e->record.chiSquareNoZero = NAN;
+    e->record.pinfCorrelation = e->record.settleMbar = NAN;
     e->record.driftPercent = e->record.driftSePercent = NAN;
     for (uint8_t i = 0; i < 3; ++i) e->record.vsReference[i] = e->record.vsSaved[i] = NAN;
     fileName = calibrationFileName("Venting", e->record.epoch, true);
@@ -755,8 +857,12 @@ void handleVentingTestCSV(AsyncWebServerRequest *request) {
               e->pending = "test;date_time;epoch;batch;label;gas;volume_L;patm_bar;patm_source;"
                            "firmware;release;level;kind;t_requested_s;t_real_s;P1_bar;P_close_bar;P2_bar;Pinf_bar;Pinf_tau_s;Pinf_amp_mbar;end_slope_mbar_min;temp_end_K;temp_ferm_K;temp_amb_C;wait_s;settled;"
                            "P1_noise_mbar;P2_noise_mbar;"
+                           "Tamb_end_C;Tamb_age_s;Tamb_same_reading;sigma_mean1_mbar;sigma_mean2_mbar;sigma_zero_mbar;"
+                           "pinf_pred_residual_ms;"
                            "fit_K_s;fit_beta;shape_rms_pct;chi2_reduced;drift_pct;drift_se_pct;"
-                           "vs_ref_1_8_pct;vs_ref_1_2_pct;vs_ref_0_8_pct\n";
+                           "vs_ref_1_8_pct;vs_ref_1_2_pct;vs_ref_0_8_pct;"
+                           "settle_const_mbar;chi2_reduced_white;chi2_no_settle;chi2_no_zero;pinf_residual_corr;"
+                           "zero_comp;zero_slope_mbar_C;zero_slope_se;zero_slope_se_source\n";
               e->headerSent = true;
             } else {
               bool row = false;

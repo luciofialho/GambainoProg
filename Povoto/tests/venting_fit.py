@@ -1,7 +1,7 @@
 """Redo the venting-test fit outside the board (docs/venting-test.md).
 
 Usage:
-  python tests/venting_fit.py venting_test.csv [--test N] [--keep-first]
+  python tests/venting_fit.py venting_test.csv [--test N] [--keep-first] [--settle-mbar 0.3]
   python tests/venting_fit.py --selftest
 
 Reads the CSV of /calibration/venting.csv (';' separated, ',' decimals),
@@ -9,8 +9,10 @@ fits the valve + outlet model ("K-beta model") tau(P) = k / psi_eff(P) like the
 firmware (tests/vent_model.py mirrors include/VentModel.h; there is no t0: the
 opening delay is taken equal to the closing delay) and prints, per test:
 k and beta, the residual of each release (in ms and as the equivalent
-pressure in mbar), the reduced chi-square (residuals against the noise of each
-reading; limit 3), the drift and the comparison with the firmware's own fit.
+pressure in mbar), the reduced chi-square (residuals against the expected error
+of each reading: mean noise, settling and zero drift; limit 3) with the
+chi-squares without each term, the correlation of the residuals with the ones
+the P_inf would predict, the drift and the comparison with the firmware's own fit.
 The first release is left out of the fit, as in the firmware (--keep-first
 keeps it).
 --selftest builds a synthetic test (known curve, cooling and noise) and
@@ -46,7 +48,22 @@ def load(path):
                 "end_slope": number(row.get("end_slope_mbar_min")), "temp_end_k": number(row.get("temp_end_K")),
                 "noise1": number(row.get("P1_noise_mbar")) / 1000.0,
                 "noise2": number(row.get("P2_noise_mbar")) / 1000.0,
+                "tamb_end": number(row.get("Tamb_end_C")),
+                "fw_sigma_zero_mbar": number(row.get("sigma_zero_mbar")),
+                "fw_pinf_pred_ms": number(row.get("pinf_pred_residual_ms")),
             })
+    for t in tests.values():
+        meta = t["meta"]
+        t["has_tamb_end"] = "Tamb_end_C" in meta
+        # sigma of the zero slope used by the board (mbar/C; empty without compensation)
+        slope_se = number(meta.get("zero_slope_se")) if meta.get("zero_comp") == "on" else 0.0
+        previous = None
+        for r in t["releases"]:
+            # The P1 of a release is the P2 of the one before: its P_inf and the ambient at the end of its wait.
+            r["p_inf1"] = previous["p_inf"] if previous else float("nan")
+            delta = abs(r["tamb_end"] - previous["tamb_end"]) if previous else float("nan")
+            r["sigma_zero"] = slope_se * delta / 1000.0 if math.isfinite(slope_se) and math.isfinite(delta) else 0.0
+            previous = r
     return tests
 
 
@@ -70,9 +87,24 @@ def fit(releases, volume, patm, co2):
 
 
 CHI_SQUARE_LIMIT = 3.0
+# Settling error of each settled reading (VENT_SETTLE_MBAR, provisional): docs/venting-test.md, section 2.
+SETTLE_MBAR = 0.3
 
 
-def summary(result, valid, volume=None, patm=None, co2=False):
+def summary(result, valid, volume=None, patm=None, co2=False, settle_mbar=None):
+    settle = (SETTLE_MBAR if settle_mbar is None else settle_mbar) / 1000.0
+    curve = vm.make_curve(result["k"], result["beta"], result["p_min"], result["p_max"])
+
+    def chi2(settle_bar, use_zero):
+        if volume is None:
+            return float("nan")
+        return vm.reduced_chi_square(curve, valid, result["residuals"], result["exponents"], volume, patm, co2,
+                                     settle_bar=settle_bar, use_zero=use_zero)
+
+    predicted = [vm.pinf_predicted_residual(curve, r, m, volume, patm, co2, r.get("p_inf1", float("nan")),
+                                            r.get("p_inf", float("nan")))
+                 if volume is not None else float("nan")
+                 for r, m in zip(valid, result["exponents"])]
     shape = [res / r["t"] for r, res in zip(valid, result["residuals"]) if r["t"] >= 4.0]
     short = [res for r, res in zip(valid, result["residuals"]) if r["t"] <= 2.2]
     drifts = []
@@ -88,9 +120,14 @@ def summary(result, valid, volume=None, patm=None, co2=False):
         "drift_pct": 100 * statistics.mean(drifts) if drifts else float("nan"),
         # Each drift is a difference of two short residuals: sd * sqrt(2) / 2 s per level.
         "drift_se_pct": 100 * short_sd * math.sqrt(2) / 2.0 / math.sqrt(len(drifts)) if drifts else float("nan"),
-        "chi2": vm.reduced_chi_square(vm.make_curve(result["k"], result["beta"], result["p_min"], result["p_max"]), valid,
-                                      result["residuals"], result["exponents"], volume, patm, co2)
-                if volume is not None else float("nan"),
+        "chi2": chi2(settle, True),
+        "chi2_white": chi2(0.0, False),
+        "chi2_no_settle": chi2(0.0, True),
+        "chi2_no_zero": chi2(settle, False),
+        "pinf_predicted": predicted,
+        "pinf_corr": vm.correlation(result["residuals"], predicted),
+        "pinf_n": sum(1 for p in predicted if math.isfinite(p)),
+        "settle_mbar": 1000 * settle,
     }
 
 
@@ -107,18 +144,34 @@ def report(name, test):
     print("tau(P) = k / psi_eff(P): k %.3f s, beta %.4f (100 L air, 20 C), %.2f-%.2f bar"
           % (result["k"], result["beta"], result["p_min"], result["p_max"]))
     print("exponent of the releases without P_close: %.3f" % result["fallback_exponent"])
+    if not test["has_tamb_end"]:
+        print("WARNING: no Tamb_end_C column (CSV of an older firmware): sigma_zero = 0")
+    elif meta.get("zero_comp") != "on":
+        print("WARNING: zero not compensated: sigma_zero = 0 (the chi-square includes the uncompensated drift)")
     s = summary(result, valid, volume, patm, co2)
-    print("reduced chi-square %.2f%s; shape residual %.3f%% rms (>= 4 s); "
+    print("reduced chi-square %.2f%s (settling %.2f mbar per reading); shape residual %.3f%% rms (>= 4 s); "
           "residual sd of the releases <= 2 s %.1f ms; drift %+.3f%% +- %.3f%%"
-          % (s["chi2"], " (ABOVE %.0f: the model does not follow the data)" % CHI_SQUARE_LIMIT
-             if s["chi2"] > CHI_SQUARE_LIMIT else "", s["shape_rms_pct"], s["short_sd_ms"], s["drift_pct"],
-             s["drift_se_pct"]))
-    print(" rel lvl kind   t_req   t_real      P1     P2   exp  resid_ms resid_mbar  noise1  noise2 (mbar)")
-    for r, res, m in zip(valid, result["residuals"], result["exponents"]):
+          % (s["chi2"], " (ABOVE %.0f)" % CHI_SQUARE_LIMIT
+             if s["chi2"] > CHI_SQUARE_LIMIT else "", s["settle_mbar"], s["shape_rms_pct"], s["short_sd_ms"],
+             s["drift_pct"], s["drift_se_pct"]))
+    print("chi-square white (mean noise and timing only) %.2f, without settling %.2f, without zero %.2f; "
+          "correlation of the residual with the one predicted by P_inf %.2f (%d releases)"
+          % (s["chi2_white"], s["chi2_no_settle"], s["chi2_no_zero"], s["pinf_corr"], s["pinf_n"]))
+    print(" rel lvl kind   t_req   t_real      P1     P2   exp  resid_ms resid_mbar  noise1  noise2  zero (mbar) Pinf_pred_ms")
+    for r, res, m, pred in zip(valid, result["residuals"], result["exponents"], s["pinf_predicted"]):
         _, s2 = vm.release_sensitivities(curve, volume, r["temp_k"], r["p1"], r["p2"], patm, m, co2)
-        print("%4d %3d %-5s %6.2f %8.4f %7.4f %6.4f %5.3f %8.1f %10.3f %7.3f %7.3f"
+        print("%4d %3d %-5s %6.2f %8.4f %7.4f %6.4f %5.3f %8.1f %10.3f %7.3f %7.3f %7.3f %10.1f"
               % (r["release"], r["level"], r["kind"], r["requested"], r["t"], r["p1"], r["p2"], m,
-                 1000 * res, 1000 * res / s2, 1000 * r.get("noise1", float("nan")), 1000 * r.get("noise2", float("nan"))))
+                 1000 * res, 1000 * res / s2, 1000 * r.get("noise1", float("nan")), 1000 * r.get("noise2", float("nan")),
+                 1000 * r.get("sigma_zero", 0.0), 1000 * pred))
+    fw_pred = [(r["fw_pinf_pred_ms"], 1000 * p) for r, p in zip(valid, s["pinf_predicted"])
+               if math.isfinite(r.get("fw_pinf_pred_ms", float("nan"))) and math.isfinite(p)]
+    fw_zero = [(r["fw_sigma_zero_mbar"], 1000 * r["sigma_zero"]) for r in valid
+               if math.isfinite(r.get("fw_sigma_zero_mbar", float("nan")))]
+    if fw_pred or fw_zero:
+        print("firmware against the script: P_inf prediction max diff %.2f ms, sigma_zero max diff %.4f mbar"
+              % (max((abs(a - b) for a, b in fw_pred), default=float("nan")),
+                 max((abs(a - b) for a, b in fw_zero), default=float("nan"))))
     extrapolated = [(r, 1000 * (r["p_inf"] - r["p2"])) for r in valid if math.isfinite(r["p_inf"])]
     if extrapolated:
         print("P_inf (extrapolated by the firmware from the recovery of each wait) minus the P2 read, mbar: mean %+.2f, by wait:"
@@ -128,8 +181,11 @@ def report(name, test):
     if slopes:
         print("slope of the last 60 s of each wait, mbar/min (negative = falling: a leak, or the gas still cooling at ~10 mbar/K):")
         print("  " + " ".join("%d:%+.2f" % x for x in slopes))
-    print("firmware: chi-square %s, drift %s +- %s %%"
-          % (meta.get("chi2_reduced", ""), meta["drift_pct"], meta["drift_se_pct"]))
+    print("firmware: chi-square %s (white %s, without settling %s, without zero %s; P_inf correlation %s), "
+          "drift %s +- %s %%"
+          % (meta.get("chi2_reduced", ""), meta.get("chi2_reduced_white", "-"), meta.get("chi2_no_settle", "-"),
+             meta.get("chi2_no_zero", "-"), meta.get("pinf_residual_corr", "-"), meta["drift_pct"],
+             meta["drift_se_pct"]))
     fw = [number(meta.get(k)) for k in ("fit_K_s", "fit_beta")]
     if all(math.isfinite(x) for x in fw):
         fw_curve = vm.make_curve(fw[0], fw[1], result["p_min"], result["p_max"])
@@ -187,7 +243,8 @@ def selftest():
     result, valid = fit(releases, volume, patm, False)
     curve = vm.make_curve(result["k"], result["beta"], 0.0, 3.0)
     errors = [100 * (vm.tau_ref(curve, q, patm) / vm.tau_ref(truth, q, patm) - 1) for q in (1.8, 1.2, 0.8, 0.5, 0.3)]
-    s = summary(result, valid, volume, patm, False)
+    # No recovery and no settling error in the synthetic test: only the reading noise.
+    s = summary(result, valid, volume, patm, False, settle_mbar=0.0)
     print(f"selftest: {len(valid)} releases from 1.9 to {p:.2f} bar (the first one is left out); "
           f"tau error at 1.8/1.2/0.8/0.5/0.3 bar: " + " / ".join(f"{e:+.3f}%" for e in errors) +
           f"; shape {s['shape_rms_pct']:.3f}% rms; "
@@ -198,14 +255,17 @@ def selftest():
 
 
 def main():
+    global KEEP_FIRST, SETTLE_MBAR
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("csv", nargs="?")
     parser.add_argument("--test", help="test number in the CSV (default: all)")
     parser.add_argument("--keep-first", action="store_true", help="keep the first release in the fit (the firmware leaves it out)")
+    parser.add_argument("--settle-mbar", type=float, default=SETTLE_MBAR,
+                        help="settling error of each settled reading in the chi-square (default %.2f)" % SETTLE_MBAR)
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
-    global KEEP_FIRST
     KEEP_FIRST = args.keep_first
+    SETTLE_MBAR = args.settle_mbar
     if args.selftest:
         return selftest()
     if not args.csv:

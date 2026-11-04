@@ -161,6 +161,8 @@ float convertCurrentToPressureAt(float current, float celsius);
 bool pressureCompensationConfigured();
 // Ambient temperature of the compensation: the last valid reading, held 10 min; NAN = none.
 float pressureCompensationCelsius();
+// Age of the reading behind pressureCompensationCelsius() (a SideKick packet comes every 60 s); ULONG_MAX = none.
+unsigned long pressureCompensationAgeMs();
 // Change of a calibration current from fromCelsius to toCelsius, mA (0 without compensation).
 float pressureThermalShiftMilliamp(float fromCelsius, float toCelsius);
 void markPressureSetpointChanged(bool slow);

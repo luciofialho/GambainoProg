@@ -7,6 +7,8 @@ void temperatureControl();
 // fromSideKick: sent by the SideKick (preferred over the BrewCore's).
 void setEnvironmentTemperatureFromPacket(const char *payload, bool fromSideKick);
 const char *environmentTempSource();   // "Dallas", "SideKick", "BrewCore" or "none received"
+// Age of environmentTemp: 0 with the own Dallas, the time since the packet when received (ULONG_MAX = none).
+unsigned long environmentTempAgeMs();
 // Gas temperature (headspace thermometer when assigned and valid, else the
 // fermenter's) and its origin, "headspace" or "liquid"; docs/thermometers.md.
 float gasTemperature();

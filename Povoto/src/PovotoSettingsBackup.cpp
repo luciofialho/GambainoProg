@@ -76,6 +76,7 @@ String savePovotoSettingsBackup() {
   if (isfinite(FMTData.pressure0Celsius)) appendNumber(json, "pressure0Celsius", FMTData.pressure0Celsius, 3);
   if (isfinite(FMTData.pressure1Celsius)) appendNumber(json, "pressure1Celsius", FMTData.pressure1Celsius, 3);
   appendNumber(json, "pressureDriftSlope", FMTData.pressureDriftSlope, 4);
+  if (isfinite(FMTData.pressureDriftSlopeError)) appendNumber(json, "pressureDriftSlopeError", FMTData.pressureDriftSlopeError, 4);
   appendNumber(json, "maximumPressure", FMTData.maximumPressure, 6);
   appendNumber(json, "maxSetPointPressure", FMTData.maxSetPointPressure, 6);
   appendNumber(json, "lastExpTankVolume", FMTData.lastExpTankVolume, 6);
@@ -257,6 +258,9 @@ bool loadPovotoSettingsBackup(const String &settings) {
   READ_BACKUP_FLOAT("pressure1Celsius", loadedFmt.pressure1Celsius);
   READ_BACKUP_FLOAT("pressureDriftSlope", loadedFmt.pressureDriftSlope);
   if (!isValidPressureDriftSlope(loadedFmt.pressureDriftSlope)) return false;
+  // Standard error of the slope: unknown (NAN) when the file has none for a different slope.
+  if (hasKey(json, "pressureDriftSlopeError")) READ_BACKUP_FLOAT("pressureDriftSlopeError", loadedFmt.pressureDriftSlopeError);
+  else if (loadedFmt.pressureDriftSlope != FMTData.pressureDriftSlope) loadedFmt.pressureDriftSlopeError = NAN;
   READ_BACKUP_FLOAT("maximumPressure", loadedFmt.maximumPressure);
   READ_BACKUP_FLOAT("maxSetPointPressure", loadedFmt.maxSetPointPressure);
   READ_BACKUP_FLOAT("lastExpTankVolume", loadedFmt.lastExpTankVolume);

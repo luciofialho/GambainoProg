@@ -80,8 +80,8 @@ Saídas (página, CSV e eventos de calibração):
 | Saída | Significado |
 |---|---|
 | k, β, faixa | a curva τ(P) = k/ψ_ef(P) de 100 L de ar a 20 °C (k: válvula; β: saída/silenciador); a faixa só diz onde o ensaio mediu |
-| qui-quadrado reduzido | Σ resíduo² / (ruído esperado)² / (n − 2): o resíduo de cada liberação convertido para pressão (pela sensibilidade do tempo a P1 e P2) contra o ruído de cada leitura (erro padrão da média de 10 s, medido na própria espera; mínimo 0,05 mbar) e 2 ms de tempo. ~1: o modelo acompanha os dados dentro do ruído; **> 3: a forma não acompanha** (ou as leituras não estabilizaram) |
-| `Pinf_bar`, `Pinf_tau_s`, `Pinf_amp_mbar` (por liberação, no CSV) | pressão assentada **extrapolada** pela recuperação da espera: P(t) = P∞ − A·e^(−t/τ) ajustada a todas as leituras da espera (`PressureWait::fitRecovery`, espelhada em `vent_model.fit_recovery`; vazia se a espera foi curta ou o τ não se determina). **Só é gravada: o ajuste continua usando o P2 lido**, para comparar a repetibilidade dos dois antes de trocar. O ensaio de validação de espera (seção 5) deu τ de 34 a 66 s e A de 18–25% da queda até o fechamento nas liberações de 2–8 s (8–10% nos passos); com um vazamento de ~1 mbar/min a extrapolação não vale, porque a queda se confunde com a recuperação |
+| qui-quadrado reduzido | Σ resíduo² / var / (n − 2), com var = s₁²(σ_média,1² + σ_assent²) + s₂²(σ_média,2² + σ_assent²) + s₂²σ_zero² + σ_t² (s₁, s₂: sensibilidade do tempo a P1 e P2). σ_média: erro padrão da média de 10 s de cada leitura (mínimo 0,05 mbar); σ_assent: erro de assentamento de cada leitura, constante `VT_SETTLE_BAR` (0,3 mbar, **provisória**, ver abaixo); σ_zero: a mudança do zero entre a leitura do P1 e a do P2 (ver abaixo); σ_t: 2 ms. ~1: dentro do erro esperado da leitura; **> 3: a forma, a espera ou a deriva saíram do esperado**, a conferir pelos qui-quadrados sem cada termo (`chi2_reduced_white`, `chi2_no_settle`, `chi2_no_zero`). Os resíduos não são independentes (o P2 de uma liberação é o P1 da seguinte): o valor é um indicador, não segue uma distribuição χ² exata. A página mostra o qui-quadrado e o branco ao lado |
+| `Pinf_bar`, `Pinf_tau_s`, `Pinf_amp_mbar` (por liberação, no CSV) | pressão assentada **extrapolada** pela recuperação da espera: P(t) = P∞ − A·e^(−t/τ) ajustada a todas as leituras da espera (`PressureWait::fitRecovery`, espelhada em `vent_model.fit_recovery`; vazia se a espera foi curta ou o τ não se determina). **Só diagnóstico: o ajuste usa o P2 lido.** A comparação foi feita (abaixo): o P∞ no lugar do P lido leva o qui-quadrado a 14,2 e não prevê o resíduo leitura a leitura (correlação 0,20), então boa parte de P∞ − P é erro da extrapolação. `pinf_pred_residual_ms` e `pinf_residual_corr` repetem essa conta em cada ensaio. O ensaio de validação de espera (seção 5) deu τ de 34 a 66 s e A de 18–25% da queda até o fechamento nas liberações de 2–8 s (8–10% nos passos); com um vazamento de ~1 mbar/min a extrapolação não vale, porque a queda se confunde com a recuperação |
 | `end_slope_mbar_min`, `temp_end_K` (por liberação, no CSV) | inclinação (mínimos quadrados) dos últimos 60 s da espera e temperatura do fermentador ao fim dela. Uma pressão ainda caindo (inclinação negativa) é vazamento ou o gás ainda esfriando (~10 mbar por K a 2 bar: um Dallas caindo 8 mK/min explica 0,08 mbar/min); com o vazamento de 22/10 de manhã eram −1,4 mbar/min a 1,9 bar, e depois do reparo −0,25 a −0,35. Serve para ver o vazamento em todo ensaio, sem a rotina de espera |
 | resíduo de forma | rms dos resíduos relativos das aberturas ≥ 4 s (informação) |
 | deriva ± erro padrão | média, por patamar, da diferença de vazão entre o último e o primeiro 2 s (~8 min de distância). Com o ruído de leitura, o erro padrão é ~0,7%: deriva < ~1,5% num ensaio não é separável do ruído; a deriva entre lotes vem do histórico |
@@ -89,6 +89,50 @@ Saídas (página, CSV e eventos de calibração):
 
 O desvio padrão dos resíduos das aberturas curtas (~15–45 ms com 0,15 mbar)
 mede o ruído da leitura: ele aparece só no script.
+
+### Ruído esperado do qui-quadrado (03/11/2026)
+
+Até 03/11/2026 o ruído esperado era só o erro padrão da média de 10 s (o qui-quadrado "branco", hoje
+`chi2_reduced_white`): ele mede o ruído branco do sensor e ignora os erros que variam devagar entre uma leitura
+assentada e a seguinte, e ensaios com a curva boa passavam do limite de 3. Caso: Aimbere, 26/10/2026 22:29 (68,25 L,
+40 liberações válidas, **sem compensação do zero**), resíduo de 0,4–0,5 mbar em todas as durações (aberturas de
+0,5–1 s, de 2–8 s e passos), resíduo de forma de 0,55%: o erro é de cada leitura, não de forma. Fora da placa:
+
+| Variante | χ² reduzido |
+|---|---|
+| Só a média de 10 s (o antigo) | 4,77 |
+| + 0,3 mbar por leitura (0,2 → 1,60; 0,4 → 0,55) | 0,89 |
+| + \|P∞ − P lido\| da espera que deu a leitura | 0,60 |
+| Ajuste com P∞ no lugar do P lido | 14,2 (curva quase igual: τ −0,14%) |
+
+|P∞ − P lido| tem rms de 0,54 mbar, da ordem do excesso, mas não prevê o resíduo leitura a leitura: a correlação
+entre o resíduo e o previsto pelo P∞ (s₁e₁ − s₂e₂, e = P∞ − P lido) é 0,20 nas 38 liberações com P∞ nas duas esperas,
+e o previsto tem rms de 115 ms contra 85 ms observados. Usá-lo como σ de cada leitura seria uma conta circular e
+ruidosa; por isso σ_assent é uma constante.
+
+- **σ_assent = 0,3 mbar é provisória**: saiu de um ensaio sem compensação do zero, e parte dela é deriva do zero.
+  Será fixada pelo rms dos resíduos de dois ou três ensaios novos com a compensação ativa.
+- **σ_zero** entra uma vez, com s₂: o que conta é a mudança do zero entre a leitura do P1 (fim da espera anterior)
+  e a do P2 (fim desta espera), σ_zero = σ_inclinação · |ΔT_amb|. A T_amb é a que a conversão compensada aplicou
+  (`pressureCompensationCelsius`), gravada no fim de cada espera (`Tamb_end_C`) com a idade da leitura
+  (`Tamb_age_s`). σ_inclinação é o erro padrão gravado com a inclinação por "Use test zero and slope"
+  (`FMTData.pressureDriftSlopeError`); sem ele (inclinação digitada, ou gravada antes de 03/11/2026), 10% da
+  inclinação (`zero_slope_se_source` = `stored` / `10pct`; as duas origens sem erro padrão não se distinguem).
+  **Sem a compensação o termo é 0** (`zero_comp` = `off`, aviso "zero not compensated" no evento): o qui-quadrado
+  inclui a deriva não compensada, e um valor alto pede refazer o ensaio com a compensação. Sem T_amb válida o termo
+  também é 0 (coluna vazia).
+- **Risco**: com a T_amb recebida do SideKick (um pacote a cada 60 s), duas esperas que terminam a menos de 60 s
+  uma da outra usam a mesma leitura e o ΔT sai 0, subestimando o σ_zero (`Tamb_same_reading` = `yes`).
+- **Tamanho do σ_zero** (FMT1, ensaio de deriva de 27–28/10: −7,27 ± 0,03 mbar/°C; T_amb a cada minuto, |ΔT| rms de
+  0,046 / 0,063 / 0,096 °C em 2 / 3 / 5 min): com o erro padrão gravado, ~0,002 mbar (desprezível); com os 10%,
+  0,03–0,07 mbar rms; **sem compensação, a deriva entre esperas seria de 0,33–0,70 mbar rms**, a mesma ordem do
+  resíduo do ensaio de Aimbere. O erro padrão da inclinação não cobre a deriva não térmica nem o atraso entre o
+  sensor e a T_amb (desvio dos resíduos do ensaio de deriva: 1,5 mbar ao longo de um dia); o que sobrar disso fica
+  no σ_assent.
+- `python tests/venting_fit.py arquivo.csv [--settle-mbar 0.3]` refaz as mesmas contas (σ_zero = 0, com aviso, nos
+  CSVs sem `Tamb_end_C`) e compara a previsão do P∞ e o σ_zero com os da placa; no ensaio de Aimbere dá 0,89,
+  branco 4,77 e correlação 0,20 (38 liberações). O `--selftest` usa σ_assent = 0 (o ensaio sintético não tem
+  recuperação) e dá 0,71.
 
 ### Fermentador com restrição na saída da válvula
 
@@ -118,12 +162,13 @@ Para fermentadores com headspace pequeno (10–30 L) a vazão da válvula é alt
 
 ## 3. Histórico e gravação
 
-- `/venttest6.bin` na partição `persist` (magic `VTH8`): os últimos **50
+- `/venttest7.bin` na partição `persist` (magic `VTH9`): os últimos **50
   ensaios**, cada um com os dados brutos de cada liberação (tempo pedido e real,
-  P1, P_close, P2 e o ruído de P1 e P2, Tferm, espera, patamar, tipo), data/hora
+  P1, P_close, P2 e o ruído de P1 e P2, Tferm, espera, patamar, tipo, P∞, inclinação final, T_amb no fim da espera
+  e a idade dela, resíduo previsto pelo P∞), data/hora
   NTP, lote, Patm e fonte, Tamb, Tferm, gás, volume, versão do firmware (data de
-  compilação), etiqueta e o ajuste. ~2 KB por ensaio, ~100 KB no total (o plano
-  estimava 8 KB com menos liberações). Arquivo novo: a tag `te-final`, o histórico da cúbica (`/venttests.bin`, `VTH3`) e o da primeira versão do modelo novo (`/venttest2.bin`, `VTH4`) e os das versões com t0 (`/venttest3.bin`, `VTH5`) sem o P∞ (`/venttest4.bin`, `VTH6`) e sem a inclinação final (`/venttest5.bin`, `VTH7`) ficam intocados.
+  compilação), etiqueta, a compensação do zero em uso (inclinação, σ usado e origem), o ajuste e os qui-quadrados.
+  ~3,6 KB por ensaio, ~180 KB no total. Os σ de cada liberação não são gravados: o CSV os calcula. Arquivo novo: a tag `te-final`, o histórico da cúbica (`/venttests.bin`, `VTH3`) e o da primeira versão do modelo novo (`/venttest2.bin`, `VTH4`) e os das versões com t0 (`/venttest3.bin`, `VTH5`) sem o P∞ (`/venttest4.bin`, `VTH6`), sem a inclinação final (`/venttest5.bin`, `VTH7`) e sem a T_amb no fim da espera (`/venttest6.bin`, `VTH8`) ficam intocados.
 - Sempre com ar e o FMT volume configurado (a página não tem opções de gás nem de volume; o histórico
   continua gravando gás e volume). Decisão do usuário: sem ensaio com CO2 (caro); o erro da conversão
   ar → CO2 entra no fator de nível, ajustado pela SG de fermentações reais.

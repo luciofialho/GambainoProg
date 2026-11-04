@@ -246,13 +246,16 @@ inline void releaseSensitivities(const Curve &c, double volume, double t0Kelvin,
   s2 = scale * g2 * tauRef(c, pAbs2 - patm, patm);
 }
 
-// Reduced chi-square of a fit: sum r_i^2 / (s1^2 n1^2 + s2^2 n2^2 + st^2) / (n - 2),
-// with n1, n2 the noise of each settled reading (bar, at least floorBar) and st
-// the timing noise (s). ~1: the model follows the data within the noise.
+// Reduced chi-square of a fit: sum r_i^2 / var_i / (n - 2), with
+//   var = s1^2 (n1^2 + settle^2) + s2^2 (n2^2 + settle^2) + s2^2 zero^2 + st^2,
+// n1, n2 the noise of the mean of each settled reading (bar, at least floorBar), settle the settling error of
+// each reading (bar), zero the change of the sensor zero between the P1 and the P2 readings (bar, per release;
+// nullptr = none) and st the timing noise (s). ~1: the model follows the data within the expected error.
 constexpr int FIT_PARAMETERS = 2; // k, beta
 inline double reducedChiSquare(const Curve &c, const Release *rel, const float *noise1, const float *noise2,
                                const float *residuals, const float *exponents, int count, double volume,
-                               double patm, bool co2, double floorBar, double timingSeconds) {
+                               double patm, bool co2, double floorBar, double timingSeconds,
+                               double settleBar = 0.0, const float *zeroBar = nullptr) {
   if (count <= FIT_PARAMETERS) return NAN;
   double sum = 0.0;
   for (int i = 0; i < count; ++i) {
@@ -260,10 +263,41 @@ inline double reducedChiSquare(const Curve &c, const Release *rel, const float *
     releaseSensitivities(c, volume, rel[i].tempK, rel[i].p1, rel[i].p2, patm, exponents[i], co2, s1, s2);
     const double n1 = fmax(isfinite(noise1[i]) ? (double)noise1[i] : 0.0, floorBar);
     const double n2 = fmax(isfinite(noise2[i]) ? (double)noise2[i] : 0.0, floorBar);
-    const double variance = s1 * s1 * n1 * n1 + s2 * s2 * n2 * n2 + timingSeconds * timingSeconds;
+    const double z = zeroBar && isfinite(zeroBar[i]) ? (double)zeroBar[i] : 0.0;
+    const double settle2 = settleBar * settleBar;
+    const double variance = s1 * s1 * (n1 * n1 + settle2) + s2 * s2 * (n2 * n2 + settle2) + s2 * s2 * z * z +
+                            timingSeconds * timingSeconds;
     sum += (double)residuals[i] * residuals[i] / variance;
   }
   return sum / (count - FIT_PARAMETERS);
+}
+
+// Residual (s) that the extrapolated settled pressures would predict: s1 e1 - s2 e2, e = P_inf - P read
+// (gauge bar). The same sign as the residual (observed - model). NAN without both P_inf.
+inline double pinfPredictedResidual(const Curve &c, const Release &r, double volume, double patm, double exponent,
+                                    bool co2, double pInf1, double pInf2) {
+  if (!isfinite(pInf1) || !isfinite(pInf2)) return NAN;
+  double s1, s2;
+  releaseSensitivities(c, volume, r.tempK, r.p1, r.p2, patm, exponent, co2, s1, s2);
+  return s1 * (pInf1 - r.p1) - s2 * (pInf2 - r.p2);
+}
+
+// Pearson correlation of the pairs with both values finite; NAN with fewer than 3.
+inline double finiteCorrelation(const float *x, const float *y, int count) {
+  double sx = 0.0, sy = 0.0;
+  int n = 0;
+  for (int i = 0; i < count; ++i)
+    if (isfinite(x[i]) && isfinite(y[i])) { sx += x[i]; sy += y[i]; ++n; }
+  if (n < 3) return NAN;
+  const double mx = sx / n, my = sy / n;
+  double sxy = 0.0, sxx = 0.0, syy = 0.0;
+  for (int i = 0; i < count; ++i) {
+    if (!isfinite(x[i]) || !isfinite(y[i])) continue;
+    sxy += (x[i] - mx) * (y[i] - my);
+    sxx += (x[i] - mx) * (x[i] - mx);
+    syy += (y[i] - my) * (y[i] - my);
+  }
+  return sxx > 0.0 && syy > 0.0 ? sxy / sqrt(sxx * syy) : NAN;
 }
 
 constexpr double BETA_MIN = 0.01, BETA_MAX = 30.0; // search range of the outlet resistance

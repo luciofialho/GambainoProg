@@ -72,6 +72,9 @@ struct FMTData_t {
   float pressure0Celsius;
   float pressure1Celsius;
   float pressureDriftSlope;
+  // Standard error of that slope, mbar/C, saved with it by "Use test zero and slope" (NAN = unknown: typed,
+  // or saved before; the venting test then takes 10% of the slope).
+  float pressureDriftSlopeError;
   float maximumPressure;      // security pressure (valve opens above it)
   float maxSetPointPressure;   // highest pressure set point accepted (NVS maxSetPress)
   float lastExpTankVolume;     // last expansion tank volume typed on the fermenter volume routine (NVS lastExpTankVol)

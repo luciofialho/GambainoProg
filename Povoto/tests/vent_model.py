@@ -207,8 +207,10 @@ FIT_PARAMETERS = 2     # k, beta
 
 
 def reduced_chi_square(curve, releases, residuals, exponents, volume, patm, co2,
-                       floor_bar=0.00005, timing_seconds=0.002):
-    """sum r^2 / (s1^2 n1^2 + s2^2 n2^2 + st^2) / (n - 2) (reducedChiSquare)."""
+                       floor_bar=0.00005, timing_seconds=0.002, settle_bar=0.0, use_zero=True):
+    """sum r^2 / var / (n - 2) (reducedChiSquare), with
+    var = s1^2 (n1^2 + settle^2) + s2^2 (n2^2 + settle^2) + s2^2 zero^2 + st^2;
+    zero is r["sigma_zero"] (bar, the change of the zero between the P1 and the P2 readings)."""
     if len(releases) <= FIT_PARAMETERS:
         return float("nan")
     total = 0.0
@@ -216,8 +218,35 @@ def reduced_chi_square(curve, releases, residuals, exponents, volume, patm, co2,
         s1, s2 = release_sensitivities(curve, volume, r["temp_k"], r["p1"], r["p2"], patm, m, co2)
         n1 = max(r.get("noise1", 0.0) if math.isfinite(r.get("noise1", float("nan"))) else 0.0, floor_bar)
         n2 = max(r.get("noise2", 0.0) if math.isfinite(r.get("noise2", float("nan"))) else 0.0, floor_bar)
-        total += res * res / (s1 * s1 * n1 * n1 + s2 * s2 * n2 * n2 + timing_seconds ** 2)
+        z = r.get("sigma_zero", 0.0) if use_zero else 0.0
+        z = z if math.isfinite(z) else 0.0
+        variance = (s1 * s1 * (n1 * n1 + settle_bar * settle_bar) + s2 * s2 * (n2 * n2 + settle_bar * settle_bar)
+                    + s2 * s2 * z * z + timing_seconds ** 2)
+        total += res * res / variance
     return total / (len(releases) - FIT_PARAMETERS)
+
+
+def pinf_predicted_residual(curve, r, exponent, volume, patm, co2, p_inf1, p_inf2):
+    """Residual (s) the P_inf would predict: s1 e1 - s2 e2, e = P_inf - P read (pinfPredictedResidual).
+    The same sign as the residual (observed - model). NaN without both P_inf."""
+    if not (math.isfinite(p_inf1) and math.isfinite(p_inf2)):
+        return float("nan")
+    s1, s2 = release_sensitivities(curve, volume, r["temp_k"], r["p1"], r["p2"], patm, exponent, co2)
+    return s1 * (p_inf1 - r["p1"]) - s2 * (p_inf2 - r["p2"])
+
+
+def correlation(xs, ys):
+    """Pearson correlation of the finite pairs; NaN with fewer than 3."""
+    pairs = [(x, y) for x, y in zip(xs, ys) if math.isfinite(x) and math.isfinite(y)]
+    n = len(pairs)
+    if n < 3:
+        return float("nan")
+    mx = sum(x for x, _ in pairs) / n
+    my = sum(y for _, y in pairs) / n
+    sxy = sum((x - mx) * (y - my) for x, y in pairs)
+    sxx = sum((x - mx) ** 2 for x, _ in pairs)
+    syy = sum((y - my) ** 2 for _, y in pairs)
+    return sxy / math.sqrt(sxx * syy) if sxx > 0 and syy > 0 else float("nan")
 
 def release_exponent(p1_gauge, p_close_gauge, p2_gauge, patm, fallback):
     """Polytropic exponent of one release: ln(Pclose/P1) / ln(P2/P1), absolute."""

@@ -1959,6 +1959,7 @@ static void resetCurrentMedianFilter() {
 static constexpr unsigned long PRESSURE_COMPENSATION_HOLD_MS = 600000UL;
 static float compensationCelsius = NAN;
 static unsigned long compensationCelsiusMillis = 0;
+static unsigned long compensationReadingMillis = 0; // when the reading itself was taken (a received one is older)
 
 // Main loop (readPressure).
 static void updateCompensationCelsius() {
@@ -1966,6 +1967,8 @@ static void updateCompensationCelsius() {
   if (isfinite(t) && t != NOTaTEMP && t > -20.0f && t < 60.0f) {
     compensationCelsius = t;
     compensationCelsiusMillis = millis();
+    const unsigned long age = environmentTempAgeMs();
+    compensationReadingMillis = compensationCelsiusMillis - (age == ULONG_MAX ? 0 : age);
   } else if (isfinite(compensationCelsius) && millis() - compensationCelsiusMillis > PRESSURE_COMPENSATION_HOLD_MS) {
     compensationCelsius = NAN;
   }
@@ -1973,6 +1976,10 @@ static void updateCompensationCelsius() {
 
 float pressureCompensationCelsius() {
   return compensationCelsius;
+}
+
+unsigned long pressureCompensationAgeMs() {
+  return isfinite(compensationCelsius) ? millis() - compensationReadingMillis : ULONG_MAX;
 }
 
 bool pressureCompensationConfigured() {

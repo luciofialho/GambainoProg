@@ -208,25 +208,30 @@ bool saveZeroDriftZeroAndSlope(char *reason, size_t reasonSize) {
   }
   const float oldA = FMTData.pressure0Current, oldACelsius = FMTData.pressure0Celsius;
   const float oldB = FMTData.pressure1Current, oldSlope = FMTData.pressureDriftSlope;
+  const float oldSlopeError = FMTData.pressureDriftSlopeError;
+  // The standard error at the same scale as the slope saved (the result stays only in the PSRAM).
+  const float newSlopeError = f.slope != 0.0f ? fabsf(f.slopeError * newSlope / f.slope) : NAN;
   FMTData.pressure0Current = f.meanCurrent;
   FMTData.pressure0Celsius = f.meanCelsius;
   FMTData.pressure1Current = newB;
   FMTData.pressureDriftSlope = newSlope;
+  FMTData.pressureDriftSlopeError = isfinite(newSlopeError) ? newSlopeError : NAN;
   if (!writeFMTDataToNIV()) {
     FMTData.pressure0Current = oldA;
     FMTData.pressure0Celsius = oldACelsius;
     FMTData.pressure1Current = oldB;
     FMTData.pressureDriftSlope = oldSlope;
+    FMTData.pressureDriftSlopeError = oldSlopeError;
     snprintf(reason, reasonSize, "Could not save to NVS");
     return false;
   }
   zeroSaved = true;
-  char details[260];
+  char details[280];
   snprintf(details, sizeof(details),
-           "zero %.4f mA at %.2f C (was %.4f mA at %.2f C); slope %.2f mbar/C (was %.2f); shift %+.4f mA (%+.2f mbar); "
+           "zero %.4f mA at %.2f C (was %.4f mA at %.2f C); slope %.2f +- %.3f mbar/C (was %.2f); shift %+.4f mA (%+.2f mbar); "
            "%u samples, %.1f to %.1f C, sd %.2f mbar",
-           f.meanCurrent, f.meanCelsius, oldA, oldACelsius, newSlope, oldSlope, shift, r.zeroDifferenceMbar, f.samples,
-           f.tMin, f.tMax, f.residual);
+           f.meanCurrent, f.meanCelsius, oldA, oldACelsius, newSlope, FMTData.pressureDriftSlopeError, oldSlope, shift,
+           r.zeroDifferenceMbar, f.samples, f.tMin, f.tMax, f.residual);
   calibrationEventAppend("zero-from-drift-test", details);
   return true;
 }

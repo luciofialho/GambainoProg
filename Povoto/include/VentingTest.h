@@ -28,7 +28,8 @@ struct VentingTestSummary {
   bool fitted;
   VentModel::Curve curve;
   float shapeRmsPercent; // relative residuals of the releases >= 4 s (information)
-  float chiSquare;       // reduced chi-square: residuals / noise of each reading (~1; above 3: shape off)
+  float chiSquare;       // reduced chi-square: residuals / expected error of each reading (~1; above 3: shape, settling or drift off)
+  float chiSquareWhite;  // the same with the noise of the 10 s means only (the chi-square before 03/11/2026)
   float driftPercent;    // flow of the last minus the first 2-s release of each level, mean
   float driftSePercent;  // its standard error (reading noise of the short releases)
   float vsReference[3];  // flow / reference flow - 1 at 1.8, 1.2, 0.8 bar (NAN = no reference)

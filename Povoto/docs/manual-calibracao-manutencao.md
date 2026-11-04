@@ -690,11 +690,20 @@ as linhas do mesmo ensaio. `python tests/venting_fit.py arquivo.csv` refaz o aju
 | wait_s | Tempo de espera pela estabilização depois da liberação (máximo 300 s) |
 | settled | `yes` se a pressão estabilizou (inclinação dos últimos 40 s < 0,6 mbar/min; < 0,3 mbar/min ao redor das liberações de 1 s ou menos); `no` se a espera terminou no máximo, e o P2 pode ainda estar subindo |
 | P1_noise_mbar / P2_noise_mbar | Erro padrão da média de cada pressão assentada, em mbar |
+| Tamb_end_C, Tamb_age_s | Temperatura ambiente que a compensação do zero aplicou no fim da espera, e a idade dessa leitura (s) |
+| Tamb_same_reading | `yes` se o fim desta espera usou a mesma leitura ambiente do fim da anterior (o σ_zero sai 0, subestimado) |
+| sigma_mean1_mbar / sigma_mean2_mbar | Erro padrão da média de P1 / P2 usado no qui-quadrado (mínimo 0,05 mbar) |
+| sigma_zero_mbar | Mudança do zero entre a leitura do P1 e a do P2 no qui-quadrado; vazia sem compensação ou sem T_amb |
+| pinf_pred_residual_ms | Resíduo que o P∞ preveria (diagnóstico); vazio sem P∞ nas duas esperas |
 | fit_K_s, fit_beta | k (s; 100 L de ar a 20 °C) e β da curva τ(P) = k/ψ_ef(P) ajustada |
 | shape_rms_pct | Resíduo rms de forma das aberturas ≥ 4 s (%), só informação |
-| chi2_reduced | Qui-quadrado reduzido do ajuste (~1 bom; > 3 o modelo não acompanha) |
+| chi2_reduced | Qui-quadrado reduzido do ajuste, com o ruído da média, o assentamento e a deriva do zero (~1 bom; > 3 a forma, a espera ou a deriva saíram do esperado: compare com as colunas sem cada termo) |
 | drift_pct / drift_se_pct | Deriva de vazão entre a primeira e a última abertura de 2 s de cada patamar (%) e seu erro padrão |
 | vs_ref_1_8_pct, vs_ref_1_2_pct, vs_ref_0_8_pct | Vazão do ensaio contra a da curva de referência a 1,8, 1,2 e 0,8 bar (%); em branco sem curva de referência |
+| settle_const_mbar | Erro de assentamento por leitura usado no qui-quadrado (provisório, 0,3 mbar) |
+| chi2_reduced_white / chi2_no_settle / chi2_no_zero | Qui-quadrado só com o ruído da média (o antigo) / sem o assentamento / sem a deriva do zero |
+| pinf_residual_corr | Correlação entre o resíduo e o previsto pelo P∞ (perto de 1 se o P∞ explicasse o erro) |
+| zero_comp, zero_slope_mbar_C, zero_slope_se, zero_slope_se_source | Compensação do zero (`on`/`off`), inclinação em uso, o σ dela usado (mbar/°C) e a origem (`stored`: gravado pelo ensaio de deriva; `10pct`: 10% da inclinação) |
 
 ### 10.3 CSV da determinação do volume (`PovotoCalibration-FermenterVolume-FMT<n>-<hora>.csv`)
 

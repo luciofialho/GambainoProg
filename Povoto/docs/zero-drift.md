@@ -78,13 +78,18 @@ numa operação só.
     porque depois de gravar os dois pontos são levados à temperatura por ela: o desvio aditivo que o ensaio vê em
     `T̄` é o que sobra contra o ponto A antigo levado por essa mesma inclinação;
   - `pressureDriftSlope` em mbar/°C pelo vão que fica gravado (`pB − p0` novos), para que a compensação desloque
-    o zero exatamente pelos mA/°C medidos (o vão muda uma fração de 1% quando `T0 ≠ T̄`).
+    o zero exatamente pelos mA/°C medidos (o vão muda uma fração de 1% quando `T0 ≠ T̄`);
+  - `pressureDriftSlopeError` (NVS `driftSlopeSe`): o erro padrão da inclinação na mesma escala,
+    `slopeError × newSlope / slope`, porque o resultado do ensaio se perde no reboot. Ele entra no qui-quadrado do
+    ensaio de ventilação (`docs/venting-test.md`, seção 2). Uma inclinação digitada, ou posta pelo "Use test slope"
+    (que só preenche o campo), fica sem erro padrão (NAN; o ensaio de ventilação usa 10% dela); mudar só as
+    temperaturas de referência não o apaga.
   Depois de gravar, a pressão lida com as amostras do próprio ensaio fica em 0 em toda a faixa (bench).
 - Sem `pressure1Celsius` (placa nova, ponto B ainda não medido) a compensação fica desligada até o P1b gravar o
   ponto B com a sua temperatura; a página avisa.
 - O mesmo resultado não é gravado duas vezes (até o próximo Start). O resultado é recalculado das amostras na
   PSRAM: vale depois do Stop, não depois de um reboot.
-- Evento `zero-from-drift-test`: zero antigo e novo (mA e °C), inclinação antiga e nova, diferença (mA e mbar),
+- Evento `zero-from-drift-test`: zero antigo e novo (mA e °C), inclinação antiga e nova (a nova com o erro padrão), diferença (mA e mbar),
   amostras, faixa de temperatura, desvio dos resíduos e build.
 
 Quanto menor o desvio dos resíduos e o erro da inclinação, melhor a entrada. Uma inclinação estável entre ensaios de

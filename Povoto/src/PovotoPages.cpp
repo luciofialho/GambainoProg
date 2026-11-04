@@ -1370,8 +1370,8 @@ static String ventingTestSectionHtml() {
     if (s.fitted) {
       html += "tau(P) = k / psi(P), k " + num(s.curve.k, 3) + " s, beta " + num(s.curve.beta, 4) + " (100 L, 20 &deg;C, " +
         num(s.curve.pMin, 2) + "-" +
-        num(s.curve.pMax, 2) + " bar); reduced chi-square " + (s.chiSquare > 3.0f ? "<b>" + num(s.chiSquare, 2) + " (above 3: the model does not "
-        "follow the data)</b>" : num(s.chiSquare, 2)) + " (shape residual " + num(s.shapeRmsPercent, 2) + "% rms); drift " +
+        num(s.curve.pMax, 2) + " bar); reduced chi-square " + (s.chiSquare > 3.0f ? "<b>" + num(s.chiSquare, 2) + " (above 3: see the "
+        "CSV)</b>" : num(s.chiSquare, 2)) + " (white " + num(s.chiSquareWhite, 2) + "; shape residual " + num(s.shapeRmsPercent, 2) + "% rms); drift " +
         num(s.driftPercent, 2) + " &plusmn; " +
         num(s.driftSePercent, 2) + "%.<br>Flow against the reference at 1.8 / 1.2 / 0.8 bar: " + pct(s.vsReference[0]) + " / " + pct(s.vsReference[1]) +
         " / " + pct(s.vsReference[2]) + "; against the saved curve: " + pct(s.vsSaved[0]) + " / " + pct(s.vsSaved[1]) +
@@ -1388,7 +1388,7 @@ static String ventingTestSectionHtml() {
     html += "<p><a href='/calibration/venting.csv?test=0'>Last test CSV</a> | <a href='/calibration/venting.csv?test=all'>"
       "All tests CSV</a> (" + String(count) + " in the history; <code>python tests/venting_fit.py file.csv</code> "
       "redoes the fit)</p><table style='width:100%;font-size:0.85em'><tr><th>#</th><th>Time</th><th>Label</th><th>k s</th><th>beta</th>"
-      "<th>vs ref 1.8/1.2/0.8</th><th>Drift</th><th>chi2</th></tr>";
+      "<th>vs ref 1.8/1.2/0.8</th><th>Drift</th><th>chi2 (white)</th></tr>";
     for (uint8_t i = 0; i < count && i < 10; ++i) {
       if (!getVentingTestSummary(i, s)) continue;
       char when[20];
@@ -1396,7 +1396,7 @@ static String ventingTestSectionHtml() {
       html += "<tr><td><a href='/calibration/venting.csv?test=" + String(i) + "'>" + String(i) + "</a></td><td>" + when +
         "</td><td>" + ventingTestLabelName(s.label) + "</td><td>" + num(s.curve.k, 2) + "</td><td>" + num(s.curve.beta, 3) + "</td><td>" +
         pct(s.vsReference[0]) + " " + pct(s.vsReference[1]) + " " + pct(s.vsReference[2]) + "</td><td>" +
-        num(s.driftPercent, 2) + "%</td><td>" + num(s.chiSquare, 2) + "</td></tr>";
+        num(s.driftPercent, 2) + "%</td><td>" + num(s.chiSquare, 2) + " (" + num(s.chiSquareWhite, 2) + ")</td></tr>";
     }
     html += "</table>";
   }
@@ -2026,6 +2026,8 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
   }
   FMTData.pressure0Celsius = t0;
   FMTData.pressure1Celsius = t1;
+  // A typed slope has no known standard error; the same form also edits the reference temperatures.
+  if (driftSlope != FMTData.pressureDriftSlope) FMTData.pressureDriftSlopeError = NAN;
   FMTData.pressureDriftSlope = driftSlope;
   FMTData.flowLevelFactor = level;
   FMTData.FMTEffectiveVentingExponent = exponent;

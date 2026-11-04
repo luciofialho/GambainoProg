@@ -33,6 +33,7 @@ FMTData_t FMTData = {
   .pressure0Celsius = NAN,
   .pressure1Celsius = NAN,
   .pressureDriftSlope = 0.0f,
+  .pressureDriftSlopeError = NAN,
   .maximumPressure = 2.3f,
   .maxSetPointPressure = 2.0f,
   .lastExpTankVolume = 2.0f,
@@ -153,6 +154,8 @@ bool readFMTDataFromEEPROM() {
   if (!isValidPressureCelsius(FMTData.pressure1Celsius)) FMTData.pressure1Celsius = NAN;
   FMTData.pressureDriftSlope = store.getFloat("driftSlope", 0.0f);
   if (!isValidPressureDriftSlope(FMTData.pressureDriftSlope)) FMTData.pressureDriftSlope = 0.0f;
+  FMTData.pressureDriftSlopeError = store.getFloat("driftSlopeSe", NAN);
+  if (!(FMTData.pressureDriftSlopeError >= 0.0f)) FMTData.pressureDriftSlopeError = NAN;
   FMTData.maximumPressure = store.getFloat("maxPressure", defaultFMTData.maximumPressure);
   if (!isValidMaximumPressure(FMTData.maximumPressure)) FMTData.maximumPressure = defaultFMTData.maximumPressure;
   FMTData.maxSetPointPressure = store.getFloat("maxSetPress", defaultFMTData.maxSetPointPressure);
@@ -254,6 +257,7 @@ bool writeFMTDataToNIV() {
   saved = (store.putFloat("p0Celsius", FMTData.pressure0Celsius) == sizeof(FMTData.pressure0Celsius)) && saved;
   saved = (store.putFloat("p1Celsius", FMTData.pressure1Celsius) == sizeof(FMTData.pressure1Celsius)) && saved;
   saved = (store.putFloat("driftSlope", FMTData.pressureDriftSlope) == sizeof(FMTData.pressureDriftSlope)) && saved;
+  saved = (store.putFloat("driftSlopeSe", FMTData.pressureDriftSlopeError) == sizeof(FMTData.pressureDriftSlopeError)) && saved;
   saved = (store.putFloat("maxPressure", FMTData.maximumPressure) == sizeof(FMTData.maximumPressure)) && saved;
   saved = (store.putFloat("maxSetPress", FMTData.maxSetPointPressure) == sizeof(FMTData.maxSetPointPressure)) && saved;
   saved = (store.putFloat("lastExpTankVol", FMTData.lastExpTankVolume) == sizeof(FMTData.lastExpTankVolume)) && saved;

@@ -53,6 +53,12 @@ const char *environmentTempSource() {
   return environmentReceivedFrom == ENV_FROM_SIDEKICK ? "SideKick" : "BrewCore";
 }
 
+unsigned long environmentTempAgeMs() {
+  if (dallasRoleAssigned(DALLAS_ROLE_ENVIRONMENT)) return 0; // read here, every cycle
+  const ReceivedEnvironmentTemp &slot = receivedEnvironment[environmentReceivedFrom];
+  return slot.valid ? millis() - slot.millisStamp : ULONG_MAX;
+}
+
 // Headspace thermometer when assigned and with a valid reading (held 60 s),
 // else the fermenter's. No configuration key: the assignment decides. It never
 // controls the temperature (docs/thermometers.md).
