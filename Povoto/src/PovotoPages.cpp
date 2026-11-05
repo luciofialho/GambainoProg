@@ -1232,8 +1232,12 @@ static String pointCelsiusFieldHtml(const char *id, float celsius, bool readOnly
     (readOnly ? " readonly" : "") + "></div>";
 }
 
-// Pressure sensor: points A and B (a straight line) and the sensor zero
-// routine (docs/pressure-sensor-zero.md).
+static String driftCompensationSectionHtml();
+static String zeroDriftTestSectionHtml();
+
+// Pressure sensor: points A and B (a straight line), the drift compensation and the routines: the zero
+// drift test first (it gives the slope the others use), the sensor zero and point B
+// (docs/pressure-sensor-zero.md, docs/zero-drift.md).
 static String pressureSensorSectionHtml(float pageCurrentReading, bool usingAverageCurrent) {
   auto num = [](float v, int d) { return isfinite(v) ? String(v, d) : String("n/a"); };
   // Disabled (docs/pressure-sensor-disabled.md): the points are read only, no routine.
@@ -1274,16 +1278,13 @@ static String pressureSensorSectionHtml(float pageCurrentReading, bool usingAver
     FMTData.pressure1Current, ro);
   html += buffer + useActual("pressure1Current") + "</div></div>";
   html += pointCelsiusFieldHtml("pressure1Celsius", FMTData.pressure1Celsius, disabled) + "</div>";
+  html += driftCompensationSectionHtml();
   if (disabled) return html;
 
   const SensorZeroResult r = getSensorZeroResult();
-  // The routines start here: a title, the requirements as a centred subtitle, and a line each side.
-  html += "<hr><h2 style='text-align:center;margin-bottom:6px'>Calibration routines</h2>"
-          "<p style='text-align:center;color:#666;margin-top:0'>Requirements of the routines: mode OFF, no task. "
-          "Do not press Save before analysing the data (docs/manual-calibracao-manutencao.md). "
-          "Vent diagnostics: <a href='/ventstatus'>/ventstatus</a>.</p><hr>";
+  html += "<hr>" + zeroDriftTestSectionHtml();
   html += "<h3>Sensor zero (quick)</h3><ul>"
-    "<li>Quick re-anchoring of the zero, after a zero drift test (below), which gives the slope.</li>"
+    "<li>Quick re-anchoring of the zero, after a zero drift test (above), which gives the slope.</li>"
     "<li>Keep the board on for at least 30 min (the transmitter and the INA226 warm up).</li>"
     "<li>Open the fermenter to the atmosphere (ideally one opening at the top and one at the bottom) and wait a few minutes.</li>"
     "<li>The routine takes 5 min and opens no valve.</li>"
@@ -1593,7 +1594,7 @@ static String holdTestSectionHtml() {
   return html;
 }
 
-// Last section of the Pressure tab: the compensation and the zero drift test (docs/zero-drift.md).
+// After points A and B: the drift compensation (docs/pressure-sensor-zero.md).
 static String driftCompensationSectionHtml() {
   const ZeroDriftResult r = getZeroDriftResult();
   auto num = [](float v, int d) { return isfinite(v) ? String(v, d) : String("n/a"); };
@@ -1619,8 +1620,15 @@ static String driftCompensationSectionHtml() {
     html += "<p>Ambient " + num(t, 2) + " &deg;C: " + num(FMTData.pressureDriftSlope * (t - FMTData.pressure0Celsius), 1) +
       " mbar of zero drift taken off the reading.</p>";
   }
+  return html;
+}
 
-  html += "<h3>Zero drift test</h3><ul>"
+// First routine of the Pressure tab: the zero drift test gives the zero and the slope (docs/zero-drift.md).
+static String zeroDriftTestSectionHtml() {
+  const ZeroDriftResult r = getZeroDriftResult();
+  auto num = [](float v, int d) { return isfinite(v) ? String(v, d) : String("n/a"); };
+  const char *why = nullptr;
+  String html = "<h3>Zero drift test</h3><ul>"
     "<li>With the fermenter open to the atmosphere the real pressure is zero: the change of the reading is the sensor.</li>"
     "<li>Open the fermenter (mode OFF) and press Start. It logs once a minute until Stop (at least 1 day, 2 &deg;C of "
     "ambient range), and fits the current against the ambient temperature, after the first 30 min.</li>"
@@ -1640,7 +1648,8 @@ static String driftCompensationSectionHtml() {
   const ZeroDriftFit &f = r.byAmbient;
   html += "<p>" + String(e / 3600UL) + " h " + String((e / 60UL) % 60UL) + " min logged, " + String(r.samples) +
     " samples (one every " + String(r.intervalSeconds) + " s). Ambient " + num(r.ambient, 2) + " &deg;C (" +
-    num(r.ambientMin, 2) + " to " + num(r.ambientMax, 2) + "); current " + num(r.current, 4) + " mA, reading " +
+    num(r.ambientMin, 2) + " to " + num(r.ambientMax, 2) + "); current " + num(r.current, 4) + " mA, chip " +
+    num(r.chip, 1) + " &deg;C (" + num(r.chipMin, 1) + " to " + num(r.chipMax, 1) + "), reading " +
     num(r.pressure, 1) + " mbar (not clipped).</p>";
   if (!f.valid) return html + "<p>The fit needs 10 samples and a 0.5 &deg;C span.</p>";
   html += "<table class='grid'><tr><th>n</th><th>range &deg;C</th><th>mbar/&deg;C</th><th>&plusmn;</th>"
@@ -1915,7 +1924,6 @@ void handleCalibrationDataPage(AsyncWebServerRequest *request) {
   bool running = false, editable = true;
   if (tab == 0) {
     page += pressureSensorSectionHtml(pageCurrentReading, usingAverageCurrent);
-    page += driftCompensationSectionHtml();
     running = sensorZeroActive() || zeroDriftActive();
   } else if (tab == 1) {
     page += expansionTankFieldHtml();

@@ -1,6 +1,6 @@
 # Deriva térmica do zero do sensor de pressão
 
-Página Calibration, aba **Pressure**, seção "Temperature drift compensation". Código: `src/ZeroDrift.cpp`.
+Página Calibration, aba **Pressure**, primeira das rotinas ("Zero drift test"): as outras já usam a compensação que ele dá. Código: `src/ZeroDrift.cpp`.
 A compensação que usa o resultado está em `docs/pressure-sensor-zero.md`.
 
 ## Para que serve

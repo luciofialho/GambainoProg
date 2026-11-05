@@ -74,7 +74,7 @@ pressão sem corte ficam no `/getstatus`. O ponto B se mede com a rotina "Point 
 
 ## Compensação da deriva térmica do zero
 
-Última seção da aba Pressure. O zero do sensor deriva com a temperatura ambiente (FMT1, 27/10: −7,5 mbar/°C,
+Aba Pressure, logo depois dos pontos A e B (o ensaio de deriva é a primeira das rotinas, abaixo). O zero do sensor deriva com a temperatura ambiente (FMT1, 27/10: −7,5 mbar/°C,
 desvio dos resíduos 0,8 mbar, sem atraso mensurável: deslocar ou filtrar a temperatura só piora o ajuste).
 O ganho não é compensado.
 

@@ -36,6 +36,7 @@ struct ZeroDriftResult {
   float ambient;                // C, of the last sample (NAN when missing)
   float current, pressure;      // mA and mbar (not clipped), of the last sample
   float ambientMin, ambientMax; // C, whole run
+  float chip, chipMin, chipMax; // C, ESP32 chip: last sample and whole run (diagnostic only)
   ZeroDriftFit byAmbient;
   float zeroDifference;         // mA: mean current minus the stored zero taken to the mean temperature by the test slope
   float zeroDifferenceMbar;

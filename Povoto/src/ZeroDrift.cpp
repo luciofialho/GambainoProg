@@ -143,6 +143,7 @@ ZeroDriftResult getZeroDriftResult() {
   r.capacity = DRIFT_MAX_SAMPLES;
   r.intervalSeconds = (uint16_t)(sampleMs() / 1000UL);
   r.ambient = r.ambientMin = r.ambientMax = NAN;
+  r.chip = r.chipMin = r.chipMax = NAN;
   if (!count) return r;
   for (uint16_t i = 0; i < count; ++i) {
     const DriftSample &s = samples[i];
@@ -150,10 +151,15 @@ ZeroDriftResult getZeroDriftResult() {
       r.ambientMin = isfinite(r.ambientMin) ? min(r.ambientMin, s.ta) : s.ta;
       r.ambientMax = isfinite(r.ambientMax) ? max(r.ambientMax, s.ta) : s.ta;
     }
+    if (isfinite(s.tc)) {
+      r.chipMin = isfinite(r.chipMin) ? min(r.chipMin, s.tc) : s.tc;
+      r.chipMax = isfinite(r.chipMax) ? max(r.chipMax, s.tc) : s.tc;
+    }
   }
   const DriftSample &last = samples[count - 1];
   r.elapsedSeconds = last.seconds;
   r.ambient = last.ta;
+  r.chip = last.tc;
   r.current = last.current;
   r.pressure = readingMbar(last.current);
   r.byAmbient = fit(count);
