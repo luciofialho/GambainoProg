@@ -49,7 +49,21 @@ O expoente de um vent (estimado quando o seguinte abre, `PolytropicEstimatedExpo
 - o ar estimado logo depois dele estava abaixo de 5%;
 - nenhuma task aconteceu até o vent seguinte abrir;
 - o resíduo rms do ajuste da recuperação ≤ 2 mbar (provisório: a definir com os logs de lotes);
-- o ajuste existiu (≥ 8 leituras de 30 s depois de 3 min: intervalos de vent curtos não medem).
+- o ajuste existiu: parábola `P = a + b·x + c·x²` (x em min a partir da leitura logo após o vent, `a` é a
+  pressão assentada) nas primeiras até 24 leituras de 30 s depois de 3 min do fechamento, com ≥ 12 leituras
+  e a primeira até 4 min do fechamento. Uma leitura faltando no meio não atrapalha (o ajuste usa o instante
+  de cada uma). Intervalos de vent abaixo de ~8,5 min não medem.
+
+O ajuste antigo era uma reta nas últimas 16 leituras (os últimos 8 min antes do vent seguinte). A subida é
+côncava (troca de CO₂ com a cerveja, curvatura típica −0,02 a −0,09 mbar/min²), e a reta do fim do ciclo,
+extrapolada até o vent, dava pressão assentada e expoente altos: no lote 160 (vents 1055–1107, intervalos
+de 17–42 min) mediana 1,375 com a reta, 1,227 com a parábola. Função pura em `include/PolytropicFit.h`,
+espelho e bench em `tests/polytropic_fit_bench.py` (com a planilha do lote, compara os ajustes). Quem gravou
+um expoente pelo "Use" com o firmware antigo (~1,35–1,45) deve voltar ao 1,29 ou ao novo valor estimado.
+
+Pendência: se a curvatura vem da degaseificação, ela é mais rápida entre 0 e 3 min, onde não há leituras, e
+a parábola não a captura (`a` ficaria alto). A aba Recovery (0,4–60 s) pode mostrar se sobra excesso além
+da exponencial térmica de τ ≈ 30 s.
 
 Com queda de 6% e início a 0 bar, o ar fica abaixo de 5% depois de ~70 vents a 1 bar e ~120 a 0,5 bar
 (bench).

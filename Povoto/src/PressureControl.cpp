@@ -24,6 +24,7 @@
 #include "HoldTest.h"
 #include "ZeroDrift.h"
 #include "Feedback.h"
+#include "PolytropicFit.h"
 #include "Additions.h"
 #include <esp_timer.h>
 #include <math.h>
@@ -154,13 +155,11 @@ static bool reliefOpenedDuringTask = false;
 static unsigned long reliefValveClosedMillis = 0;
 static constexpr unsigned long POLYTROPIC_SETTLE_MS = 3UL * MINUTESms;
 static constexpr unsigned long POLYTROPIC_SAMPLE_INTERVAL_MS = 30UL * 1000UL;
-// Allow up to one second of loop/sensor delay beyond the sampling interval.
-static constexpr unsigned long POLYTROPIC_MAX_SAMPLE_GAP_MS = POLYTROPIC_SAMPLE_INTERVAL_MS + 1000UL;
-static constexpr uint8_t POLYTROPIC_SAMPLE_COUNT = 16;
-static constexpr uint8_t POLYTROPIC_MIN_SAMPLES = 8;
+// The first samples after the settling (docs/feedback.md, section 2); a missing
+// sample does not matter, the fit uses the actual time of each one.
 struct PolytropicPressureSample { unsigned long millisStamp; float pressure; };
-static PolytropicPressureSample polytropicSamples[POLYTROPIC_SAMPLE_COUNT];
-static uint8_t polytropicSampleCount = 0, polytropicSampleNext = 0;
+static PolytropicPressureSample polytropicSamples[PolytropicFit::MAX_SAMPLES];
+static uint8_t polytropicSampleCount = 0;
 static unsigned long polytropicLastSampleMillis = 0;
 static unsigned long polytropicReferenceCloseMillis = 0;
 static unsigned long polytropicReferenceReliefNumber = 0;
@@ -172,6 +171,7 @@ static unsigned long polytropicSourceReliefNumber = 0;
 static uint8_t polytropicResultSampleCount = 0;
 static float polytropicBackExtrapolatedPressure = NAN;
 static float polytropicFitSlopeBarPerMinute = NAN, polytropicEstimatedExponent = NAN;
+static float polytropicFitCurvature = NAN; // bar/min^2
 static float polytropicFitRMSEBar = NAN;
 static float currentOnReliefMeasured = 0.0f;
 
@@ -2506,24 +2506,21 @@ static float adjustedPressureForPostRelief(float postReliefPressure,
 }
 
 static void clearPolytropicSamples() {
-  polytropicSampleCount = polytropicSampleNext = 0;
+  polytropicSampleCount = 0;
   polytropicLastSampleMillis = 0;
 }
 
 static void collectPolytropicPressureSample() {
   const unsigned long now = pressureAcquiredMillis;
-  if (!pressureAcquisitionValid || timeToRegisterPressure ||
+  if (polytropicSampleCount >= PolytropicFit::MAX_SAMPLES ||
+      !pressureAcquisitionValid || timeToRegisterPressure ||
       !polytropicReferenceCloseMillis || ControlData.transferValve ||
       !isfinite(ControlData.pressure) || ControlData.pressure <= 0.0f ||
       now - polytropicReferenceCloseMillis < POLYTROPIC_SETTLE_MS ||
       !MILLISDIFF(noPressureReadUntil, 0) || inPressureNoiseWindow()) return;
   if (polytropicLastSampleMillis &&
       now - polytropicLastSampleMillis < POLYTROPIC_SAMPLE_INTERVAL_MS) return;
-  if (polytropicLastSampleMillis &&
-      now - polytropicLastSampleMillis > POLYTROPIC_MAX_SAMPLE_GAP_MS) clearPolytropicSamples();
-  polytropicSamples[polytropicSampleNext] = {now, ControlData.pressure};
-  polytropicSampleNext = (polytropicSampleNext + 1) % POLYTROPIC_SAMPLE_COUNT;
-  if (polytropicSampleCount < POLYTROPIC_SAMPLE_COUNT) ++polytropicSampleCount;
+  polytropicSamples[polytropicSampleCount++] = {now, ControlData.pressure};
   polytropicLastSampleMillis = now;
 }
 
@@ -2532,65 +2529,42 @@ static void estimatePreviousReliefPolytropicExponent() {
   polytropicResultSampleCount = polytropicSampleCount;
   polytropicBackExtrapolatedPressure = NAN;
   polytropicFitSlopeBarPerMinute = NAN;
+  polytropicFitCurvature = NAN;
   polytropicEstimatedExponent = NAN;
   polytropicFitRMSEBar = NAN;
   if (!polytropicReferenceCloseMillis ||
-      polytropicSampleCount < POLYTROPIC_MIN_SAMPLES ||
+      polytropicSampleCount < PolytropicFit::MIN_SAMPLES ||
       !isfinite(polytropicReferencePressureBefore) ||
       !isfinite(polytropicReferencePressureAfter) ||
       (int32_t)(polytropicReferencePressureAfterMillis - polytropicReferenceCloseMillis) < 0) return;
 
-  double sx = 0, sy = 0, sxx = 0, sxy = 0;
+  double x[PolytropicFit::MAX_SAMPLES], y[PolytropicFit::MAX_SAMPLES];
   unsigned long previousElapsed = 0;
   for (uint8_t i = 0; i < polytropicSampleCount; ++i) {
-    const uint8_t idx = (polytropicSampleNext + POLYTROPIC_SAMPLE_COUNT -
-                         polytropicSampleCount + i) % POLYTROPIC_SAMPLE_COUNT;
-    const PolytropicPressureSample &sample = polytropicSamples[idx];
+    const PolytropicPressureSample &sample = polytropicSamples[i];
     const unsigned long elapsedMs = sample.millisStamp - polytropicReferenceCloseMillis;
     if (!isfinite(sample.pressure) || elapsedMs < POLYTROPIC_SETTLE_MS ||
         (int32_t)(sample.millisStamp - polytropicReferencePressureAfterMillis) < 0 ||
+        (i == 0 && elapsedMs > PolytropicFit::FIRST_SAMPLE_MAX_MINUTES * MINUTESms) ||
         (i && (elapsedMs <= previousElapsed ||
-               elapsedMs - previousElapsed < POLYTROPIC_SAMPLE_INTERVAL_MS ||
-               elapsedMs - previousElapsed > POLYTROPIC_MAX_SAMPLE_GAP_MS))) return;
+               elapsedMs - previousElapsed < POLYTROPIC_SAMPLE_INTERVAL_MS))) return;
     previousElapsed = elapsedMs;
     // Fit against the post-relief measurement timestamp, rather than valve
     // closing.  The extrapolated pressure and pressureAfter are then
     // temporally comparable in the exponent calculation below.
-    const double x = (sample.millisStamp - polytropicReferencePressureAfterMillis) / 1000.0;
-    const double y = sample.pressure;
-    sx += x; sy += y; sxx += x*x; sxy += x*y;
+    x[i] = (sample.millisStamp - polytropicReferencePressureAfterMillis) / 60000.0;
+    y[i] = sample.pressure;
   }
 
-  const double n = polytropicSampleCount;
-  const double denominator = n*sxx - sx*sx;
-  if (denominator <= 0) return;
-  const double slope = (n*sxy - sx*sy) / denominator;
-  const double intercept = (sy - slope*sx) / n;
-  if (!isfinite(slope) || !isfinite(intercept)) return;
-  // Normalize by the actual count so 8- and 16-point windows are comparable.
-  // This measures fit residuals inside the window, not extrapolation error.
-  double squaredResiduals = 0;
-  for (uint8_t i = 0; i < polytropicSampleCount; ++i) {
-    const uint8_t idx = (polytropicSampleNext + POLYTROPIC_SAMPLE_COUNT -
-                         polytropicSampleCount + i) % POLYTROPIC_SAMPLE_COUNT;
-    const PolytropicPressureSample &sample = polytropicSamples[idx];
-    const double x = (sample.millisStamp - polytropicReferencePressureAfterMillis) / 1000.0;
-    const double residual = sample.pressure - (intercept + slope*x);
-    squaredResiduals += residual*residual;
-  }
-  polytropicFitRMSEBar = sqrt(squaredResiduals / n);
-  polytropicBackExtrapolatedPressure = intercept;
-  polytropicFitSlopeBarPerMinute = slope * 60.0;
-
-  const double pBeforeAbs = polytropicReferencePressureBefore + Patm;
-  const double pAfterAbs = polytropicReferencePressureAfter + Patm;
-  const double pAdjustedAbs = intercept + Patm;
-  if (!(pAfterAbs > 0 && pAdjustedAbs > pAfterAbs &&
-        pBeforeAbs > pAdjustedAbs)) return;
-  const double exponent = log(pAfterAbs / pBeforeAbs) /
-                          log(pAdjustedAbs / pBeforeAbs);
-  if (isfinite(exponent) && exponent >= 0.5 && exponent <= 2.0)
-    polytropicEstimatedExponent = exponent;
+  const PolytropicFit::Result fit = PolytropicFit::fitParabola(x, y, polytropicSampleCount);
+  if (!fit.ok) return;
+  polytropicFitRMSEBar = fit.rms;
+  polytropicBackExtrapolatedPressure = fit.a;
+  polytropicFitSlopeBarPerMinute = fit.b;
+  polytropicFitCurvature = fit.c;
+  const double exponent = PolytropicFit::exponent(polytropicReferencePressureBefore + Patm,
+                                                  polytropicReferencePressureAfter + Patm, fit.a + Patm);
+  if (isfinite(exponent)) polytropicEstimatedExponent = exponent;
 }
 
 void processPressure(bool afterRelief) {
@@ -2828,6 +2802,7 @@ void processPressure(bool afterRelief) {
     reliefLog.polytropicSampleCount = polytropicResultSampleCount;
     reliefLog.polytropicBackExtrapolatedPressure = polytropicBackExtrapolatedPressure;
     reliefLog.polytropicFitSlopeBarPerMinute = polytropicFitSlopeBarPerMinute;
+    reliefLog.polytropicFitCurvature = polytropicFitCurvature;
     reliefLog.polytropicEstimatedExponent = polytropicEstimatedExponent;
     reliefLog.polytropicFitRMSEBar = polytropicFitRMSEBar;
     // [DAILY-HS] headSpaceVolume above is the applied value.

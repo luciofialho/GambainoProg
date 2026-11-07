@@ -628,7 +628,8 @@ O nome ficou "Relief" por compatibilidade. Detalhes do ciclo e do modelo: docs/v
 | BeerSG | Densidade calculada |
 | GasHeadspaceUpdateStatus | O que aconteceu com o headspace: `updated_daily_average`, `updated_ema`, `collecting_initial_samples`, `skipped_vent_check`, `skipped_task_window`, `missing_pressure_rise_reference`, `skipped_invalid_drop` ou `not_counted` |
 | PolytropicEstimatedExponent | Expoente medido na recuperação de pressão depois do relief anterior (informação; o 1,29 não muda por ele) |
-| PolytropicSampleCount / PolytropicFitRMSEBar | Quantas leituras entraram nessa regressão e o resíduo rms (bar) |
+| PolytropicSampleCount / PolytropicFitRMSEBar | Quantas leituras entraram no ajuste (parábola nas primeiras até 24 leituras de 30 s depois de 3 min; ≥ 12) e o resíduo rms (bar) |
+| PolytropicBackExtrapolatedPressure / PolytropicFitSlopeBarPerMinute / PolytropicFitCurvature | Parábola do ajuste no instante da leitura logo após o vent: pressão assentada (bar), inclinação (bar/min) e curvatura (bar/min²; negativa com produção normal) |
 | HeadSpaceMeasured | Headspace aparente deste vent quando ele alimentou a média; vazio se não alimentou |
 | HeadSpaceApparent | Mols contados × RT ÷ queda assentada de P/Z, sempre (monitor passivo de sujeira) |
 | HeadSpaceEMA / HeadSpaceDaily / DailyHours / DailyState | Como na aba Cold |

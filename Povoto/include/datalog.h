@@ -64,6 +64,7 @@ struct ReliefLogData {
   uint8_t polytropicSampleCount;
   float polytropicBackExtrapolatedPressure;
   float polytropicFitSlopeBarPerMinute;
+  float polytropicFitCurvature;      // bar/min^2
   float polytropicEstimatedExponent;
   float polytropicFitRMSEBar;
   // [DAILY-HS] headSpaceVolume is the applied value; these explain where it came from.

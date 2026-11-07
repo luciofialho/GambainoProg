@@ -25,6 +25,8 @@ atmosfera: porta P no fermentador, porta A na garrafa testemunha.
 - **Leitura**: a primeira leitura nova depois do bloqueio de 0,36 s + 0,4 s de
   ruído do solenoide (`pressureAfterRelief`, gás ainda frio). A pressão
   assentada sai do expoente politrópico 1,29 (`adjustedPressureForPostRelief`).
+  O expoente medido (`PolytropicEstimatedExponent`, só diagnóstico) sai de uma
+  parábola nas primeiras leituras depois de 3 min (`docs/feedback.md`, seção 2).
 - Um vent nunca sobrepõe outro.
 
 ## 2. Tempo de abertura

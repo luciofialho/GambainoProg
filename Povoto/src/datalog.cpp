@@ -486,6 +486,9 @@ void doReliefDataLog(const ReliefLogData &data) {
     GLogAddData("PolytropicEstimatedExponent");
     GLogAddData("PolytropicSampleCount");
     GLogAddData("PolytropicFitRMSEBar");
+    GLogAddData("PolytropicBackExtrapolatedPressure"); // parabola at the post-relief reading (bar)
+    GLogAddData("PolytropicFitSlopeBarPerMinute");
+    GLogAddData("PolytropicFitCurvature");             // bar/min^2
     // [DAILY-HS] HeadSpaceVolume above is the applied value.
     GLogAddData("HeadSpaceMeasured");     // apparent headspace that fed the 24-hour average
     GLogAddData("HeadSpaceApparent");     // flow moles / settled drop (passive dirt monitor)
@@ -552,6 +555,9 @@ void doReliefDataLog(const ReliefLogData &data) {
   GLogAddData(data.polytropicEstimatedExponent, 6);
   GLogAddData(data.polytropicSampleCount);
   GLogAddData(data.polytropicFitRMSEBar, 6);
+  GLogAddData(data.polytropicBackExtrapolatedPressure, 6);
+  GLogAddData(data.polytropicFitSlopeBarPerMinute, 6);
+  GLogAddData(data.polytropicFitCurvature, 7);
   // [DAILY-HS]
   GLogAddData(data.headSpaceMeasured, 3);
   GLogAddData(data.headSpaceApparent, 3);
