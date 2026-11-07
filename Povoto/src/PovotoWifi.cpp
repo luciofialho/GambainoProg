@@ -1,6 +1,5 @@
 #include "PovotoWifi.h"
 
-#include <DNSServer.h>
 #include <ESPAsyncWebServer.h>
 #include <Preferences.h>
 #include <WiFi.h>
@@ -8,6 +7,7 @@
 
 #include "IOTK_ESPAsyncServer.h"
 #include "GambainoCommon.h"
+#include "GambainoCaptiveDns.h"
 #include "PovotoCommon.h"
 #include "PovotoData.h"
 #include "displayUtils.h"
@@ -34,7 +34,7 @@ constexpr uint8_t SCAN_MAX_ATTEMPTS = 3;
 enum class WiFiState : uint8_t { Unconfigured, Connecting, Configuring, Connected };
 enum class ScanState : uint8_t { Idle, Requested, Running };
 
-DNSServer dnsServer;
+GambainoCaptiveDns dnsServer;
 WiFiState wifiState = WiFiState::Configuring;
 String configuredSsid;
 String configuredPassword;
@@ -172,7 +172,7 @@ void startAccessPoint() {
   WiFi.disconnect(true, false);
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(SETUP_AP_SSID, SETUP_AP_PASSWORD);
-  dnsServer.start(53, "*", WiFi.softAPIP());
+  dnsServer.start(WiFi.softAPIP());
   wifiState = WiFiState::Configuring;
   scannedNetworkCount = -1;
   scanState = ScanState::Idle; // the mode change aborts any scan in progress
@@ -291,10 +291,7 @@ void povotoWiFiProcess() {
   syncDebugModeWithStationIp();
   processNetworkScan();
 
-  if (wifiState == WiFiState::Configuring) {
-    dnsServer.processNextRequest();
-    return;
-  }
+  if (wifiState == WiFiState::Configuring) return;
 
   if (wifiState == WiFiState::Connected && WiFi.status() != WL_CONNECTED) {
     wifiState = WiFiState::Connecting;
