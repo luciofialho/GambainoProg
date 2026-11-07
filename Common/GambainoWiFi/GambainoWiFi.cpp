@@ -529,6 +529,7 @@ void gambainoWiFiStartAP()   { reqAccessPoint = true; }
 
 bool gambainoWiFiConnected() { return wifiReallyConnected(); }
 bool gambainoWiFiApActive()  { return state == State::AccessPoint; }
+bool gambainoWiFiConfigured() { return ssid[0] != '\0'; }
 
 void gambainoWiFiStatus(char *st, size_t maxLen) {
   if (!st || maxLen == 0) return;

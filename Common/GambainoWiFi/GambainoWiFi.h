@@ -34,6 +34,8 @@ void gambainoWiFiStartAP();
 
 bool gambainoWiFiConnected();
 bool gambainoWiFiApActive();
+// True when NVS holds an SSID (the station has a network to try).
+bool gambainoWiFiConfigured();
 
 // Appends an HTML status block (for /getstatus), with the link to the settings page.
 void gambainoWiFiStatus(char *st, size_t maxLen);
