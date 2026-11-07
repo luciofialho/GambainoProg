@@ -98,7 +98,7 @@ String lastCalibrationEventType() {
   return b < 0 ? String() : line.substring(a + 1, b);
 }
 
-bool lastCalibrationEventOfType(const char *type, String &when, String &details) {
+void forEachCalibrationEventOfType(const char *type, const std::function<bool(const String &when, const String &details)> &visit) {
   const String text = readEvents();
   int end = text.length();
   while (end > 0) {
@@ -109,11 +109,19 @@ bool lastCalibrationEventOfType(const char *type, String &when, String &details)
     const int a = line.indexOf(';');
     const int b = a < 0 ? -1 : line.indexOf(';', a + 1);
     if (b < 0 || line.substring(a + 1, b) != type) continue;
-    when = line.substring(0, a);
-    details = line.substring(b + 1);
-    return true;
+    if (!visit(line.substring(0, a), line.substring(b + 1))) return;
   }
-  return false;
+}
+
+bool lastCalibrationEventOfType(const char *type, String &when, String &details) {
+  bool found = false;
+  forEachCalibrationEventOfType(type, [&](const String &w, const String &d) {
+    when = w;
+    details = d;
+    found = true;
+    return false;
+  });
+  return found;
 }
 
 String calibrationFileName(const char *type, uint32_t epoch, bool incomplete, const char *extension) {

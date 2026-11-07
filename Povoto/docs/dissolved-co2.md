@@ -213,8 +213,13 @@ Código: `include/NucleationEstimate.h` (núcleo puro, espelho `tests/nucleation
 - **Sem buffer próprio**:
   - **Referência**, no início da task: reta de mínimos quadrados de G sobre todo o `co2EvolutionHistory`
     (71 amostras de 60 s, ~70 min; mesmo molde de `co2BufferTailSlope()`, com o buffer inteiro). Guarda a
-    inclinação (taxa de referência, mol/s) e o σ dos resíduos. Exige ≥ 60 amostras e nenhuma com
-    `externalStep`; senão, `no baseline`. A referência é de ~70 min, não de 1–2 h.
+    inclinação (taxa de referência, mol/s) e o σ dos resíduos. Exige ≥ 60 amostras, nenhuma com
+    `externalStep` e nenhuma task (qualquer tipo, inclusive o Dump e a janela de repouso) desde a primeira
+    amostra do buffer; senão, `no baseline`. A task é vista pelo início dela na fila de eventos (um Dump
+    curto cabe entre duas amostras) e por `taskWindowType` em cada amostra; o registro fica só na RAM (um
+    reboot o perde, e o buffer restaurado pode trazer uma task de antes do reboot). Caso do lote 159: dump
+    de 0,33 L 55 min antes do dry hop, a dessorção dobrou a subida e contaminou a reta. A referência é de
+    ~70 min, não de 1–2 h.
   - **Observação**: do fim da task até 3 h depois, em 18 blocos de 10 min. Excesso do bloco =
     ΔG do bloco − inclinação × duração do bloco. Guarda os 18 blocos (18 floats) e o excesso durante a task
     (ΔG da task − inclinação × duração). Nada é gravado na flash durante a observação (só o marcador
@@ -222,9 +227,21 @@ Código: `include/NucleationEstimate.h` (núcleo puro, espelho `tests/nucleation
     seguinte registrar `interrupted (reboot)`). RAM do estimador: ~150 bytes; a fila de eventos das tasks,
     96 bytes.
   - **Ruído de um bloco**: `σ_bloco = √2 · σ` dos resíduos (a diferença de duas leituras de G).
-- **Janela estimada**: o fim do primeiro bloco, contado do fim da task, a partir do qual **3 blocos
-  seguidos** têm excesso < `max(10% do maior bloco, 2·σ_bloco)`. Só vale depois do maior bloco (antes dele
-  ainda não houve nucleação). **Resolução de 10 min** (registrada como `ResolutionMin=10`).
+- **Janela estimada**: o fim do primeiro bloco j, contado do fim da task e depois do maior bloco (antes
+  dele ainda não houve nucleação), a partir do qual G volta a seguir uma reta (`settleIndex()`):
+  - **a reta de referência** (`SettledOn=reference`): **3 blocos seguidos** com excesso
+    < `max(10% do maior bloco, 2·σ_bloco)`;
+  - **uma reta nova** (`SettledOn=new rate`, hop creep): todos os blocos de j ao último a menos de
+    `max(10% do maior bloco, 3·σ_bloco)` da média deles, tendência (mínimos quadrados, ao longo do trecho)
+    abaixo da metade desse limite (uma cauda ainda caindo não é reta) e média pelo menos o limite do
+    primeiro critério longe de zero (perto da reta de referência só o primeiro critério vale, e a janela
+    sem creep não muda).
+
+  **Resolução de 10 min** (registrada como `ResolutionMin=10`). `PostTaskRate` (g/L/d) = referência +
+  excesso médio dos blocos de j em diante: a taxa depois da janela (com hop creep, acima da referência).
+  Limite visto no bench: com a troca líquido–gás de ~2 h do lote 160, um degrau de produção chega a G
+  como uma subida de horas e não vira reta em 3 h (`not settled`); a reta nova só aparece quando o gás
+  acompanha a produção dentro da observação.
 - **Mols em excesso, três parcelas**: durante a task, dentro da janela configurada (contada do fim da
   task; o bloco que cruza o limite é dividido proporcionalmente) e depois da janela, até 3 h; ao lado da
   queda de D que o half-life aplicou na task e na janela (`ModelDissolvedDropMol`; 0 nos estados em que D
@@ -236,21 +253,24 @@ Código: `include/NucleationEstimate.h` (núcleo puro, espelho `tests/nucleation
   1. `interrupted (<motivo>)`: reboot, outra task (uma nova de lupulagem encerra a anterior), mudança de
      setpoint de pressão ou temperatura (direto ou lento), mudança de modo, ou `externalStep` durante a
      observação;
-  2. `no baseline (<motivo>)`: menos de 60 amostras ou `externalStep` na referência (sem observação);
+  2. `no baseline (<motivo>)`: menos de 60 amostras, `externalStep` ou task na referência
+     (`task in reference`) (sem observação);
   3. `vented`: pressão manométrica abaixo de 0,1 bar durante a task, o fermentador estava aberto (sem
      observação);
   4. `noisy baseline`: o maior bloco de excesso < **4·σ_bloco**;
-  5. `not settled`: o critério da janela não foi atingido em 3 h;
+  5. `not settled`: nenhum dos dois critérios da janela foi atingido em 3 h;
   6. `ok`.
   Só `ok` traz `EstimatedWindowMin`; nos outros ele é `n/a`.
 - **Registro**: um evento de calibração por task, tipo `nucleation-estimate` (arquivo `/calevents.txt`,
   seção "Calibration events" da página, `/calibration/events.txt`; nenhum arquivo de log novo), com
   TaskType, TaskDurationMin, DissolvedCO2Mode, ConfiguredWindowMin, EstimatedWindowMin,
   ExcessMolDuringTask, ExcessMolInsideWindow, ExcessMolAfterWindow, ModelDissolvedDropMol,
-  BaselineRate (g/L/d, a unidade do `GasCO2Rate`), BlockSigma (mol), PeakBlockExcess (mol), Quality, e
-  ainda ObservedMin e ResolutionMin.
+  BaselineRate (g/L/d, a unidade do `GasCO2Rate`), BlockSigma (mol), PeakBlockExcess (mol), SettledOn
+  (`reference`, `new rate` ou `n/a`), PostTaskRate (g/L/d), Quality, e ainda ObservedMin e ResolutionMin.
 - **Página Calibration**, seção "Dissolved CO2 dynamics": a última estimativa (e o andamento da
-  observação) abaixo do campo "Nucleation window", só informativa, sem botão de aplicar.
+  observação) abaixo do campo "Nucleation window", só informativa. O "Use" fica na aba Feedback
+  ([feedback.md](feedback.md)): **mediana das últimas 5 estimativas `ok`** (no arquivo de eventos, entre
+  lotes), com no mínimo 3; o firmware nunca aplica sozinho.
 - **Threads**: as tasks terminam na task web; os ganchos só enfileiram o evento e o loop principal o
   trata na amostra de CO2 seguinte (até 60 s de atraso, usados como instantes da referência e do fim).
 - **Bench**: `python tests/dissolved_co2_bench.py`, casos "nucleation estimate": 0,27 mol em 90 min sobre

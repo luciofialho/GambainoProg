@@ -12,6 +12,8 @@ MIN_SAMPLES = 60
 SETTLE_RUN = 3
 SETTLE_PEAK_FRACTION = 0.10
 SETTLE_SIGMAS = 2.0
+LEVEL_SIGMAS = 3.0
+LEVEL_TREND_FRACTION = 0.5
 NOISY_PEAK_SIGMAS = 4.0
 VENTED_PRESSURE_BAR = 0.1
 BLOCK_SIGMA_FACTOR = math.sqrt(2.0)
@@ -19,16 +21,20 @@ BLOCK_SIGMA_FACTOR = math.sqrt(2.0)
 OK, NOT_SETTLED, NOISY_BASELINE, VENTED, NO_BASELINE, INTERRUPTED = (
     "ok", "not settled", "noisy baseline", "vented", "no baseline", "interrupted")
 IDLE, TASK, OBSERVING = 0, 1, 2
+SETTLED_NONE, SETTLED_REFERENCE, SETTLED_NEW_LINE = "n/a", "reference", "new rate"
 
 
-def fit_reference(samples):
-    """samples: list of (ms, gas, external_step), oldest first (the CO2 buffer)."""
+def fit_reference(samples, now_ms=None, last_task_ms=None):
+    """samples: list of (ms, gas, external_step), oldest first (the CO2 buffer).
+    last_task_ms: the last sample with a task (any type, rest window included), or None."""
     n = len(samples)
     if n < MIN_SAMPLES:
         return {"ok": False, "reason": f"{n} samples", "slope": math.nan, "sigma": math.nan}
     if any(ext or not math.isfinite(g) for _, g, ext in samples):
         return {"ok": False, "reason": "external step", "slope": math.nan, "sigma": math.nan}
     t0 = samples[0][0]
+    if last_task_ms is not None and now_ms - last_task_ms <= now_ms - t0:
+        return {"ok": False, "reason": "task in reference", "slope": math.nan, "sigma": math.nan}
     xs = [(ms - t0) / 1000.0 for ms, _, _ in samples]
     ys = [g for _, g, _ in samples]
     mx, my = sum(xs) / n, sum(ys) / n
@@ -39,6 +45,27 @@ def fit_reference(samples):
     ss = sum(((y - my) - slope * (x - mx)) ** 2 for x, y in zip(xs, ys))
     sigma = math.sqrt(ss / (n - 2))
     return {"ok": True, "reason": "", "slope": slope, "sigma": sigma}
+
+
+def settle_index(blocks, peak_index, peak, sigma_block):
+    """First block j (after the largest) from which G follows a line again: the
+    reference (3 blocks below the limit) or a new one (hop creep). Returns
+    (j or None, settled_on, mean excess of the blocks from j on)."""
+    zero_limit = max(SETTLE_PEAK_FRACTION * peak, SETTLE_SIGMAS * sigma_block)
+    level_limit = max(SETTLE_PEAK_FRACTION * peak, LEVEL_SIGMAS * sigma_block)
+    for j in range(peak_index + 1, len(blocks) - SETTLE_RUN + 1):
+        below = all(b < zero_limit for b in blocks[j:j + SETTLE_RUN])
+        run = blocks[j:]
+        n = len(run)
+        mean = sum(run) / n
+        mx = (n - 1) / 2.0
+        sxy = sum((m - mx) * (b - mean) for m, b in enumerate(run))
+        sxx = sum((m - mx) ** 2 for m in range(n))
+        level = all(abs(b - mean) < level_limit for b in run) and abs(sxy / sxx * (n - 1)) < LEVEL_TREND_FRACTION * level_limit \
+            and abs(mean) >= zero_limit
+        if below or level:
+            return j, (SETTLED_REFERENCE if below else SETTLED_NEW_LINE), mean
+    return None, SETTLED_NONE, math.nan
 
 
 class Estimator:
@@ -141,19 +168,18 @@ class Estimator:
             if b > peak:
                 peak, peak_index = b, i
         sigma_block = BLOCK_SIGMA_FACTOR * ref["sigma"] if ref["ok"] else math.nan
-        settled, window = False, math.nan
+        settled, window, settled_on, post_excess = False, math.nan, SETTLED_NONE, math.nan
         if ref["ok"] and len(self.blocks) == BLOCKS and peak > 0.0:
-            limit = max(SETTLE_PEAK_FRACTION * peak, SETTLE_SIGMAS * sigma_block)
-            for j in range(peak_index + 1, len(self.blocks) - SETTLE_RUN + 1):
-                if all(b < limit for b in self.blocks[j:j + SETTLE_RUN]):
-                    settled, window = True, j * (BLOCK_MS / 60000.0)
-                    break
+            j, settled_on, post_excess = settle_index(self.blocks, peak_index, peak, sigma_block)
+            if j is not None:
+                settled, window = True, j * (BLOCK_MS / 60000.0)
         r = {
             "task_min": self.task_min, "configured_min": self.configured_min,
             "during_task": self.during_task, "inside": self.inside, "after": self.after,
             "baseline_slope": ref["slope"] if ref["ok"] else math.nan,
             "block_sigma": sigma_block, "peak_block": peak,
             "observed_min": (now - self.end_ms) / 60000.0, "estimated_min": math.nan, "reason": "",
+            "settled_on": SETTLED_NONE, "post_slope": math.nan,
         }
         if self.interrupted:
             r["quality"], r["reason"] = INTERRUPTED, self.interrupt_reason
@@ -167,5 +193,7 @@ class Estimator:
             r["quality"] = NOT_SETTLED
         else:
             r["quality"], r["estimated_min"] = OK, window
+            r["settled_on"] = settled_on
+            r["post_slope"] = ref["slope"] + post_excess / (BLOCK_MS / 1000.0)
         self.result = r
         self.stage = IDLE

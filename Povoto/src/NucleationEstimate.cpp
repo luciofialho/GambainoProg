@@ -35,6 +35,10 @@ static byte currentTaskType = 0;          // hopping task of the estimate in pro
 static double modelDropBase = 0.0;        // running total at its start
 static char taskMode[24] = "";            // DissolvedCO2Mode at its end
 static bool bootChecked = false;
+// The last CO2 sample with a task of any type (its rest window included): a task inside the
+// reference (a Dump before the dry hop, an earlier hopping task) spoils the line.
+static bool taskSeen = false;
+static uint32_t lastTaskMs = 0;
 
 static const char *taskTypeName(byte type) {
   return type == 4 ? "DryHopping" : type == 5 ? "DynamicHopping" : "Unknown";
@@ -96,6 +100,9 @@ static void emit(const Nucleation::Result &r, byte taskType) {
     ", BaselineRate=" + baseline +
     ", BlockSigma=" + molText(r.blockSigma, 4) +
     ", PeakBlockExcess=" + molText(r.peakBlockExcess, 3) +
+    ", SettledOn=" + Nucleation::settledOnLabel(r.settledOn) +
+    ", PostTaskRate=" + ((isfinite(r.postSlope) && beerVolume > 0.0f)
+        ? String(r.postSlope * 86400.0f * 44.01f / beerVolume, 2) : String("n/a")) +
     ", Quality=" + Nucleation::qualityLabel(r.quality);
   if (r.reason[0]) details += String(" (") + r.reason + ")";
   details += String(", ObservedMin=") + String(r.observedMinutes, 0) + ", ResolutionMin=10";
@@ -140,7 +147,7 @@ void nucleationEstimateSample(double gasMols, float gaugePressure, bool external
     switch (event.kind) {
       case PENDING_START:
         if (event.type == 4 || event.type == 5) {
-          estimator.taskStarted(now, gasMols, nucleationFitReference(), gaugePressure);
+          estimator.taskStarted(now, gasMols, nucleationFitReference(now, taskSeen, lastTaskMs), gaugePressure);
           emitIfReady();                  // a previous estimate that was still observed (interrupted)
           currentTaskType = event.type;
           modelDropBase = event.modelDrop;
@@ -149,6 +156,8 @@ void nucleationEstimateSample(double gasMols, float gaugePressure, bool external
           estimator.otherTaskStarted(now);
           emitIfReady();
         }
+        taskSeen = true;                  // a short Dump may start and end between two samples
+        lastTaskMs = now;
         break;
       case PENDING_END:
         if (event.type == currentTaskType) {
@@ -169,6 +178,10 @@ void nucleationEstimateSample(double gasMols, float gaugePressure, bool external
   emitIfReady();
   estimator.sample(now, gasMols, gaugePressure, externalStep);
   emitIfReady();
+  if (taskWindowType != 0) {
+    taskSeen = true;
+    lastTaskMs = now;
+  }
 
   // A reboot during an observation: the estimate is lost; say so once, after the boot.
   if (!bootChecked && now > 180000UL) {

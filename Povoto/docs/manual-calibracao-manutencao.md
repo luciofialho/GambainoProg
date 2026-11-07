@@ -310,9 +310,12 @@ A janela vale para as quatro tasks que a usam: **Gas, Liquid, Dry hopping e Dyna
    `ExcessMolAfterWindow` (que carrega o desvio da reta extrapolada por 3 h) como ordem de grandeza.
    `DissolvedCO2Mode` diz se o modelo mexeu em D (só no half-life e no armado).
 4. Só vale com `Quality=ok`. `noisy baseline` (maior bloco < 4·σ_bloco), `not settled` (não assentou em
-   3 h), `vented`, `no baseline` (menos de 60 amostras ou gás adicionado na referência) e `interrupted`
-   não dão estimativa.
-5. Decida o valor depois de vários lotes e grave em "Nucleation window" (Save). Sem faixa de validação.
+   3 h), `vented`, `no baseline` (menos de 60 amostras, gás adicionado ou qualquer task, inclusive um
+   Dump, nos ~70 min antes) e `interrupted` não dão estimativa. Para ter estimativa, faça o dump de fundo
+   pelo menos ~75 min antes do dry hop. `SettledOn=new rate` com `PostTaskRate` acima de `BaselineRate`
+   indica hop creep: a janela vale, e a taxa nova é a do creep.
+5. Decida o valor depois de vários lotes: a aba Feedback mostra a mediana das últimas 5 estimativas `ok`
+   e oferece "Use" com pelo menos 3; ou grave à mão em "Nucleation window" (Save). Sem faixa de validação.
 
 ## 4. Procedimentos de manutenção
 

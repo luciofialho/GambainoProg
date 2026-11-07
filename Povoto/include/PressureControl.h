@@ -32,8 +32,9 @@ void co2ProducedTaskChange(byte nextType);
 double co2WindowNotCountedSoFarMols();
 // Nucleation window estimate (docs/dissolved-co2.md, section 8): line of the gas-phase CO2
 // over the CO2 buffer (main loop only), and the dissolved CO2 that the half-life model took
-// out during hopping tasks (running total).
-Nucleation::Reference nucleationFitReference();
+// out during hopping tasks (running total). taskSeen / lastTaskMs: the last sample with a task
+// (rest window included); one after the first sample of the buffer spoils the line.
+Nucleation::Reference nucleationFitReference(uint32_t nowMs, bool taskSeen, uint32_t lastTaskMs);
 double nucleationModelDropMols();
 uint8_t getCO2DissolvedState(); // CountersData.co2DissolvedMode values
 const char *getCO2DissolvedStateLabel(uint8_t state);

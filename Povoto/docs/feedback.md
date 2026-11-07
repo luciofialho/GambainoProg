@@ -22,7 +22,7 @@ politrópico e a janela de nucleação. Nada é aplicado automaticamente. Os ind
 | Seção | Mostra | Ação |
 |---|---|---|
 | Polytropic exponent | configurado; mediana e quantidade dos expoentes válidos (até 32), último; ar residual estimado | "Use" com ≥ 30 válidos e mediana em 1,00–1,30 |
-| Nucleation window | configurada; última estimativa (`nucleation-estimate`) com a qualidade | "Use" só com qualidade `ok` e janela diferente da configurada |
+| Nucleation window | configurada; última estimativa (`nucleation-estimate`) com a qualidade; mediana das últimas 5 estimativas `ok` (arquivo de eventos, entre lotes) | "Use" da mediana com ≥ 3 estimativas `ok` e mediana diferente da configurada |
 | Vent | razão lado do fermentador / vazão (mediana dos últimos 32 vents em que a verificação valeu, último); Vh aparente (último, média de 24 h com estado e horas, EMA) | — |
 | Leak | estado (`no data`, `ok`, `possible leak`), última janela (inclinação ± erro, mbar/min), janelas no lote, quantas seguidas; janela em curso ou o motivo da espera | — |
 

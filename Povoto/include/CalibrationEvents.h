@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <ESPAsyncWebServer.h>
+#include <functional>
 
 // Calibration and maintenance events (sensor zero saved, valve cleaning
 // cycle, ...), one text line each in the data filesystem (/calevents.txt,
@@ -14,6 +15,8 @@ String calibrationEventsHtmlRows(uint8_t count);
 String lastCalibrationEventType();
 // The newest event of a type: its time and details; false when there is none.
 bool lastCalibrationEventOfType(const char *type, String &when, String &details);
+// The events of a type, newest first, until visit returns false.
+void forEachCalibrationEventOfType(const char *type, const std::function<bool(const String &when, const String &details)> &visit);
 void handleCalibrationEventsText(AsyncWebServerRequest *request); // /calibration/events.txt
 // Download name PovotoCalibration-<type>-FMT<n>-yyyymmddhhmm.<extension> with
 // the local time of `epoch` ("nodate" without NTP time); "Incomplete-" in

@@ -252,24 +252,48 @@ static String num(float v, int d) { return isfinite(v) ? String(v, d) : String("
 static float exponentMedian() { return median(store.exponents, store.exponentCount); }
 
 // Last nucleation estimate: false without one with a finite window.
+// One nucleation-estimate event: the window (0 = none) and the quality.
+static void parseNucleationEstimate(const String &details, int &minutes, String &quality) {
+  minutes = 0;
+  quality = "";
+  const int w = details.indexOf("EstimatedWindowMin=");
+  const int q = details.indexOf("Quality=");
+  if (q >= 0) {
+    int end = q + strlen("Quality=");
+    while (end < (int)details.length() && details[end] != ',' && details[end] != '(') ++end;
+    quality = details.substring(q + strlen("Quality="), end);
+    quality.trim();
+  }
+  if (w < 0) return;
+  const int start = w + strlen("EstimatedWindowMin=");
+  if (start < (int)details.length() && isDigit(details[start])) minutes = details.substring(start).toInt();
+}
+
 static bool lastNucleationEstimate(String &when, int &minutes, String &quality) {
   String details;
   if (!lastCalibrationEventOfType("nucleation-estimate", when, details)) return false;
-  const int w = details.indexOf("EstimatedWindowMin=");
-  const int q = details.indexOf("Quality=");
-  if (w < 0 || q < 0) return false;
-  const int start = w + strlen("EstimatedWindowMin=");
-  if (start >= (int)details.length() || !isDigit(details[start])) return false;
-  minutes = details.substring(start).toInt();
-  int end = q + strlen("Quality=");
-  while (end < (int)details.length() && details[end] != ',' && details[end] != '(') ++end;
-  quality = details.substring(q + strlen("Quality="), end);
-  quality.trim();
-  return minutes > 0;
+  parseNucleationEstimate(details, minutes, quality);
+  return true;
 }
 
-static bool nucleationUsable(int minutes, const String &quality) {
-  return quality == "ok" && minutes > 0 && minutes != FMTData.nucleationWindow;
+// Median of the last NUCLEATION_MEDIAN_MAX estimates with quality ok (in the events file, across
+// batches); count = how many entered it.
+static constexpr uint8_t NUCLEATION_MEDIAN_MIN = 3, NUCLEATION_MEDIAN_MAX = 5;
+static int nucleationMedian(uint8_t &count) {
+  float windows[NUCLEATION_MEDIAN_MAX];
+  count = 0;
+  forEachCalibrationEventOfType("nucleation-estimate", [&](const String &, const String &details) {
+    int minutes;
+    String quality;
+    parseNucleationEstimate(details, minutes, quality);
+    if (quality == "ok" && minutes > 0) windows[count++] = minutes;
+    return count < NUCLEATION_MEDIAN_MAX;
+  });
+  return count ? (int)lroundf(median(windows, count)) : 0;
+}
+
+static bool nucleationUsable(int minutes, uint8_t count) {
+  return count >= NUCLEATION_MEDIAN_MIN && minutes > 0 && minutes != FMTData.nucleationWindow;
 }
 
 static String useButton(const char *action, const char *label) {
@@ -293,9 +317,16 @@ String feedbackTabHtml() {
   String when, quality;
   int minutes = 0;
   if (lastNucleationEstimate(when, minutes, quality)) {
-    html += "Last estimate (" + when + "): " + String(minutes) + " min, " + quality + ".</p>";
-    if (nucleationUsable(minutes, quality))
-      html += "<p>" + useButton("nucleation", ("Use " + String(minutes) + " min").c_str()) + "</p>";
+    html += "Last estimate (" + when + "): " + (minutes > 0 ? String(minutes) + " min" : String("n/a")) + ", " +
+            quality + ". ";
+    uint8_t count = 0;
+    const int med = nucleationMedian(count);
+    if (count) html += "Median of the last " + String(count) + " ok: " + String(med) + " min.";
+    html += "</p>";
+    if (count < NUCLEATION_MEDIAN_MIN)
+      html += "<p>Use: after " + String(NUCLEATION_MEDIAN_MIN) + " ok estimates.</p>";
+    else if (nucleationUsable(med, count))
+      html += "<p>" + useButton("nucleation", ("Use " + String(med) + " min").c_str()) + "</p>";
   } else {
     html += "No estimate.</p>";
   }
@@ -343,9 +374,9 @@ void handleFeedbackUseExponent(AsyncWebServerRequest *request) {
 }
 
 void handleFeedbackUseNucleation(AsyncWebServerRequest *request) {
-  String when, quality;
-  int minutes = 0;
-  if (!lastNucleationEstimate(when, minutes, quality) || !nucleationUsable(minutes, quality)) {
+  uint8_t count = 0;
+  const int minutes = nucleationMedian(count);
+  if (!nucleationUsable(minutes, count)) {
     request->send(409, "text/plain", "The nucleation estimate is not usable now.");
     return;
   }
@@ -353,7 +384,7 @@ void handleFeedbackUseNucleation(AsyncWebServerRequest *request) {
   FMTData.nucleationWindow = minutes;
   writeFMTDataToNIV();
   char details[96];
-  snprintf(details, sizeof(details), "%d -> %d min (estimate of %s)", old, minutes, when.c_str());
+  snprintf(details, sizeof(details), "%d -> %d min (median of %u ok estimates)", old, minutes, (unsigned)count);
   calibrationEventAppend("nucleation-from-feedback", details);
   backToTab(request);
 }

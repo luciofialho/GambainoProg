@@ -891,13 +891,13 @@ static void recomputeDissolvedCO2MolsFromCurrentState() {
 }
 
 // Line over the whole CO2 buffer for the nucleation estimate (include/NucleationEstimate.h).
-Nucleation::Reference nucleationFitReference() {
+Nucleation::Reference nucleationFitReference(uint32_t nowMs, bool taskSeen, uint32_t lastTaskMs) {
   return Nucleation::fitReference(co2EvolutionCount, [](uint16_t i, uint32_t &ms, double &gas, bool &external) {
     const CO2EvolutionSample &s = co2EvolutionHistory[(co2EvolutionStart + i) % CO2_EVOLUTION_HISTORY_SIZE];
     ms = (uint32_t)s.millisStamp;
     gas = s.gasMols;
     external = s.externalStep;
-  });
+  }, nowMs, taskSeen, lastTaskMs);
 }
 
 // CO2 in the headspace above the start: real gas (Z of CO2) at the gas

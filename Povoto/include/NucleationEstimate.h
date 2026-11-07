@@ -16,14 +16,23 @@
 // - Reference: when the task starts, a least-squares line of G over the existing
 //   co2EvolutionHistory (71 samples of 60 s, ~70 min; no buffer of its own): slope
 //   (reference rate) and sigma of the residuals. At least 60 samples, none with
-//   externalStep; otherwise "no baseline".
+//   externalStep and no task (any type, its rest window included) since the first
+//   one; otherwise "no baseline".
 // - Observation: from the end of the task, 3 h in blocks of 10 min. Excess of a
 //   block = delta G of the block - slope x its duration. 18 floats and a few sums;
 //   nothing is written to flash during the observation.
 // - Noise of a block: sigma_block = sqrt(2) x sigma of the residuals.
-// - Window: end of the first block, counted from the end of the task, from which 3
-//   blocks in a row have an excess below max(10% of the largest block,
-//   2 sigma_block) (and after the largest block). Resolution: 10 min.
+// - Window: end of the first block j, counted from the end of the task and after
+//   the largest block, from which G follows a line again:
+//   - the reference line: 3 blocks in a row with an excess below
+//     max(10% of the largest block, 2 sigma_block); or
+//   - a new line (hop creep): every block from j to the last within
+//     max(10% of the largest block, 3 sigma_block) of their mean, and their
+//     trend over the run (least squares) below half that limit (a tail still
+//     falling is not a line), their mean at least the limit of the first
+//     criterion away from the reference line.
+//   Resolution: 10 min. The rate after the window (reference + mean excess of
+//   the blocks from j on) is reported.
 // The pure part (this header) is mirrored by tests/nucleation_estimate.py.
 
 namespace Nucleation {
@@ -34,6 +43,8 @@ constexpr uint8_t MIN_SAMPLES = 60;                // of the reference
 constexpr uint8_t SETTLE_RUN = 3;
 constexpr double SETTLE_PEAK_FRACTION = 0.10;
 constexpr double SETTLE_SIGMAS = 2.0;
+constexpr double LEVEL_SIGMAS = 3.0;               // new line: blocks about their mean (up to 17 blocks)
+constexpr double LEVEL_TREND_FRACTION = 0.5;       // new line: trend over the run, fraction of that limit
 constexpr double NOISY_PEAK_SIGMAS = 4.0;          // largest block below this many sigma_block
 constexpr float VENTED_PRESSURE_BAR = 0.1f;        // gauge: below it the fermenter is open
 constexpr double BLOCK_SIGMA_FACTOR = 1.4142135623730951; // sqrt(2)
@@ -60,9 +71,17 @@ struct Reference {
   char reason[32];   // why not ok
 };
 
+enum SettledOn : uint8_t { SETTLED_NONE, SETTLED_REFERENCE, SETTLED_NEW_LINE };
+
+inline const char *settledOnLabel(uint8_t s) {
+  return s == SETTLED_REFERENCE ? "reference" : s == SETTLED_NEW_LINE ? "new rate" : "n/a";
+}
+
 // Fit over n samples; get(i, ms, gas, externalStep) returns the i-th, oldest first.
+// taskSeen / lastTaskMs: the last sample with a task (any type, its rest window
+// included) before this one; a task after the first sample spoils the line.
 template <typename Get>
-Reference fitReference(uint16_t n, Get get) {
+Reference fitReference(uint16_t n, Get get, uint32_t nowMs, bool taskSeen, uint32_t lastTaskMs) {
   Reference ref = {};
   if (n < MIN_SAMPLES) {
     snprintf(ref.reason, sizeof(ref.reason), "%u samples", (unsigned)n);
@@ -82,6 +101,10 @@ Reference fitReference(uint16_t n, Get get) {
     if (i == 0) firstMs = ms;
     sx += (ms - firstMs) / 1000.0;
     sy += gas;
+  }
+  if (taskSeen && nowMs - lastTaskMs <= nowMs - firstMs) {
+    snprintf(ref.reason, sizeof(ref.reason), "task in reference");
+    return ref;
   }
   const double mx = sx / n, my = sy / n;
   double sxx = 0.0, sxy = 0.0;
@@ -129,7 +152,41 @@ struct Result {
   float blockSigma;           // mol, noise of one 10-min block
   float peakBlockExcess;      // mol, largest block
   float observedMinutes;
+  uint8_t settledOn;          // SettledOn
+  float postSlope;            // mol/s after the window (NAN = not settled)
 };
+
+// First block j (after the largest) from which the blocks follow a line again;
+// -1 when there is none. postExcess: mean excess of the blocks from j on.
+inline int settleIndex(const float *blocks, uint8_t count, uint8_t peakIndex, float peak, double sigmaBlock,
+                       uint8_t &settledOn, double &postExcess) {
+  const double zeroLimit = fmax(SETTLE_PEAK_FRACTION * peak, SETTLE_SIGMAS * sigmaBlock);
+  const double levelLimit = fmax(SETTLE_PEAK_FRACTION * peak, LEVEL_SIGMAS * sigmaBlock);
+  for (uint8_t j = peakIndex + 1; j + SETTLE_RUN <= count; ++j) {
+    bool below = true;
+    for (uint8_t m = 0; m < SETTLE_RUN; ++m) below = below && blocks[j + m] < zeroLimit;
+    const uint8_t n = count - j;
+    double mean = 0.0, mx = (n - 1) / 2.0, sxy = 0.0, sxx = 0.0;
+    for (uint8_t m = 0; m < n; ++m) mean += blocks[j + m];
+    mean /= n;
+    bool level = true;
+    for (uint8_t m = 0; m < n; ++m) {
+      level = level && fabs(blocks[j + m] - mean) < levelLimit;
+      sxy += (m - mx) * (blocks[j + m] - mean);
+      sxx += (m - mx) * (m - mx);
+    }
+    // Near the reference line only the first criterion applies (the window without creep is unchanged).
+    level = level && fabs(sxy / sxx * (n - 1)) < LEVEL_TREND_FRACTION * levelLimit && fabs(mean) >= zeroLimit;
+    if (below || level) {
+      settledOn = below ? SETTLED_REFERENCE : SETTLED_NEW_LINE;
+      postExcess = mean;
+      return j;
+    }
+  }
+  settledOn = SETTLED_NONE;
+  postExcess = NAN;
+  return -1;
+}
 
 class Estimator {
  public:
@@ -282,17 +339,16 @@ class Estimator {
     const double sigmaBlock = BLOCK_SIGMA_FACTOR * ref_.sigma;
     bool settled = false;
     double windowMin = NAN;
+    uint8_t settledOn = SETTLED_NONE;
+    double postExcess = NAN;
     if (ref_.ok && blockCount == BLOCKS && peak > 0.0f) {
-      const double limit = fmax(SETTLE_PEAK_FRACTION * peak, SETTLE_SIGMAS * sigmaBlock);
-      for (uint8_t j = peakIndex + 1; j + SETTLE_RUN <= blockCount && !settled; ++j) {
-        bool below = true;
-        for (uint8_t m = 0; m < SETTLE_RUN; ++m) below = below && blocks[j + m] < limit;
-        if (below) {
-          settled = true;
-          windowMin = j * (BLOCK_MS / 60000.0);
-        }
+      const int j = settleIndex(blocks, blockCount, peakIndex, peak, sigmaBlock, settledOn, postExcess);
+      if (j >= 0) {
+        settled = true;
+        windowMin = j * (BLOCK_MS / 60000.0);
       }
     }
+    result_.postSlope = NAN;
     if (interrupted_) {
       result_.quality = Q_INTERRUPTED;
       strncpy(result_.reason, interruptReason_, sizeof(result_.reason) - 1);
@@ -308,6 +364,8 @@ class Estimator {
     } else {
       result_.quality = Q_OK;
       result_.estimatedMinutes = (float)windowMin;
+      result_.settledOn = settledOn;
+      result_.postSlope = (float)(ref_.slope + postExcess / (BLOCK_MS / 1000.0));
     }
     stage_ = IDLE;
   }

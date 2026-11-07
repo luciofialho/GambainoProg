@@ -590,20 +590,23 @@ check("quick reboot, buffers restored: display continues",
 # samples of 60 s) as the reference, and 3 h of observation in 10-min blocks.
 def nuc_run(extra_mol, nuc_min, noise_bar, configured=30.0, bg0=6.0, bg_slope=-0.1, task_min=5,
             disturb_at_min=None, vent_in_task=False, reboot_min_before=None, step_in_reference=False,
-            seed=7, step_gpld=0.0):
+            seed=7, step_gpld=0.0, ramp_gpld_per_h=0.0, task_min_before=None, tau_h=2.0):
     random.seed(seed)
-    fer = Fermenter(temp=20.0)
+    fer = Fermenter(temp=20.0, tau_h=tau_h)
     fer.noise_bar = noise_bar
     fer.gen_gpld = bg0
     fw = Firmware(fer, state=1)
     est = ne.Estimator()
     hours = [0.0]
     stepped = [False]
+    stepped_h = [0.0]
     out = {}
 
     def feed(f):
         hours[0] += DT / 3600
-        f.fer.gen_gpld = bg0 + bg_slope * hours[0] + (step_gpld if stepped[0] else 0.0)
+        if stepped[0]:
+            stepped_h[0] += DT / 3600
+        f.fer.gen_gpld = bg0 + bg_slope * hours[0] + (step_gpld + ramp_gpld_per_h * stepped_h[0] if stepped[0] else 0.0)
         if f.hist:
             _, gas, ext = f.hist[-1]
             est.sample(int(f.now * 1000), gas, f.fer.p, ext)
@@ -612,7 +615,9 @@ def nuc_run(extra_mol, nuc_min, noise_bar, configured=30.0, bg0=6.0, bg_slope=-0
             out["res"] = r
 
     def reference():
-        return ne.fit_reference([(int(t * 1000), g, e) for t, g, e in fw.hist])
+        now_ms = int(fw.now * 1000)
+        last_task = now_ms - task_min_before * 60000 if task_min_before is not None else None
+        return ne.fit_reference([(int(t * 1000), g, e) for t, g, e in fw.hist], now_ms, last_task)
     run(fw, 24 * 3600, each=feed)       # the beer settles at its slowly falling production
     if step_in_reference:
         run(fw, 30 * 60, each=feed)
@@ -668,11 +673,63 @@ r = nuc_run(0.27, 90, 0.012)["res"]
 check("nucleation estimate: noisy baseline", r["quality"] == ne.NOISY_BASELINE and math.isnan(r["estimated_min"]),
       f"sigma_block {r['block_sigma']:.3f} mol, largest block {r['peak_block']:.3f} mol (needs 4 sigma), {r['quality']}")
 
+def gpld(slope_mol_s, v=100.0):
+    return slope_mol_s * 86400.0 * 44.01 / v
+
+r = nuc_run(0.27, 90, 0.001)["res"]
+check("nucleation estimate: settles on the reference without hop creep",
+      r["quality"] == ne.OK and r["settled_on"] == ne.SETTLED_REFERENCE,
+      f"window {r['estimated_min']:.0f} min, {r['settled_on']}, rate after {gpld(r['post_slope']):.2f} g/L/d "
+      f"(reference {gpld(r['baseline_slope']):.2f})")
+
+# Hop creep, on the blocks themselves: the gas phase of this bench passes a step of
+# the generation through the 2-h transfer and the debt of the nucleation, so it
+# never shows a new line within 3 h. Blocks: a nucleation decaying with 40 min,
+# alone and on top of a level of 0.012 mol per block (+0.8 g/L/d in 100 L); noise
+# 0.0015 mol (sigma_block 0.003 mol). The window must be about the same.
+random.seed(11)
+sb = 0.003
+nucl = [0.03 * math.exp(-i / 4.0) for i in range(18)]
+noise = [random.gauss(0.0, sb / 2) for _ in range(18)]
+j0, on0, _ = ne.settle_index([a + e for a, e in zip(nucl, noise)], 0, nucl[0], sb)
+creep = [a + 0.012 + e for a, e in zip(nucl, noise)]
+j, on, post = ne.settle_index(creep, 0, max(creep), sb)
+check("nucleation estimate: hop creep (+0.012 mol per block for good) settles on a new rate, same window",
+      on0 == ne.SETTLED_REFERENCE and on == ne.SETTLED_NEW_LINE and j is not None and abs(j - j0) <= 1
+      and abs(post - 0.012) < 0.003,
+      f"window {j * 10 if j is not None else 'none'} min ({on}), without the creep {j0 * 10} min ({on0}), "
+      f"mean excess after {post:.4f} mol per block")
+
+# A tail that keeps falling is not a new line: it settles on the reference, when it gets there.
+tail = [0.03 * math.exp(-i / 5.0) for i in range(18)]
+j, on, post = ne.settle_index(tail, 0, tail[0], 0.001)
+check("nucleation estimate: a slow decaying tail is not taken for a new rate",
+      on == ne.SETTLED_REFERENCE and j is not None and tail[j] < 0.003,
+      f"window {j * 10 if j is not None else 'none'} min, {on}, block there {tail[j]:.4f} mol")
+
+# With the 2-h transfer of the batch 160 a step of the generation reaches the gas
+# phase as a rise lasting hours: not a line within the 3 h.
 r = nuc_run(0.0, 90, 0.0005, step_gpld=3.0)["res"]
-check("nucleation estimate: not settled in 3 h (generation up by 3 g/L/d for good)",
+check("nucleation estimate: not settled in 3 h (generation up by 3 g/L/d, 2-h transfer)",
+      r["quality"] == ne.NOT_SETTLED and math.isnan(r["estimated_min"]) and r["after"] > 0.0,
+      f"largest block {r['peak_block']:.3f} mol, sigma_block {r['block_sigma']:.4f} mol, "
+      f"excess {r['inside'] + r['after']:.3f} mol, {r['quality']}")
+
+r = nuc_run(0.27, 90, 0.001, ramp_gpld_per_h=2.0)["res"]
+check("nucleation estimate: not settled in 3 h (generation rising 2 g/L/d per hour)",
       r["quality"] == ne.NOT_SETTLED and math.isnan(r["estimated_min"]) and r["after"] > 0.0,
       f"largest block {r['peak_block']:.3f} mol, sigma_block {r['block_sigma']:.4f} mol, observed {r['observed_min']:.0f} min, "
       f"excess {r['inside'] + r['after']:.3f} mol, {r['quality']}")
+
+o = nuc_run(0.27, 90, 0.001, task_min_before=55)
+r = o["res"]
+check("nucleation estimate: no baseline (a Dump 55 min before the dry hop)",
+      r["quality"] == ne.NO_BASELINE and r["reason"] == "task in reference" and r["observed_min"] == 0.0,
+      f"{r['quality']} ({r['reason']})")
+
+r = nuc_run(0.27, 90, 0.001, task_min_before=75)["res"]
+check("nucleation estimate: a task before the reference does not spoil it",
+      r["quality"] == ne.OK, f"{r['quality']}, window {r['estimated_min']:.0f} min")
 
 r = nuc_run(0.27, 90, 0.001, disturb_at_min=60)["res"]
 check("nucleation estimate: interrupted during the observation (setpoint change)",
