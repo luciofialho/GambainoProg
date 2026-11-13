@@ -1,6 +1,6 @@
 #include <Arduino.h>
-#include <Preferences.h>
 #include <math.h>
+#include "PovotoFilesystem.h"
 #include "Feedback.h"
 #include "FeedbackMath.h"
 #include "PovotoData.h"
@@ -72,13 +72,14 @@ static bool eventSeen = false;
 static unsigned long lastEventMillis = 0, lastVentMillis = 0;
 static const char *leakWaiting = "boot";
 
+// Record file /store/feedback.bin (PovotoFilesystem.h); until 2026-11 a blob of the NVS
+// namespace pvt_feedback, which filled the NVS (not migrated: erased at boot).
+static const char FEEDBACK_RECORD[] = "feedback.bin";
+
 bool readFeedbackFromNIV() {
-  Preferences nvs;
-  if (!nvs.begin("pvt_feedback", true)) return false;
+  eraseLegacyNvs("pvt_feedback", NULL);
   FeedbackStore_t loaded;
-  const size_t read = nvs.getBytes("store", &loaded, sizeof(loaded));
-  nvs.end();
-  if (read != sizeof(loaded) || loaded.version != FEEDBACK_STORE_VERSION) return false;
+  if (!readDataRecord(FEEDBACK_RECORD, &loaded, sizeof(loaded)) || loaded.version != FEEDBACK_STORE_VERSION) return false;
   if (loaded.exponentCount > RING || loaded.exponentNext >= RING || loaded.ratioCount > RING || loaded.ratioNext >= RING)
     return false;
   store = loaded;
@@ -86,14 +87,8 @@ bool readFeedbackFromNIV() {
 }
 
 bool writeFeedbackToNIV() {
-  Preferences nvs;
-  if (!nvs.begin("pvt_feedback", false)) {
-    Serial.println("NVS: cannot open pvt_feedback");
-    return false;
-  }
-  const bool saved = nvs.putBytes("store", &store, sizeof(store)) == sizeof(store);
-  nvs.end();
-  if (!saved) Serial.println("NVS: feedback save incomplete");
+  const bool saved = writeDataRecord(FEEDBACK_RECORD, &store, sizeof(store));
+  if (!saved) Serial.println("Feedback: save to the record file failed");
   dirty = !saved;
   lastSaveMillis = millis();
   return saved;

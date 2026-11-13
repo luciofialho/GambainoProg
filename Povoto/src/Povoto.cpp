@@ -15,6 +15,7 @@
 #include "PovotoData.h"
 #include "PovotoPages.h"
 #include "PovotoWifi.h"
+#include "IOTK_WifiConfig.h"
 
 #include "IOTK_NTP.h"
 #include "IOTK_Dallas.h"
@@ -263,7 +264,9 @@ void setup() {
   Serial.printf("[BUILD] %s (%s)\n", BUILD_ID, BUILD_INFO);
   NTPBegin(-3);   // antes de WiFi/servidor: nenhum sync NTP pode ocorrer com fuso 0
 
-
+  // Mounted before the data is loaded: rules, feedback and the daily headspace are record
+  // files (PovotoFilesystem.h). The result is checked and reported further down.
+  povotoFilesystemBegin();
   povotoDataInit();
   debugModeProvider = []() { return FMTData.debugMode; };
   // The SideKick owns the actual Google destinations. Keep the producer's
@@ -293,8 +296,9 @@ void setup() {
   setExtraEspNowHandler(handlePovotoEspNow);
 
   // The browser opens on the dashboard; its menu icon leads to /menu.
+  // Through the setup AP it opens on /wifi, which links to the dashboard.
   server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
-    request->redirect(povotoWiFiConfigurationActive() ? "/wifi" : "/dashboard/");
+    request->redirect(iotkWifiRequestViaAP(request) ? "/wifi" : "/dashboard/");
   });
   server.on("/menu", HTTP_GET, handleMainMenu);
   // Old bookmarks and the previous dashboard point to /config.
@@ -537,6 +541,14 @@ void setup() {
 
   mainScreen();
 
+  // 1.5 s between conversions instead of the library's 1 s: with 1 s the QT18B20 clones gave
+  // every other reading ~0.4 C high; measured 2026-11-12, the jumps stop between 1.2 and 1.3 s.
+  extern int DallasInterval; // IOTK_Dallas.cpp, not in its header
+  DallasInterval = 1500;
+  // setResolution() would also copy the scratchpad to the sensor EEPROM (library default):
+  // on the QT18B20 its 3-byte write puts the configuration into byte 6 and the copy keeps it.
+  // The resolution is applied at every boot, so it does not need the EEPROM.
+  Dallas.setAutoSaveScratchPad(false);
   DallasSetup(PINDALLAS);
   dallasSensorsSetup(); // one slot per role (docs/thermometers.md)
   if (!dallasRoleAssigned(DALLAS_ROLE_FERMENTER))

@@ -1,6 +1,7 @@
 #include <arduino.h>
 #include <math.h>
 #include <Preferences.h>
+#include "PovotoFilesystem.h"
 #include "PovotoCommon.h"
 #include "PovotoData.h"
 #include "PressureControl.h"
@@ -11,6 +12,38 @@
 #include "datalog.h"
 #include "GraphHistory.h"
 #include "Feedback.h"
+
+// Preferences writes a float or a double as a blob: 3 NVS entries for 4 or 8 bytes. This
+// one writes their bits as an integer (1 entry) under the same key and reads either form,
+// so the stored values convert at the schema 4 rewrite (docs/NVS-storage.md). The values
+// are identical bit for bit.
+class PovotoStore : public Preferences {
+public:
+  size_t putFloat(const char *key, float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return putUInt(key, bits) == sizeof(bits) ? sizeof(float) : 0;
+  }
+  size_t putDouble(const char *key, double value) {
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return putULong64(key, bits) == sizeof(bits) ? sizeof(double) : 0;
+  }
+  float getFloat(const char *key, float defaultValue = NAN) {
+    if (getType(key) != PT_U32) return Preferences::getFloat(key, defaultValue); // blob or missing
+    const uint32_t bits = getUInt(key, 0);
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+  }
+  double getDouble(const char *key, double defaultValue = NAN) {
+    if (getType(key) != PT_U64) return Preferences::getDouble(key, defaultValue); // blob or missing
+    const uint64_t bits = getULong64(key, 0);
+    double value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+  }
+};
 
 // FMT data
 
@@ -141,7 +174,7 @@ static bool validCycleMinutes(float value) {
 static const FMTData_t defaultFMTData = FMTData;
 bool readFMTDataFromEEPROM() {
   FMTData = defaultFMTData;
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_settings", true)) return false;
   FMTData.pressure0Current = store.getFloat("p0Current", defaultFMTData.pressure0Current);
   if (!isfinite(FMTData.pressure0Current)) FMTData.pressure0Current = defaultFMTData.pressure0Current;
@@ -227,7 +260,7 @@ bool readFMTDataFromEEPROM() {
 }
 
 bool writeFMTDataToNIV() {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_settings", false)) {
     Serial.println("NVS: cannot open pvt_settings");
     return false;
@@ -276,7 +309,7 @@ bool writeFMTDataToNIV() {
 static const UserConfigurationData_t defaultUserConfigurationData = UserConfigurationData;
 bool readUserConfigurationDataFromEEPROM() {
   UserConfigurationData = defaultUserConfigurationData;
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_user", true)) return false;
   UserConfigurationData.screensaverTime = store.getInt("screensaver", defaultUserConfigurationData.screensaverTime);
   UserConfigurationData.keypadPin = store.getInt("keypadPin", defaultUserConfigurationData.keypadPin);
@@ -291,7 +324,7 @@ bool readUserConfigurationDataFromEEPROM() {
 }
 
 bool writeUserConfigurationDataToNIV() {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_user", false)) {
     Serial.println("NVS: cannot open pvt_user");
     return false;
@@ -309,7 +342,7 @@ bool writeUserConfigurationDataToNIV() {
 static const BatchData_t defaultBatchData = BatchData;
 bool readBatchDataFromEEPROM() {
   BatchData = defaultBatchData;
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_batch", true)) return false;
   store.getString("name", String(defaultBatchData.batchName)).toCharArray(BatchData.batchName, sizeof(BatchData.batchName));
   BatchData.batchNumber = store.getUShort("number", defaultBatchData.batchNumber);
@@ -328,7 +361,7 @@ bool readBatchDataFromEEPROM() {
 }
 
 bool writeBatchDataToNIV() {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_batch", false)) {
     Serial.println("NVS: cannot open pvt_batch");
     return false;
@@ -349,7 +382,7 @@ bool writeBatchDataToNIV() {
 static const SetPointData_t defaultSetPointData = SetPointData;
 bool readSetPointDataFromEEPROM() {
   SetPointData = defaultSetPointData;
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_setpoint", true)) return false;
   SetPointData.mode = store.getUChar("mode", defaultSetPointData.mode);
   SetPointData.setPointTemp = store.getFloat("temperature", defaultSetPointData.setPointTemp);
@@ -374,7 +407,7 @@ bool readSetPointDataFromEEPROM() {
 }
 
 bool writeSetPointDataToNIV() {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_setpoint", false)) {
     Serial.println("NVS: cannot open pvt_setpoint");
     return false;
@@ -393,9 +426,27 @@ bool writeSetPointDataToNIV() {
 }
 
 static const CountersData_t defaultCountersData = CountersData;
+
+// [DAILY-HS] The 24-hour headspace block lives in the record file /store/dailyhs.bin
+// (PovotoFilesystem.h); until 2026-11 it was the blob pvt_counters/dailyHs, which helped fill
+// the NVS (not migrated: erased at boot). Written only when it differs from what the file has.
+static const char DAILY_HS_RECORD[] = "dailyhs.bin";
+static bool writeDailyHeadspaceRecord(const DailyHeadspace_t &dailyHs) {
+  static DailyHeadspace_t written;
+  static bool writtenValid = false;
+  if (writtenValid && memcmp(&written, &dailyHs, sizeof(written)) == 0) return true;
+  if (!writeDataRecord(DAILY_HS_RECORD, &dailyHs, sizeof(dailyHs))) {
+    Serial.println("Daily headspace: save to the record file failed");
+    return false;
+  }
+  written = dailyHs;
+  writtenValid = true;
+  return true;
+}
+
 bool readCountersDataFromEEPROM() {
   CountersData = defaultCountersData;
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_counters", true)) return false;
   CountersData.totalReliefCount = store.getUInt("reliefCount", defaultCountersData.totalReliefCount);
   CountersData.totalMolsEjected = store.getDouble("molsEjected", defaultCountersData.totalMolsEjected);
@@ -431,10 +482,9 @@ bool readCountersDataFromEEPROM() {
     CountersData.pressState = defaultCountersData.pressState;
     CountersData.pressStableSince = defaultCountersData.pressStableSince;
   }
-  // [DAILY-HS] A blob of another size, or with non-finite values, restarts empty.
-  bool dailyHsValid = store.getBytesLength("dailyHs") == sizeof(CountersData.dailyHs) &&
-      store.getBytes("dailyHs", &CountersData.dailyHs, sizeof(CountersData.dailyHs)) ==
-          sizeof(CountersData.dailyHs);
+  // [DAILY-HS] A record of another size, or with non-finite values, restarts empty.
+  eraseLegacyNvs("pvt_counters", "dailyHs");
+  bool dailyHsValid = readDataRecord(DAILY_HS_RECORD, &CountersData.dailyHs, sizeof(CountersData.dailyHs));
   for (int i = 0; dailyHsValid && i < DAILY_HS_BINS; i++)
     dailyHsValid = isfinite(CountersData.dailyHs.bins[i].sum);
   if (!dailyHsValid) CountersData.dailyHs = defaultCountersData.dailyHs;
@@ -488,7 +538,7 @@ bool readCountersDataFromEEPROM() {
 }
 
 bool writeCountersDataToNIV() {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_counters", false)) {
     Serial.println("NVS: cannot open pvt_counters");
     return false;
@@ -509,7 +559,7 @@ bool writeCountersDataToNIV() {
   saved = (store.putUInt("tempStableAt", CountersData.tempStableSince) == sizeof(CountersData.tempStableSince)) && saved;
   saved = (store.putUChar("pressState", CountersData.pressState) == sizeof(CountersData.pressState)) && saved;
   saved = (store.putUInt("pressStableAt", CountersData.pressStableSince) == sizeof(CountersData.pressStableSince)) && saved;
-  saved = (store.putBytes("dailyHs", &CountersData.dailyHs, sizeof(CountersData.dailyHs)) == sizeof(CountersData.dailyHs)) && saved; // [DAILY-HS]
+  saved = writeDailyHeadspaceRecord(CountersData.dailyHs) && saved; // [DAILY-HS] record file, not the NVS
   saved = (store.putFloat("co2RateHeld", CountersData.co2RateHeld) == sizeof(CountersData.co2RateHeld)) && saved;
   saved = (store.putUInt("co2RateAt", CountersData.co2RateHeldAt) == sizeof(CountersData.co2RateHeldAt)) && saved;
   saved = (store.putUInt("co2ArmedAt", CountersData.co2ArmedAt) == sizeof(CountersData.co2ArmedAt)) && saved;
@@ -538,7 +588,7 @@ bool writeCountersDataToNIV() {
 // [ADDITIONS] A blob that is not a whole number of entries starts empty.
 bool readAdditionsRecordFromNIV() {
   AdditionsRecord = {};
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_counters", true)) return false;
   const size_t length = store.isKey("additions") ? store.getBytesLength("additions") : 0;
   if (length > 0 && length % sizeof(AdditionEntry_t) == 0 &&
@@ -555,7 +605,7 @@ bool readAdditionsRecordFromNIV() {
 }
 
 bool writeAdditionsRecordToNIV() {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_counters", false)) {
     Serial.println("NVS: cannot open pvt_counters");
     return false;
@@ -572,7 +622,7 @@ bool writeAdditionsRecordToNIV() {
 // SG readings: a blob that is not a whole number of entries starts empty.
 bool readSGReadingsRecordFromNIV() {
   SGReadingsRecord = {};
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_counters", true)) return false;
   const size_t length = store.isKey("sgReadings") ? store.getBytesLength("sgReadings") : 0;
   if (length > 0 && length % sizeof(SGReadingEntry_t) == 0 &&
@@ -587,7 +637,7 @@ bool readSGReadingsRecordFromNIV() {
 }
 
 bool writeSGReadingsRecordToNIV() {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_counters", false)) {
     Serial.println("NVS: cannot open pvt_counters");
     return false;
@@ -603,7 +653,7 @@ bool writeSGReadingsRecordToNIV() {
 
 // Only the stability fields, written on state transitions.
 bool writeTempStabilityToNIV() {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_counters", false)) {
     Serial.println("NVS: cannot open pvt_counters");
     return false;
@@ -616,7 +666,7 @@ bool writeTempStabilityToNIV() {
 }
 
 bool writePressureStabilityToNIV() {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_counters", false)) {
     Serial.println("NVS: cannot open pvt_counters");
     return false;
@@ -630,16 +680,7 @@ bool writePressureStabilityToNIV() {
 
 // [DAILY-HS] Only the 24-hour headspace blob: on a new hour, rebase and clear.
 bool writeDailyHeadspaceToNIV() {
-  Preferences store;
-  if (!store.begin("pvt_counters", false)) {
-    Serial.println("NVS: cannot open pvt_counters");
-    return false;
-  }
-  const bool saved = store.putBytes("dailyHs", &CountersData.dailyHs, sizeof(CountersData.dailyHs)) ==
-      sizeof(CountersData.dailyHs);
-  store.end();
-  if (!saved) Serial.println("NVS: daily headspace save incomplete");
-  return saved;
+  return writeDailyHeadspaceRecord(CountersData.dailyHs);
 }
 
 // [DAILY-HS]
@@ -648,7 +689,7 @@ void resetDailyHeadspace() {
 }
 
 static bool clearPovotoNamespace(const char *name) {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin(name, false)) {
     Serial.printf("NVS: cannot open %s for clearing\n", name);
     return false;
@@ -677,11 +718,13 @@ bool resetPovotoDataToFactoryDefaults() {
   saved = clearPovotoNamespace("pvt_setpoint") && saved;
   saved = clearPovotoNamespace("pvt_calib") && saved; // Retired namespace.
   saved = clearPovotoNamespace("pvt_counters") && saved;
-  saved = clearPovotoNamespace("pvt_autosp") && saved;
-  saved = clearPovotoNamespace("pvt_wifi") && saved;
-  saved = clearPovotoNamespace("pvt_feedback") && saved;
+  eraseLegacyNvs("pvt_autosp", NULL);   // the rules live in a record file, rewritten below
+  eraseLegacyNvs("pvt_wifi", NULL);     // legacy; not opened for writing, which would create it again
+  saved = clearPovotoNamespace("iotk_wifi") && saved;  // IOTK_WifiConfig
+  eraseLegacyNvs("pvt_feedback", NULL); // the feedback store too
   saved = invalidateTemperatureLearning() && saved;
   feedbackFactoryReset();
+  saved = writeFeedbackToNIV() && saved;
 
   saved = writeFMTDataToNIV() && saved;
   saved = writeUserConfigurationDataToNIV() && saved;
@@ -715,7 +758,7 @@ struct LegacySettings {
 
 static void readLegacySettings(LegacySettings &legacy) {
   legacy = {};
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_settings", true)) return;
   for (size_t i = 0; i < LEGACY_FLOAT_COUNT; ++i) {
     legacy.hasFloat[i] = store.isKey(LEGACY_FLOAT_KEYS[i]);
@@ -727,7 +770,7 @@ static void readLegacySettings(LegacySettings &legacy) {
 }
 
 static bool writeLegacySettings(const LegacySettings &legacy) {
-  Preferences store;
+  PovotoStore store;
   if (!store.begin("pvt_settings", false)) return false;
   bool saved = true;
   for (size_t i = 0; i < LEGACY_FLOAT_COUNT; ++i)
@@ -754,7 +797,7 @@ static void rewriteNVSIfSchemaChanged() {
   saved = clearPovotoNamespace("pvt_setpoint") && saved;
   saved = clearPovotoNamespace("pvt_calib") && saved; // Retired namespace.
   saved = clearPovotoNamespace("pvt_counters") && saved;
-  saved = clearPovotoNamespace("pvt_autosp") && saved;
+  eraseLegacyNvs("pvt_autosp", NULL); // the rules live in a record file, rewritten below
   saved = invalidateTemperatureLearning() && saved;
 
   saved = writeFMTDataToNIV() && saved;
@@ -778,7 +821,9 @@ static void rewriteNVSIfSchemaChanged() {
 }
 
 void povotoDataInit() {
-
+  // The namespace of the storage before the pvt_* ones, read by no current code: erased to
+  // give its entries back to the NVS (docs/NVS-storage.md).
+  eraseLegacyNvs("povoto", NULL);
 
   if (!readFMTDataFromEEPROM())
     Serial.println("FMT data load failed, using defaults");

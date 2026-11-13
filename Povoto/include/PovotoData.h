@@ -37,7 +37,8 @@ struct HeaterCycle_t {
 } __attribute__((packed));
 
 // Increment to clear/rewrite the active Povoto namespaces after loading them.
-constexpr uint32_t PVT_NVS_SCHEMA_VERSION = 3;
+// 4 (2026-11-12): floats and doubles stored as integers (1 NVS entry instead of 3).
+constexpr uint32_t PVT_NVS_SCHEMA_VERSION = 4;
 
 // FMT data struct. The expansion-tank fields of the te-final tag (keys
 // expTimeA, expTimeB, targetResidual, kCO2, kAir, flowCO2Air, ventResidualA..C,
@@ -88,7 +89,7 @@ struct FMTData_t {
   // ROM address of the Dallas thermometer of each role (DALLAS_ROLE_*),
   // all zeros = not assigned; one NVS key per role (docs/thermometers.md).
   uint8_t dallasAddress[3][8];
-  // Added to the fermenter thermometer reading (-3 to 3 C); zeroed when its ROM changes.
+  // Added to the fermenter thermometer reading (-6 to 6 C); zeroed when its ROM changes.
   float fermenterThermometerOffset;
 } __attribute__((packed));
 
@@ -124,7 +125,7 @@ inline bool isValidFlowLevelFactor(float factor) { return isfinite(factor) && fa
 inline bool isValidPressureCelsius(float celsius) { return isfinite(celsius) && celsius >= -10.0f && celsius <= 50.0f; }
 // Thermal drift of the zero, mbar/C (the sensor of FMT1 drifts about -7.5).
 inline bool isValidPressureDriftSlope(float slope) { return isfinite(slope) && fabsf(slope) <= 50.0f; }
-inline bool isValidThermometerOffset(float offset) { return isfinite(offset) && fabsf(offset) <= 3.0f; }
+inline bool isValidThermometerOffset(float offset) { return isfinite(offset) && fabsf(offset) <= 6.0f; }
 // Rows 20, 10 and 0 C, each time from 0.01 to 1440 min. The on time cannot
 // increase as the temperature drops (it is recalculated during a run); the
 // rest time has no order.

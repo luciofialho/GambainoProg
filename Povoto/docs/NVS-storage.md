@@ -64,7 +64,7 @@ one 8-byte blob per role: `dallasFerm` (fermenter), `dallasEnv` (environment),
 `dallasHeadspace` (headspace); zeros = not assigned (`dallasExpTank` is kept, unused). A missing key or a
 different size reads as not assigned, so roles can be added or retired without
 touching the others. FMTData.fermenterThermometerOffset (key `fermOffset`,
-float, -3 to 3 C, missing or invalid = 0) is added to the fermenter reading and
+float, -6 to 6 C, missing or invalid = 0) is added to the fermenter reading and
 zeroed when its ROM changes. See docs/thermometers.md.
 CountersData.co2CorrectionDebt (key `co2Debt`, double) keeps the debt of the
 produced-CO2 integral across reboots; see docs/gco2-rate.md.
@@ -94,29 +94,60 @@ namespaces are cleared and rewritten using those RAM values. The new version
 is persisted in pvt_settings/schemaVersion only after all writes succeed.
 Equal versions cause no clear/rewrite. Failed rewrites are retried next boot.
 Power loss may leave some fields at defaults; this operation is not atomic.
-The old povoto namespace and Peers are not cleared. Wi-Fi credentials are
-stored separately in `pvt_wifi` (`ssid` and `password`) and are not touched by
-schema rewrites.
+Peers is not cleared. The old povoto namespace, read by no current code, is
+erased at every boot (2026-11-12, to give its entries back to the full NVS).
+Wi-Fi settings are stored separately in `iotk_wifi` (library IOTK_WifiConfig:
+`ssid`, `pass`, `channel`, `ipfixed`, `ip`, `prefix`, `gw`, `dns1`, `dns2`) and
+are not touched by schema rewrites. While `iotk_wifi` has no `ssid`, the network
+of the legacy `pvt_wifi` (`ssid`, `password`) is copied into it once; once
+`iotk_wifi` has an `ssid`, `pvt_wifi` is erased too (PovotoWifi.cpp), so an
+older firmware flashed back needs its Wi-Fi set up again.
 Write functions return bool so the rewrite can detect storage failures.
 
 The previous type/version-wrapped records are not migrated. Incompatible or
 missing records use defaults. Group blobs are checked for size and valid times.
 Namespaces remain pvt_settings, pvt_user, pvt_batch, pvt_setpoint
-and pvt_counters. The local Wi-Fi configuration uses pvt_wifi.
+and pvt_counters. The local Wi-Fi configuration uses iotk_wifi.
 
-`POST /factoryreset` clears every Povoto namespace, including pvt_wifi, then
+`POST /factoryreset` clears every Povoto namespace, including iotk_wifi and pvt_wifi, then
 persists the factory defaults for the data namespaces.
 
 Run structural checks with: python tests/check_storage_schema.py
 
-Triggered action rules (internally "automatic set points") live in `pvt_autosp` (AutoSetpoints.cpp): one
-blob per rule (`rule0`..`rule7`, NAN = empty field) and the trigger times
-(`trig0`..`trig7`, local NTP epoch, 0 = not triggered). Trigger times are written only when a rule fires or is reset, so
-saving definitions never re-arms a rule. Stored rules that fail validation, or
-whose blob size differs from `AutoSetpointRule_t` (older layout), are dropped on
-load. Starting a new batch clears all trigger times. The namespace is
-cleared/rewritten with the others on schema change and factory reset, and is
-not part of `povoto-settings.json` (rules have their own XML export).
+Record files (2026-11-12). The NVS partition has 20 KB: 504 usable 32-byte
+entries, of which the system (`phy`, `nvs.net80211`) takes about 140. A full NVS
+refuses every changed value, and it was full (seen on FMT1: the thermometer
+offset did not persist). The large blocks therefore left the NVS for fixed-size
+binary files in `/store` of the data filesystem (`readDataRecord()` /
+`writeDataRecord()` in PovotoFilesystem.cpp: written under a temporary name and
+renamed; a file of another size reads as missing). Nothing was migrated: what
+the older firmware left in the NVS is erased at boot (`eraseLegacyNvs()`), so
+the first boot of this version starts with no rules, an empty feedback store
+and an empty daily headspace. The filesystems are mounted before
+`povotoDataInit()` for this.
+
+| Record | File | Before |
+|---|---|---|
+| Triggered action rules and trigger times | `/store/autosp.bin` | namespace `pvt_autosp` |
+| Feedback store | `/store/feedback.bin` | namespace `pvt_feedback` |
+| Daily headspace (24 h) | `/store/dailyhs.bin` | `pvt_counters/dailyHs` |
+
+Schema 4 (2026-11-12): floats and doubles of the five data namespaces are stored
+as integers holding their bits (`putUInt` / `putULong64`, 1 entry) instead of
+the Preferences blob (3 entries), through `PovotoStore` in PovotoData.cpp; key
+names are unchanged and the values are identical bit for bit. The reader takes
+either form, so the schema 3 blobs load and the schema rewrite converts them.
+About 45 keys: some 90 entries freed.
+
+Triggered action rules (internally "automatic set points", AutoSetpoints.cpp):
+one record with the eight rules (NAN = empty field) and their trigger times
+(local NTP epoch, 0 = not triggered). Saving definitions writes the trigger
+times as they are in RAM, so it never re-arms a rule. Stored rules that fail
+validation are dropped on load, with their trigger time; a record whose size
+differs (older `AutoSetpointRule_t` layout) is dropped whole. Starting a new
+batch clears all trigger times. The record is rewritten with the namespaces on
+schema change and factory reset, and is not part of `povoto-settings.json`
+(rules have their own XML export).
 
 The cloud keeps "Accept cloud edits" in `pvt_cloud` (`edits`, default true,
 CloudSync.cpp; User Configuration page). The cloud log keeps its synthetic-log setting

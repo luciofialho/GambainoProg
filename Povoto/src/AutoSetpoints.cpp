@@ -1,6 +1,6 @@
 #include <Arduino.h>
 #include <math.h>
-#include <Preferences.h>
+#include "PovotoFilesystem.h"
 #include "PovotoCommon.h"
 #include "PovotoData.h"
 #include <IOTK.h>
@@ -12,9 +12,15 @@
 #include "PovotoMail.h"
 #include "AutoSetpoints.h"
 
-// NVS namespace pvt_autosp: one blob per rule (rule0, rule1, ...) and the
-// trigger times (trig0, trig1, ...). Trigger times are written separately so
-// that saving definitions never rewrites them.
+// One record file (PovotoFilesystem.h, /store/autosp.bin) with the rules and their trigger
+// times; until 2026-11 they were blobs of the NVS namespace pvt_autosp, which filled the NVS
+// (not migrated: that namespace is erased at boot). Saving definitions writes the trigger
+// times as they are in RAM, so it never re-arms a rule.
+static const char RULES_RECORD[] = "autosp.bin";
+struct RulesRecord_t {
+  AutoSetpointRule_t rules[AUTO_SETPOINT_RULE_COUNT];
+  uint32_t triggeredAt[AUTO_SETPOINT_RULE_COUNT];
+};
 
 static const AutoSetpointRule_t emptyRule = {"", NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, 0, 0};
 
@@ -97,35 +103,29 @@ String validateAutoSetpointRule(const AutoSetpointRule_t &rule, bool enforceSetP
   return "";
 }
 
+// The given rules with the trigger times in RAM.
 static bool writeRules(const AutoSetpointRule_t *rules) {
-  Preferences store;
-  if (!store.begin("pvt_autosp", false)) {
-    Serial.println("NVS: cannot open pvt_autosp");
-    return false;
-  }
-  bool saved = true;
-  char key[8];
-  for (int i = 0; i < AUTO_SETPOINT_RULE_COUNT; i++) {
-    snprintf(key, sizeof(key), "rule%d", i);
-    saved = (store.putBytes(key, &rules[i], sizeof(rules[i])) == sizeof(rules[i])) && saved;
-  }
-  store.end();
-  if (!saved) Serial.println("NVS: auto set point rules save incomplete");
+  static RulesRecord_t record; // 1 KB: not on the stack
+  static SemaphoreHandle_t recordLock = xSemaphoreCreateMutex();
+  xSemaphoreTake(recordLock, portMAX_DELAY);
+  memset(&record, 0, sizeof(record));
+  memcpy(record.rules, rules, sizeof(record.rules));
+  portENTER_CRITICAL(&autoSetpointLock);
+  for (int i = 0; i < AUTO_SETPOINT_RULE_COUNT; i++) record.triggeredAt[i] = autoSetpointStatus.triggeredAt[i];
+  portEXIT_CRITICAL(&autoSetpointLock);
+  const bool saved = writeDataRecord(RULES_RECORD, &record, sizeof(record));
+  xSemaphoreGive(recordLock);
+  if (!saved) Serial.println("Rules: save to the record file failed");
   return saved;
 }
 
+// The trigger time is already in RAM (the callers set it first): the record is rewritten.
 static bool writeTrigger(int index, uint32_t triggeredAt) {
-  Preferences store;
-  if (!store.begin("pvt_autosp", false)) {
-    Serial.println("NVS: cannot open pvt_autosp");
-    return false;
-  }
-  char key[8];
-  snprintf(key, sizeof(key), "trig%d", index);
-  const bool saved = store.putUInt(key, triggeredAt) == sizeof(triggeredAt);
-  store.end();
-  if (!saved) Serial.println("NVS: auto set point trigger save incomplete");
-  return saved;
+  (void)index;
+  (void)triggeredAt;
+  AutoSetpointRule_t rules[AUTO_SETPOINT_RULE_COUNT];
+  getAutoSetpointRules(rules);
+  return writeRules(rules);
 }
 
 bool saveAutoSetpointRules(const AutoSetpointRule_t *rules) {
@@ -165,32 +165,23 @@ bool resetAllAutoSetpointTriggers() {
 
 bool readAutoSetpointsFromEEPROM() {
   resetAutoSetpointsToDefaults();
-  Preferences store;
-  if (!store.begin("pvt_autosp", true)) return false;
+  eraseLegacyNvs("pvt_autosp", NULL);
+  // A record of another size (older rule layout) reads as missing: rules and times dropped.
+  static RulesRecord_t record;
+  if (!readDataRecord(RULES_RECORD, &record, sizeof(record))) return false;
   AutoSetpointRule_t rules[AUTO_SETPOINT_RULE_COUNT];
   AutoSetpointStatus_t status = {};
-  bool incompatible[AUTO_SETPOINT_RULE_COUNT] = {};
-  char key[8];
   for (int i = 0; i < AUTO_SETPOINT_RULE_COUNT; i++) {
-    rules[i] = emptyRule;
-    snprintf(key, sizeof(key), "rule%d", i);
-    const size_t storedSize = store.getBytesLength(key);
-    if (storedSize == sizeof(rules[i]))
-      store.getBytes(key, &rules[i], sizeof(rules[i]));
-    else if (storedSize != 0)
-      incompatible[i] = true;
+    rules[i] = record.rules[i];
     rules[i].name[sizeof(rules[i].name) - 1] = '\0';
-    // An invalid stored rule is dropped rather than risk an unexpected action.
-    if (validateAutoSetpointRule(rules[i]).length() != 0)
+    status.triggeredAt[i] = record.triggeredAt[i];
+    // An invalid stored rule is dropped rather than risk an unexpected action, and it must
+    // not stay locked by its trigger time.
+    if (validateAutoSetpointRule(rules[i]).length() != 0) {
       rules[i] = emptyRule;
-    snprintf(key, sizeof(key), "trig%d", i);
-    status.triggeredAt[i] = incompatible[i] ? 0 : store.getUInt(key, 0);
+      status.triggeredAt[i] = 0;
+    }
   }
-  store.end();
-
-  // A discarded old rule must not stay locked by its separately stored time.
-  for (int i = 0; i < AUTO_SETPOINT_RULE_COUNT; i++)
-    if (incompatible[i]) writeTrigger(i, 0);
 
   portENTER_CRITICAL(&autoSetpointLock);
   memcpy(autoSetpointRules, rules, sizeof(autoSetpointRules));
@@ -201,13 +192,8 @@ bool readAutoSetpointsFromEEPROM() {
 
 bool writeAutoSetpointsToNIV() {
   AutoSetpointRule_t rules[AUTO_SETPOINT_RULE_COUNT];
-  AutoSetpointStatus_t status;
   getAutoSetpointRules(rules);
-  getAutoSetpointStatus(status);
-  bool saved = writeRules(rules);
-  for (int i = 0; i < AUTO_SETPOINT_RULE_COUNT; i++)
-    saved = writeTrigger(i, status.triggeredAt[i]) && saved;
-  return saved;
+  return writeRules(rules); // with the trigger times in RAM
 }
 
 void resetAutoSetpointsToDefaults() {

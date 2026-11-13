@@ -43,10 +43,6 @@
 // ========== MAIN MENU ==========
 
 void handleMainMenu(AsyncWebServerRequest *request) {
-  if (povotoWiFiConfigurationActive()) {
-    request->redirect("/wifi");
-    return;
-  }
   char dateTimeBuf[20];
   char volumeProgressBuf[48];
   NTPFormatedDateTime(dateTimeBuf);
@@ -749,7 +745,7 @@ static void appendDallasRolesSection(char *html, size_t capacity) {
       snprintf(buffer, sizeof(buffer),
                "<label for='dallasFermenterOffset' style='margin:0;white-space:nowrap'>Offset (&deg;C):</label>"
                "<input type='number' id='dallasFermenterOffset' name='dallasFermenterOffset' value='%.2f' "
-               "step='0.01' min='-3' max='3' style='width:80px'>", FMTData.fermenterThermometerOffset);
+               "step='0.01' min='-6' max='6' style='width:80px'>", FMTData.fermenterThermometerOffset);
       append(buffer);
       append("<button type='button' class='btn-secondary' style='margin-top:0;white-space:nowrap' "
              "onclick='identifyThermometer()'>Identify</button></div>");
@@ -1031,12 +1027,14 @@ void handleFMTDataUpdate(AsyncWebServerRequest *request) {
     const String text = request->getParam("dallasFermenterOffset", true)->value();
     fermenterOffset = text.length() ? roundf(text.toFloat() * 100.0f) / 100.0f : 0.0f;
     if (!isValidThermometerOffset(fermenterOffset)) {
-      request->send(400, "text/plain", "Thermometer offset must be between -3 and 3 C.");
+      request->send(400, "text/plain", "Thermometer offset must be between -6 and 6 C.");
       return;
     }
   }
-  // The offset belongs to the sensor: another ROM starts without it.
-  if (memcmp(dallasAddress[DALLAS_ROLE_FERMENTER], FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], 8) != 0)
+  // The offset belongs to the sensor: another ROM starts without it, unless the same Save
+  // brings an offset typed for the new sensor (a value other than the stored one).
+  if (memcmp(dallasAddress[DALLAS_ROLE_FERMENTER], FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], 8) != 0 &&
+      fermenterOffset == FMTData.fermenterThermometerOffset)
     fermenterOffset = 0.0f;
   const bool fermenterOffsetChanged = fermenterOffset != FMTData.fermenterThermometerOffset;
   if (request->hasParam("heaterConfig", true))
@@ -1066,11 +1064,15 @@ void handleFMTDataUpdate(AsyncWebServerRequest *request) {
   FMTData.ventTargetDropPercent = ventDrop;
   if (dallasConfig) memcpy(FMTData.dallasAddress, dallasAddress, sizeof(dallasAddress));
   FMTData.fermenterThermometerOffset = fermenterOffset;
-  writeFMTDataToNIV();
+  const bool settingsSaved = writeFMTDataToNIV();
   updatePatmFromFMTAltitude();
   if (dallasConfig) applyDallasRoles();
   // The readings step by the change: what was learned is in the old scale.
   if (fermenterOffsetChanged) invalidateTemperatureLearning();
+  if (!settingsSaved) { // in use until the next boot only
+    request->send(500, "text/plain", "Settings applied but NOT saved to the NVS (write failed): they are lost at the next boot.");
+    return;
+  }
 
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";

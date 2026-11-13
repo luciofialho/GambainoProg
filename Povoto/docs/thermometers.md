@@ -62,7 +62,7 @@ página não apague a atribuição. O mesmo sensor não pode ter dois papéis.
 Para identificar um sensor: aqueça-o com a mão e use "Rescan bus".
 
 **Offset do fermentador** (campo "Offset (°C)", ao lado do seletor do
-fermentador): de −3 a 3 °C, duas casas, padrão 0; somado à leitura do Dallas
+fermentador): de −6 a 6 °C, duas casas, padrão 0; somado à leitura do Dallas
 do fermentador depois da checagem de validade (85 e `NOTaTEMP` continuam
 reconhecidos na leitura crua). Vale para a temperatura considerada
 (`ControlData.temperature`): controle, telas, logs, nuvem e o headspace sem
