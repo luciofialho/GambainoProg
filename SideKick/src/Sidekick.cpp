@@ -3,7 +3,7 @@
 //#include <IRac.h>
 #include <WiFi.h>
 #include "GambainoCommon.h"
-#include "GambainoWiFi.h"
+#include "IOTK_WifiConfig.h"
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include "Sidekick-log.h"
@@ -137,7 +137,7 @@ static void handleHeapInfo(AsyncWebServerRequest *request) {
 static void handleReconnectNetwork(AsyncWebServerRequest *request) {
   Serial.println(">>> RECONNECTNETWORK REQUEST <<<");
   responseConfirmation(request, "Reconnecting to WiFi...", "/getstatus");
-  gambainoWiFiReconnect();
+  iotkWifiReconnect();
 }
 
 static void handlePacket(char type, const char *payload) {
@@ -324,7 +324,7 @@ char *getSideKickStatus(char *st) {
              (unsigned)uxTaskGetStackHighWaterMark(logSendTaskHandle));
     strlcat(st, stackLine, MAXSTATUSLEN);
   }
-  gambainoWiFiStatus(st, MAXSTATUSLEN);
+  iotkWifiStatus(st, MAXSTATUSLEN);
   char gsURL[SHEETS_URL_MAXLEN + 1];
   getSheetsScriptURL(gsURL, sizeof(gsURL));
   strlcat(st, gsURL[0] ? "&nbsp;&nbsp;Google Sheets: configured<br>"
@@ -358,17 +358,21 @@ void setup() {
   configuredDebugMode = loadDebugModeSetting();
   debugModeProvider = []() { return (bool)configuredDebugMode; };
   applyDebugMode(configuredDebugMode);
-  gambainoWiFiBegin("SideKick", nullptr);   // open AP
+  IotkWifiConfig wifiConfig;   // open AP
+  wifiConfig.apName = "SideKick";
+  wifiConfig.onStationUp = updateDebugModeFromWiFi;
+  wifiConfig.legacyNamespace = "gmb_wifi";
+  iotkWifiBegin(wifiConfig);
   loadLogSettings();
-  gambainoWiFiAddSettingsField({"mode", "Mode (operational or debug)", 12, getDebugModeSetting, setDebugModeSetting});
-  gambainoWiFiAddSettingsField({"gsurl", "Google Sheets script URL (blank disables)", SHEETS_URL_MAXLEN,
-                                getSheetsScriptURL, setSheetsScriptURL});
-  gambainoWiFiAddSettingsField({"gsfolderprod", "Google datalog folder (production)", GOOGLE_LOG_FOLDER_MAXLEN,
-                                getGoogleLogProductionFolder, setGoogleLogProductionFolder});
-  gambainoWiFiAddSettingsField({"gsfolderdebug", "Google datalog folder (debug)", GOOGLE_LOG_FOLDER_MAXLEN,
-                                getGoogleLogDebugFolder, setGoogleLogDebugFolder});
-  gambainoWiFiAddSettingsField({"bfurl", "Brewfather stream URL (blank disables)", BREWFATHER_URL_MAXLEN,
-                                getBrewfatherStreamURL, setBrewfatherStreamURL});
+  iotkWifiAddSettingsField({"mode", "Mode (operational or debug)", 12, getDebugModeSetting, setDebugModeSetting});
+  iotkWifiAddSettingsField({"gsurl", "Google Sheets script URL (blank disables)", SHEETS_URL_MAXLEN,
+                            getSheetsScriptURL, setSheetsScriptURL});
+  iotkWifiAddSettingsField({"gsfolderprod", "Google datalog folder (production)", GOOGLE_LOG_FOLDER_MAXLEN,
+                            getGoogleLogProductionFolder, setGoogleLogProductionFolder});
+  iotkWifiAddSettingsField({"gsfolderdebug", "Google datalog folder (debug)", GOOGLE_LOG_FOLDER_MAXLEN,
+                            getGoogleLogDebugFolder, setGoogleLogDebugFolder});
+  iotkWifiAddSettingsField({"bfurl", "Brewfather stream URL (blank disables)", BREWFATHER_URL_MAXLEN,
+                            getBrewfatherStreamURL, setBrewfatherStreamURL});
   loadPeers();
   registerOwnPeer(PEERTYPE_SIDEKICK);
 
@@ -442,7 +446,7 @@ void loop() {
     digitalWrite(RESETBREWCOREPIN, LOW);
     resetBrewCoreUntil = 0;
   }
-  gambainoWiFiProcess();
+  iotkWifiProcess();
   handle_IOTK();
   forwardCloudCommands();
   ambientSensorsProcess();

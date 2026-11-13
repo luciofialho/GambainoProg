@@ -2,6 +2,7 @@
 #include <Wire.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
+#include <IOTK_Dallas.h>
 #include <math.h>
 #include "GambainoCommon.h"
 #include "GambainoBMP581.h"
@@ -30,21 +31,41 @@ static float lastBarometerTempC = NAN;
 static unsigned long lastPressureSentMillis = 0;
 static unsigned long barometerErrors = 0;
 
-static OneWire oneWire(AMBIENT_DALLAS_PIN);
-static DallasTemperature dallas(&oneWire);
+static OneWire ambientOneWire(AMBIENT_DALLAS_PIN);
+static DallasTemperature dallas(&ambientOneWire);
 static bool dallasPresent = false;
 static DeviceAddress dallasAddress;
 static float lastDallasC = NAN;
 static unsigned long lastDallasValidMillis = 0;
 static unsigned long lastDallasSentMillis = 0;
 
+// Genuine or clone (IOTK_Dallas identifyDallas, read-only, ~10 ms), as the Povoto's
+// Identify button. Repeated while the scratchpad does not decide, up to a few times.
+static constexpr uint8_t DALLAS_IDENTIFY_TRIES = 5;
+static portMUX_TYPE dallasIdentifyMux = portMUX_INITIALIZER_UNLOCKED;
+static char dallasIdentifyText[640] = "";
+static uint8_t dallasIdentifyTries = 0;
+static bool dallasIdentified = false;
+
 static bool validDallas(float t) {
   return isfinite(t) && t != DEVICE_DISCONNECTED_C && t != 85.0f && t > -40.0f && t < 70.0f;
 }
 
-static void scanDallas() {
+static void identifyAmbientDallas() {
+  const String text = identifyDallas(&ambientOneWire, dallasAddress);
+  ++dallasIdentifyTries;
+  dallasIdentified = text.indexOf("Rating: ") >= 0 && text.indexOf("Rating: Unknown") < 0;
+  Serial.printf("[AMBIENT] Dallas identify:\n%s\n", text.c_str());
+  portENTER_CRITICAL(&dallasIdentifyMux);
+  strlcpy(dallasIdentifyText, text.c_str(), sizeof(dallasIdentifyText));
+  portEXIT_CRITICAL(&dallasIdentifyMux);
+}
+
+static void scanAmbientDallas() {
   dallas.begin();
   dallasPresent = dallas.getAddress(dallasAddress, 0);
+  dallasIdentified = false;
+  dallasIdentifyTries = 0;
   if (dallasPresent) {
     dallas.setResolution(dallasAddress, 12);
     dallas.setWaitForConversion(false);
@@ -59,7 +80,7 @@ void ambientSensorsBegin() {
   Serial.printf("[AMBIENT] BMP581 %s", barometerPresent ? "found" : "not found");
   if (barometerPresent) Serial.printf(" at 0x%02X", barometer.address());
   Serial.println();
-  scanDallas();
+  scanAmbientDallas();
 }
 
 static void processBarometer(unsigned long now) {
@@ -92,13 +113,15 @@ static void processDallas(unsigned long now) {
   if (!dallasPresent) {
     if (now - lastRescan >= DALLAS_RESCAN_MS) {
       lastRescan = now;
-      scanDallas();
+      scanAmbientDallas();
     }
     return;
   }
   if (now - lastSample < DALLAS_SAMPLE_MS) return;
   lastSample = now;
   const float t = dallas.getTempC(dallasAddress); // conversion requested 2 s ago
+  // Between the reading and the next conversion: the scratchpad holds this reading.
+  if (!dallasIdentified && dallasIdentifyTries < DALLAS_IDENTIFY_TRIES) identifyAmbientDallas();
   dallas.requestTemperatures();
   if (validDallas(t)) {
     lastDallasC = t;
@@ -135,4 +158,19 @@ void appendAmbientSensorsStatus(char *st, size_t size) {
   else
     snprintf(line, sizeof(line), "Environment thermometer (Dallas, GPIO %d): not found<br>", AMBIENT_DALLAS_PIN);
   strlcat(st, line, size);
+  if (!dallasPresent) return;
+  char text[sizeof(dallasIdentifyText)];
+  portENTER_CRITICAL(&dallasIdentifyMux);
+  strlcpy(text, dallasIdentifyText, sizeof(text));
+  portEXIT_CRITICAL(&dallasIdentifyMux);
+  if (!text[0]) {
+    strlcat(st, "&nbsp;&nbsp;Identify: pending<br>", size);
+    return;
+  }
+  char *rest = nullptr;
+  for (char *row = strtok_r(text, "\n", &rest); row; row = strtok_r(nullptr, "\n", &rest)) {
+    strlcat(st, "&nbsp;&nbsp;", size);
+    strlcat(st, row, size);
+    strlcat(st, "<br>", size);
+  }
 }

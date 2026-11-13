@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 #include "Sidekick-cloud.h"
 #include "GambainoCommon.h"
-#include "GambainoWiFi.h"
+#include "IOTK_WifiConfig.h"
 #include "HttpsRootCAs.h"
 
 extern TaskHandle_t logSendTaskHandle; // Sidekick.cpp: woken to post an answer at once
@@ -536,5 +536,5 @@ void forwardCloudCommands() {
 }
 
 void registerCloudLogSettings() {
-  gambainoWiFiAddSettingsField({"cloudtoken", "Cloud token (SideKick site)", 100, getTokenSetting, setTokenSetting, true});
+  iotkWifiAddSettingsField({"cloudtoken", "Cloud token (SideKick site)", 100, getTokenSetting, setTokenSetting, true});
 }
