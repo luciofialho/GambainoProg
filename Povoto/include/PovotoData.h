@@ -295,8 +295,8 @@ struct CountersData_t {
 
 extern CountersData_t CountersData;
 
-// [ADDITIONS] Record of the batch's additions (blob "additions" in
-// pvt_counters, count x entry size), written only when an addition is
+// [ADDITIONS] Record of the batch's additions (record file /store/additions.bin,
+// the whole struct), written only when an addition is
 // registered or undone. The undo inverts the entry's own numbers.
 constexpr uint8_t ADDITIONS_MAX = 16;
 constexpr size_t ADDITION_NOTE_SIZE = 24;
@@ -329,8 +329,8 @@ extern AdditionsRecord_t AdditionsRecord;
 bool readAdditionsRecordFromNIV();
 bool writeAdditionsRecordToNIV();
 
-// SG readings of the batch (blob "sgReadings" in pvt_counters, count x entry
-// size), written at each step; the oldest is dropped when full. Only the last
+// SG readings of the batch (record file /store/sgreadings.bin, the whole
+// struct), written at each step; the oldest is dropped when full. Only the last
 // entry can be open (collecting or pending): docs/sg-readings.md.
 constexpr uint8_t SG_READINGS_MAX = 16;
 enum : uint8_t {

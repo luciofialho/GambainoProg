@@ -131,6 +131,8 @@ and an empty daily headspace. The filesystems are mounted before
 | Triggered action rules and trigger times | `/store/autosp.bin` | namespace `pvt_autosp` |
 | Feedback store | `/store/feedback.bin` | namespace `pvt_feedback` |
 | Daily headspace (24 h) | `/store/dailyhs.bin` | `pvt_counters/dailyHs` |
+| Material additions | `/store/additions.bin` | `pvt_counters/additions` |
+| SG readings | `/store/sgreadings.bin` | `pvt_counters/sgReadings` |
 
 Schema 4 (2026-11-12): floats and doubles of the five data namespaces are stored
 as integers holding their bits (`putUInt` / `putULong64`, 1 entry) instead of
@@ -138,6 +140,21 @@ the Preferences blob (3 entries), through `PovotoStore` in PovotoData.cpp; key
 names are unchanged and the values are identical bit for bit. The reader takes
 either form, so the schema 3 blobs load and the schema rewrite converts them.
 About 45 keys: some 90 entries freed.
+
+Rule (2026-11-12): the NVS keeps numbers and short keys only. A blob or string
+larger than a few entries (more than ~64 bytes), or one that grows with use,
+goes to a record file in `/store` (`readDataRecord()` / `writeDataRecord()`),
+not to the NVS. Costs: a number takes 1 entry; a blob 2 + one per 32 bytes; a
+string 1 + one per 32 bytes with its terminator; a namespace 1. Rewriting a
+blob needs free room for its new copy before the old one is released.
+
+NVS budget: `python tests/check_storage_schema.py` adds up every key the
+Povoto writes (each blob and string at its largest size, declared in
+`NVS_ITEM_BYTES` and tied to the code by `static_assert` in PovotoData.cpp),
+one entry per namespace, the Wi-Fi/radio/peers allowance measured on FMT1
+(185) and the largest item once more for its rewrite, and fails above 400 of
+the 504 usable entries (about 80%). A new blob or string key without a size in
+`NVS_ITEM_BYTES` also fails.
 
 Save failures (2026-11-12). Every save of the persisted data (the `write*ToNIV()`
 functions, the record files and the temperature learning) reports its result to
@@ -180,22 +197,24 @@ restore keeps the current state.
 
 Material additions (docs/additions.md) add doubles to pvt_counters: `addDilution`
 (1 = none), `addExtractGL`, `addEthanolGL`, `addPoolGL`, `addPoolExcGL` and
-`addCO2ExcGL` (missing keys read as no additions), and the blob `additions`
-(one `AdditionEntry_t` per addition, up to 16; a blob that is not a whole
-number of entries reads as empty). The blob is written only when an addition
-is registered or undone, and removed at a new batch. The entry is 83 bytes
-since the per-material form (material and typed values); a record of an
-earlier entry layout (67 or 87 bytes, bench board only) can never be a whole
-number of 83-byte entries (83 is prime, at most 16 entries), so it reads as
-empty. The former `addedPlato`
+`addCO2ExcGL` (missing keys read as no additions). The list of additions (one
+83-byte `AdditionEntry_t` per addition, up to 16) is the record file
+`/store/additions.bin` (the whole `AdditionsRecord_t`, 1329 bytes; another size
+or a count above 16 reads as empty), written only when an addition is
+registered or undone and emptied at a new batch and at a factory reset. Until
+2026-11-12 it was the blob `additions` of pvt_counters (up to 44 NVS entries),
+erased at boot without migration. The former `addedPlato`
 key of pvt_batch is no longer read or written.
 
 SG readings (docs/sg-readings.md) add to pvt_counters the doubles `co2AdjL`
 (CO2 adjustment, mol/L, either sign) and `ventFlowL` (flow-model CO2 vented,
 mol/L), the float `flowCand` (flowLevelFactor candidate, NAN = none; missing
-keys read as no adjustment) and the blob `sgReadings` (one `SGReadingEntry_t`,
-50 bytes, per reading, up to 16; a blob that is not a whole number of entries
-reads as empty), written at each step of a reading and removed at a new batch.
+keys read as no adjustment). The readings (one 50-byte `SGReadingEntry_t` per
+reading, up to 16) are the record file `/store/sgreadings.bin` (the whole
+`SGReadingsRecord_t`; another size or a count above 16 reads as empty), written
+at each step of a reading and emptied at a new batch and at a factory reset.
+Until 2026-11-12 they were the blob `sgReadings` of pvt_counters (up to 27 NVS
+entries), erased at boot without migration.
 `CountersData.correctionPlato` was removed (it never entered a calculation):
 its key `correctPlato` is no longer read or written and stays in NVS, unused.
 

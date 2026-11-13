@@ -45,6 +45,14 @@ public:
   }
 };
 
+// Largest size of each blob and string in the NVS, as tests/check_storage_schema.py counts
+// them for the NVS budget (docs/NVS-storage.md). A change here must be made there too.
+static_assert(sizeof(VentModel::Curve) == 20, "ventFlow2/ventFlowRef2: update NVS_ITEM_BYTES");
+static_assert(sizeof(FMTData.coolingCycle) == 24, "cooling: update NVS_ITEM_BYTES");
+static_assert(sizeof(FMTData.heater) == 9, "heater: update NVS_ITEM_BYTES");
+static_assert(sizeof(BatchData.batchName) == 32, "name: update NVS_ITEM_BYTES");
+static_assert(sizeof(BatchData.batchDate) == 11, "date: update NVS_ITEM_BYTES");
+
 // Every save of the persisted data reports here (docs/NVS-storage.md). Pages compare the
 // failure count before and after their save; /getstatus shows the last failure, which also
 // covers the saves made in the background and from the TFT.
@@ -617,69 +625,45 @@ bool writeCountersDataToNIV() {
   return noteStorageWrite(saved, "counters");
 }
 
-// [ADDITIONS] A blob that is not a whole number of entries starts empty.
+// [ADDITIONS] and SG readings: record files /store/additions.bin and /store/sgreadings.bin
+// (PovotoFilesystem.h) holding the whole record; until 2026-11 they were the blobs
+// pvt_counters/additions and pvt_counters/sgReadings, which could take 71 NVS entries in a
+// full batch (not migrated: erased at boot). Both are cleared at a new batch.
+static const char ADDITIONS_RECORD[] = "additions.bin";
+static const char SG_READINGS_RECORD[] = "sgreadings.bin";
+
+// A record of another size or with an impossible count starts empty.
 bool readAdditionsRecordFromNIV() {
   AdditionsRecord = {};
-  PovotoStore store;
-  if (!store.begin("pvt_counters", true)) return false;
-  const size_t length = store.isKey("additions") ? store.getBytesLength("additions") : 0;
-  if (length > 0 && length % sizeof(AdditionEntry_t) == 0 &&
-      length <= sizeof(AdditionsRecord.entries) &&
-      store.getBytes("additions", AdditionsRecord.entries, length) == length) {
-    AdditionsRecord.count = length / sizeof(AdditionEntry_t);
-    for (uint8_t i = 0; i < AdditionsRecord.count; ++i)
-      AdditionsRecord.entries[i].note[ADDITION_NOTE_SIZE - 1] = '\0';
-  } else {
+  eraseLegacyNvs("pvt_counters", "additions");
+  if (!readDataRecord(ADDITIONS_RECORD, &AdditionsRecord, sizeof(AdditionsRecord)) ||
+      AdditionsRecord.count > ADDITIONS_MAX) {
     AdditionsRecord = {};
+    return true;
   }
-  store.end();
+  for (uint8_t i = 0; i < AdditionsRecord.count; ++i)
+    AdditionsRecord.entries[i].note[ADDITION_NOTE_SIZE - 1] = '\0';
   return true;
 }
 
 bool writeAdditionsRecordToNIV() {
-  PovotoStore store;
-  if (!store.begin("pvt_counters", false)) {
-    Serial.println("NVS: cannot open pvt_counters");
-    return noteStorageWrite(false, "additions");
-  }
-  const size_t length = AdditionsRecord.count * sizeof(AdditionEntry_t);
-  bool saved;
-  if (length == 0) saved = !store.isKey("additions") || store.remove("additions");
-  else saved = store.putBytes("additions", AdditionsRecord.entries, length) == length;
-  store.end();
-  if (!saved) Serial.println("NVS: additions record save incomplete");
+  const bool saved = writeDataRecord(ADDITIONS_RECORD, &AdditionsRecord, sizeof(AdditionsRecord));
+  if (!saved) Serial.println("Additions: save to the record file failed");
   return noteStorageWrite(saved, "additions");
 }
 
-// SG readings: a blob that is not a whole number of entries starts empty.
 bool readSGReadingsRecordFromNIV() {
   SGReadingsRecord = {};
-  PovotoStore store;
-  if (!store.begin("pvt_counters", true)) return false;
-  const size_t length = store.isKey("sgReadings") ? store.getBytesLength("sgReadings") : 0;
-  if (length > 0 && length % sizeof(SGReadingEntry_t) == 0 &&
-      length <= sizeof(SGReadingsRecord.entries) &&
-      store.getBytes("sgReadings", SGReadingsRecord.entries, length) == length) {
-    SGReadingsRecord.count = length / sizeof(SGReadingEntry_t);
-  } else {
+  eraseLegacyNvs("pvt_counters", "sgReadings");
+  if (!readDataRecord(SG_READINGS_RECORD, &SGReadingsRecord, sizeof(SGReadingsRecord)) ||
+      SGReadingsRecord.count > SG_READINGS_MAX)
     SGReadingsRecord = {};
-  }
-  store.end();
   return true;
 }
 
 bool writeSGReadingsRecordToNIV() {
-  PovotoStore store;
-  if (!store.begin("pvt_counters", false)) {
-    Serial.println("NVS: cannot open pvt_counters");
-    return noteStorageWrite(false, "SG readings");
-  }
-  const size_t length = SGReadingsRecord.count * sizeof(SGReadingEntry_t);
-  bool saved;
-  if (length == 0) saved = !store.isKey("sgReadings") || store.remove("sgReadings");
-  else saved = store.putBytes("sgReadings", SGReadingsRecord.entries, length) == length;
-  store.end();
-  if (!saved) Serial.println("NVS: SG readings record save incomplete");
+  const bool saved = writeDataRecord(SG_READINGS_RECORD, &SGReadingsRecord, sizeof(SGReadingsRecord));
+  if (!saved) Serial.println("SG readings: save to the record file failed");
   return noteStorageWrite(saved, "SG readings");
 }
 
@@ -740,7 +724,7 @@ bool resetPovotoDataToFactoryDefaults() {
   BatchData = defaultBatchData;
   SetPointData = defaultSetPointData;
   CountersData = defaultCountersData;
-  AdditionsRecord = {}; // [ADDITIONS] its blob goes with pvt_counters
+  AdditionsRecord = {}; // [ADDITIONS] record file, rewritten below
   SGReadingsRecord = {}; // the same
   resetAutoSetpointsToDefaults();
 
@@ -763,6 +747,8 @@ bool resetPovotoDataToFactoryDefaults() {
   saved = writeBatchDataToNIV() && saved;
   saved = writeSetPointDataToNIV() && saved;
   saved = writeCountersDataToNIV() && saved;
+  saved = writeAdditionsRecordToNIV() && saved; // record files: emptied here, not by a namespace clear
+  saved = writeSGReadingsRecordToNIV() && saved;
   saved = writeAutoSetpointsToNIV() && saved;
   updatePatmFromFMTAltitude();
   requestDerivedStateRestoreFromCounters();
