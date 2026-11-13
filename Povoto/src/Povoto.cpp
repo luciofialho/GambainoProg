@@ -120,6 +120,9 @@ void handlePovotoStatus(AsyncWebServerRequest *request) {
     WiFi.status() == WL_CONNECTED ? WiFi.SSID().c_str() : "not connected",
     WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0, formatedUptime(uptime),
     resetReasonToString(esp_reset_reason()));
+  const size_t used = strlen(webStatusBuffer);
+  const size_t withNvs = used + formatNvsStatus(webStatusBuffer + used, POVOTO_STATUS_SIZE - used); // IOTK_ESPAsyncServer
+  storageFailureStatus(webStatusBuffer + withNvs, POVOTO_STATUS_SIZE - withNvs);
   appendPovotoStatus(webStatusBuffer, POVOTO_STATUS_SIZE);
   request->send(200, "text/html; charset=utf-8", webStatusBuffer);
 }

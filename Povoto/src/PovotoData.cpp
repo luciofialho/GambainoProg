@@ -45,6 +45,38 @@ public:
   }
 };
 
+// Every save of the persisted data reports here (docs/NVS-storage.md). Pages compare the
+// failure count before and after their save; /getstatus shows the last failure, which also
+// covers the saves made in the background and from the TFT.
+static volatile uint32_t storageFailures = 0;
+static const char *volatile storageFailureWhat = "";
+static volatile uint32_t storageFailureEpoch = 0;
+unsigned long int NTPEpoch(); // IOTK_NTP
+
+bool noteStorageWrite(bool saved, const char *what) {
+  if (!saved) {
+    storageFailureWhat = what;
+    storageFailureEpoch = NTPEpoch();
+    ++storageFailures;
+  }
+  return saved;
+}
+
+uint32_t storageFailureCount() {
+  return storageFailures;
+}
+
+size_t storageFailureStatus(char *out, size_t size) {
+  if (!out || size == 0) return 0;
+  out[0] = '\0';
+  if (!storageFailures) return 0;
+  char when[24] = "-";
+  if (storageFailureEpoch) formatLocalEpochISO(storageFailureEpoch, when, sizeof(when));
+  const int n = snprintf(out, size, "<b>Save failures since boot: %lu</b> (last: %s at %s)<br>",
+                         (unsigned long)storageFailures, storageFailureWhat, when);
+  return n > 0 ? ((size_t)n < size ? (size_t)n : size - 1) : 0;
+}
+
 // FMT data
 
 FMTData_t FMTData = {
@@ -263,7 +295,7 @@ bool writeFMTDataToNIV() {
   PovotoStore store;
   if (!store.begin("pvt_settings", false)) {
     Serial.println("NVS: cannot open pvt_settings");
-    return false;
+    return noteStorageWrite(false, "settings");
   }
   bool saved = true;
   saved = (store.putFloat("ventDrop", FMTData.ventTargetDropPercent) == sizeof(float)) && saved;
@@ -303,7 +335,7 @@ bool writeFMTDataToNIV() {
     saved = store.putUInt("schemaVersion", FMTData.nvsSchemaVersion) == sizeof(FMTData.nvsSchemaVersion);
   store.end();
   if (!saved) Serial.println("NVS: FMTData save incomplete");
-  return saved;
+  return noteStorageWrite(saved, "settings");
 }
 
 static const UserConfigurationData_t defaultUserConfigurationData = UserConfigurationData;
@@ -327,7 +359,7 @@ bool writeUserConfigurationDataToNIV() {
   PovotoStore store;
   if (!store.begin("pvt_user", false)) {
     Serial.println("NVS: cannot open pvt_user");
-    return false;
+    return noteStorageWrite(false, "user configuration");
   }
   bool saved = true;
   saved = (store.putInt("screensaver", UserConfigurationData.screensaverTime) == sizeof(UserConfigurationData.screensaverTime)) && saved;
@@ -336,7 +368,7 @@ bool writeUserConfigurationDataToNIV() {
   saved = (store.putInt("ledBrightness", UserConfigurationData.ledBrightness) == sizeof(UserConfigurationData.ledBrightness)) && saved;
   store.end();
   if (!saved) Serial.println("NVS: UserConfigurationData save incomplete");
-  return saved;
+  return noteStorageWrite(saved, "user configuration");
 }
 
 static const BatchData_t defaultBatchData = BatchData;
@@ -364,7 +396,7 @@ bool writeBatchDataToNIV() {
   PovotoStore store;
   if (!store.begin("pvt_batch", false)) {
     Serial.println("NVS: cannot open pvt_batch");
-    return false;
+    return noteStorageWrite(false, "batch");
   }
   bool saved = true;
   saved = (store.putString("name", BatchData.batchName) == strlen(BatchData.batchName)) && saved;
@@ -376,7 +408,7 @@ bool writeBatchDataToNIV() {
   saved = (store.putFloat("startTemp", BatchData.startTemperature) == sizeof(BatchData.startTemperature)) && saved;
   store.end();
   if (!saved) Serial.println("NVS: BatchData save incomplete");
-  return saved;
+  return noteStorageWrite(saved, "batch");
 }
 
 static const SetPointData_t defaultSetPointData = SetPointData;
@@ -410,7 +442,7 @@ bool writeSetPointDataToNIV() {
   PovotoStore store;
   if (!store.begin("pvt_setpoint", false)) {
     Serial.println("NVS: cannot open pvt_setpoint");
-    return false;
+    return noteStorageWrite(false, "set points");
   }
   bool saved = true;
   saved = (store.putUChar("mode", SetPointData.mode) == sizeof(SetPointData.mode)) && saved;
@@ -422,7 +454,7 @@ bool writeSetPointDataToNIV() {
   saved = (store.putFloat("slowPressSpeed", SetPointData.setPointSlowPressureSpeed) == sizeof(SetPointData.setPointSlowPressureSpeed)) && saved;
   store.end();
   if (!saved) Serial.println("NVS: SetPointData save incomplete");
-  return saved;
+  return noteStorageWrite(saved, "set points");
 }
 
 static const CountersData_t defaultCountersData = CountersData;
@@ -541,7 +573,7 @@ bool writeCountersDataToNIV() {
   PovotoStore store;
   if (!store.begin("pvt_counters", false)) {
     Serial.println("NVS: cannot open pvt_counters");
-    return false;
+    return noteStorageWrite(false, "counters");
   }
   bool saved = true;
   saved = (store.putUInt("reliefCount", CountersData.totalReliefCount) == sizeof(CountersData.totalReliefCount)) && saved;
@@ -582,7 +614,7 @@ bool writeCountersDataToNIV() {
   saved = (store.putFloat("flowCand", CountersData.flowLevelCandidate) == sizeof(CountersData.flowLevelCandidate)) && saved;
   store.end();
   if (!saved) Serial.println("NVS: CountersData save incomplete");
-  return saved;
+  return noteStorageWrite(saved, "counters");
 }
 
 // [ADDITIONS] A blob that is not a whole number of entries starts empty.
@@ -608,7 +640,7 @@ bool writeAdditionsRecordToNIV() {
   PovotoStore store;
   if (!store.begin("pvt_counters", false)) {
     Serial.println("NVS: cannot open pvt_counters");
-    return false;
+    return noteStorageWrite(false, "additions");
   }
   const size_t length = AdditionsRecord.count * sizeof(AdditionEntry_t);
   bool saved;
@@ -616,7 +648,7 @@ bool writeAdditionsRecordToNIV() {
   else saved = store.putBytes("additions", AdditionsRecord.entries, length) == length;
   store.end();
   if (!saved) Serial.println("NVS: additions record save incomplete");
-  return saved;
+  return noteStorageWrite(saved, "additions");
 }
 
 // SG readings: a blob that is not a whole number of entries starts empty.
@@ -640,7 +672,7 @@ bool writeSGReadingsRecordToNIV() {
   PovotoStore store;
   if (!store.begin("pvt_counters", false)) {
     Serial.println("NVS: cannot open pvt_counters");
-    return false;
+    return noteStorageWrite(false, "SG readings");
   }
   const size_t length = SGReadingsRecord.count * sizeof(SGReadingEntry_t);
   bool saved;
@@ -648,7 +680,7 @@ bool writeSGReadingsRecordToNIV() {
   else saved = store.putBytes("sgReadings", SGReadingsRecord.entries, length) == length;
   store.end();
   if (!saved) Serial.println("NVS: SG readings record save incomplete");
-  return saved;
+  return noteStorageWrite(saved, "SG readings");
 }
 
 // Only the stability fields, written on state transitions.
@@ -656,31 +688,31 @@ bool writeTempStabilityToNIV() {
   PovotoStore store;
   if (!store.begin("pvt_counters", false)) {
     Serial.println("NVS: cannot open pvt_counters");
-    return false;
+    return noteStorageWrite(false, "temperature stability");
   }
   bool saved = store.putUChar("tempState", CountersData.tempState) == sizeof(CountersData.tempState);
   saved = (store.putUInt("tempStableAt", CountersData.tempStableSince) == sizeof(CountersData.tempStableSince)) && saved;
   store.end();
   if (!saved) Serial.println("NVS: temperature stability save incomplete");
-  return saved;
+  return noteStorageWrite(saved, "temperature stability");
 }
 
 bool writePressureStabilityToNIV() {
   PovotoStore store;
   if (!store.begin("pvt_counters", false)) {
     Serial.println("NVS: cannot open pvt_counters");
-    return false;
+    return noteStorageWrite(false, "pressure stability");
   }
   bool saved = store.putUChar("pressState", CountersData.pressState) == sizeof(CountersData.pressState);
   saved = (store.putUInt("pressStableAt", CountersData.pressStableSince) == sizeof(CountersData.pressStableSince)) && saved;
   store.end();
   if (!saved) Serial.println("NVS: pressure stability save incomplete");
-  return saved;
+  return noteStorageWrite(saved, "pressure stability");
 }
 
 // [DAILY-HS] Only the 24-hour headspace blob: on a new hour, rebase and clear.
 bool writeDailyHeadspaceToNIV() {
-  return writeDailyHeadspaceRecord(CountersData.dailyHs);
+  return noteStorageWrite(writeDailyHeadspaceRecord(CountersData.dailyHs), "daily headspace");
 }
 
 // [DAILY-HS]

@@ -116,7 +116,7 @@ static bool writeRules(const AutoSetpointRule_t *rules) {
   const bool saved = writeDataRecord(RULES_RECORD, &record, sizeof(record));
   xSemaphoreGive(recordLock);
   if (!saved) Serial.println("Rules: save to the record file failed");
-  return saved;
+  return noteStorageWrite(saved, "rules");
 }
 
 // The trigger time is already in RAM (the callers set it first): the record is rewritten.

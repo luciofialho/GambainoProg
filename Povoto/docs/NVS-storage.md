@@ -139,6 +139,17 @@ names are unchanged and the values are identical bit for bit. The reader takes
 either form, so the schema 3 blobs load and the schema rewrite converts them.
 About 45 keys: some 90 entries freed.
 
+Save failures (2026-11-12). Every save of the persisted data (the `write*ToNIV()`
+functions, the record files and the temperature learning) reports its result to
+`noteStorageWrite()` in PovotoData.cpp, which counts failures and keeps the last
+one (what and when). The pages that save take `storageFailureCount()` before
+saving and answer with an "Applied but NOT saved" page when it moved
+(`sendIfSaveFailed()`); the menu shows the last failure, which covers saves made
+in the background, from the TFT or applied later by the main loop. `/getstatus`
+shows the failure line and the NVS occupancy (`formatNvsStatus()` of
+IOTK_ESPAsyncServer, also in the SideKick and BrewCore status pages): entries
+used, free beyond the reserve page, and "NVS FULL" when only the reserve is left.
+
 Triggered action rules (internally "automatic set points", AutoSetpoints.cpp):
 one record with the eight rules (NAN = empty field) and their trigger times
 (local NTP epoch, 0 = not triggered). Saving definitions writes the trigger

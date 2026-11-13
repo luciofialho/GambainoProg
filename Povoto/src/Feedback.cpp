@@ -11,6 +11,7 @@
 #include "CalibrationEvents.h"
 #include "TemperatureControl.h"
 #include "datalog.h"
+#include "PovotoPages.h"
 
 unsigned long int NTPEpoch(); // IOTK_NTP (not #included: see AtmosphericPressure.cpp)
 
@@ -91,7 +92,7 @@ bool writeFeedbackToNIV() {
   if (!saved) Serial.println("Feedback: save to the record file failed");
   dirty = !saved;
   lastSaveMillis = millis();
-  return saved;
+  return noteStorageWrite(saved, "feedback");
 }
 
 static void push(float *ring, uint8_t &count, uint8_t &next, float value) {
@@ -360,7 +361,9 @@ void handleFeedbackUseExponent(AsyncWebServerRequest *request) {
   }
   const float old = FMTData.FMTEffectiveVentingExponent;
   FMTData.FMTEffectiveVentingExponent = roundf(med * 1000.0f) / 1000.0f; // as the Physical tab shows it
+  const uint32_t saveMark = storageFailureCount();
   writeFMTDataToNIV();
+  if (sendIfSaveFailed(request, saveMark)) return;
   char details[96];
   snprintf(details, sizeof(details), "%.3f -> %.3f (median of %u vents)", old, FMTData.FMTEffectiveVentingExponent,
            (unsigned)store.exponentCount);
@@ -377,7 +380,9 @@ void handleFeedbackUseNucleation(AsyncWebServerRequest *request) {
   }
   const int old = FMTData.nucleationWindow;
   FMTData.nucleationWindow = minutes;
+  const uint32_t saveMark = storageFailureCount();
   writeFMTDataToNIV();
+  if (sendIfSaveFailed(request, saveMark)) return;
   char details[96];
   snprintf(details, sizeof(details), "%d -> %d min (median of %u ok estimates)", old, minutes, (unsigned)count);
   calibrationEventAppend("nucleation-from-feedback", details);

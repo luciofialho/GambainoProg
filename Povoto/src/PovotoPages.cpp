@@ -42,6 +42,20 @@
 
 // ========== MAIN MENU ==========
 
+// A save during this request failed (storageFailureCount() moved past saveMark): the values
+// are in use until the next boot only. Sends the error page and returns true.
+bool sendIfSaveFailed(AsyncWebServerRequest *request, uint32_t saveMark) {
+  if (storageFailureCount() == saveMark) return false;
+  char line[200];
+  storageFailureStatus(line, sizeof(line));
+  String html = "<!DOCTYPE html><html><head><meta charset='UTF-8'></head><body style='font-family:Arial,sans-serif'>";
+  html += "<h2>Applied but NOT saved</h2><p>The change is in use until the next boot only.</p><p>";
+  html += line;
+  html += "</p><p><a href='/getstatus'>Status</a> &middot; <a href='/menu'>Menu</a></p></body></html>";
+  request->send(500, "text/html; charset=utf-8", html);
+  return true;
+}
+
 void handleMainMenu(AsyncWebServerRequest *request) {
   char dateTimeBuf[20];
   char volumeProgressBuf[48];
@@ -77,6 +91,11 @@ void handleMainMenu(AsyncWebServerRequest *request) {
   html += "@media (max-width: 500px) { .menu-grid { grid-template-columns: 1fr; } }";
   html += "</style></head><body>";
   html += "<div class='container'>";
+  { // saves made in the background, from the TFT or by a page that applies later
+    char failure[200];
+    if (storageFailureStatus(failure, sizeof(failure)))
+      html += "<p style='background:#fdd;padding:8px;border-radius:6px'>" + String(failure) + "</p>";
+  }
   // Logo and name on the left, the fermenter on the right.
   html += "<h1 class='brand'><a class='brand-name' href='/dashboard'><img src='/assets/povoto.svg' alt='Povoto logo'>Povoto</a>"
           "<a href='/dashboard'>FMT " + String(FMTData.PovotoNum) + "</a></h1>";
@@ -597,6 +616,7 @@ void handleDebugCloudUpdate(AsyncWebServerRequest *request) {
 }
 
 void handleDebugParamsUpdate(AsyncWebServerRequest *request) {
+  const uint32_t saveMark = storageFailureCount();
   if (!debugging) {
     request->send(403, "text/plain", "Debug mode only");
     return;
@@ -648,6 +668,7 @@ void handleDebugParamsUpdate(AsyncWebServerRequest *request) {
   html += "<p>Redirecting back to menu...</p>";
   html += "</body></html>";
 
+  if (sendIfSaveFailed(request, saveMark)) return;
   request->send(200, "text/html", html);
 }
 
@@ -955,6 +976,7 @@ static bool readCoolingMinutes(AsyncWebServerRequest *request, const char *name,
 }
 
 void handleFMTDataUpdate(AsyncWebServerRequest *request) {
+  const uint32_t saveMark = storageFailureCount();
   CoolingCyclePoint_t cooling[3];
   for (int i = 0; i < 3; ++i) {
     char name[20];
@@ -1064,15 +1086,12 @@ void handleFMTDataUpdate(AsyncWebServerRequest *request) {
   FMTData.ventTargetDropPercent = ventDrop;
   if (dallasConfig) memcpy(FMTData.dallasAddress, dallasAddress, sizeof(dallasAddress));
   FMTData.fermenterThermometerOffset = fermenterOffset;
-  const bool settingsSaved = writeFMTDataToNIV();
+  writeFMTDataToNIV();
   updatePatmFromFMTAltitude();
   if (dallasConfig) applyDallasRoles();
   // The readings step by the change: what was learned is in the old scale.
   if (fermenterOffsetChanged) invalidateTemperatureLearning();
-  if (!settingsSaved) { // in use until the next boot only
-    request->send(500, "text/plain", "Settings applied but NOT saved to the NVS (write failed): they are lost at the next boot.");
-    return;
-  }
+  if (sendIfSaveFailed(request, saveMark)) return;
 
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
@@ -1095,11 +1114,13 @@ void handleFMTDataSave(AsyncWebServerRequest *request) {
 }
 
 void handleFMTDataLoad(AsyncWebServerRequest *request) {
+  const uint32_t saveMark = storageFailureCount();
   if (!request->hasParam("settings", true)) {
     request->send(400, "text/plain; charset=utf-8", "No settings file was received.");
     return;
   }
   if (!loadPovotoSettingsBackup(request->getParam("settings", true)->value())) {
+    if (sendIfSaveFailed(request, saveMark)) return;
     request->send(400, "text/plain; charset=utf-8", "Invalid Povoto settings file.");
     return;
   }
@@ -1967,6 +1988,7 @@ void handleCalibrationDataPage(AsyncWebServerRequest *request) {
 }
 
 void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
+  const uint32_t saveMark = storageFailureCount();
   auto value = [request](const char *name, float current) {
     return request->hasParam(name, true) ? request->getParam(name, true)->value().toFloat() : current;
   };
@@ -2096,6 +2118,7 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
   html += "<p>Redirecting back to menu...</p>";
   html += "</body></html>";
 
+  if (sendIfSaveFailed(request, saveMark)) return;
   request->send(200, "text/html", html);
 }
 
@@ -2233,6 +2256,7 @@ void handleBatchDataPage(AsyncWebServerRequest *request) {
 }
 
 void handleBatchDataUpdate(AsyncWebServerRequest *request) {
+  const uint32_t saveMark = storageFailureCount();
   if (request->hasParam("batchName", true)) {
     String value = request->getParam("batchName", true)->value();
     strncpy(BatchData.batchName, value.c_str(), 31);
@@ -2273,6 +2297,7 @@ void handleBatchDataUpdate(AsyncWebServerRequest *request) {
   html += "<p>Redirecting back to menu...</p>";
   html += "</body></html>";
   
+  if (sendIfSaveFailed(request, saveMark)) return;
   request->send(200, "text/html", html);
 }
 
@@ -2540,6 +2565,7 @@ static bool postedCounterChanged(AsyncWebServerRequest *request, const char *nam
 }
 
 void handleCountersDataUpdate(AsyncWebServerRequest *request) {
+  const uint32_t saveMark = storageFailureCount();
   bool co2StateChanged = false;
   bool co2ProducedPerLiterChanged = false;
   double value = 0.0;
@@ -2624,6 +2650,7 @@ void handleCountersDataUpdate(AsyncWebServerRequest *request) {
   html += "<p>Redirecting back to counters page...</p>";
   html += "</body></html>";
 
+  if (sendIfSaveFailed(request, saveMark)) return;
   request->send(200, "text/html", html);
 }
 
@@ -3171,6 +3198,7 @@ void handleSetPointDataPage(AsyncWebServerRequest *request) {
 }
 
 void handleSetPointDataUpdate(AsyncWebServerRequest *request) {
+  const uint32_t saveMark = storageFailureCount();
   byte oldMode = SetPointData.mode;
   float slowTempSpeed = SetPointData.setPointSlowTempSpeed;
   float slowPressureSpeed = SetPointData.setPointSlowPressureSpeed;
@@ -3266,6 +3294,7 @@ void handleSetPointDataUpdate(AsyncWebServerRequest *request) {
   html += "<p>Redirecting back to menu...</p>";
   html += "</body></html>";
   
+  if (sendIfSaveFailed(request, saveMark)) return;
   request->send(200, "text/html", html);
 }
 
@@ -3534,6 +3563,7 @@ static bool readUserConfigInteger(AsyncWebServerRequest *request, const char *na
 }
 
 void handleUserConfigUpdate(AsyncWebServerRequest *request) {
+  const uint32_t saveMark = storageFailureCount();
   int screensaverTime = UserConfigurationData.screensaverTime;
   int keypadPin = UserConfigurationData.keypadPin;
   int brightness = UserConfigurationData.displayBrightness;
@@ -3572,5 +3602,6 @@ void handleUserConfigUpdate(AsyncWebServerRequest *request) {
     FMTData.googleLogEnabled = googleLogEnabled;
     writeFMTDataToNIV();
   }
+  if (sendIfSaveFailed(request, saveMark)) return;
   request->redirect("/menu");
 }

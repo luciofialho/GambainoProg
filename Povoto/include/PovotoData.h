@@ -369,6 +369,13 @@ bool resetPovotoDataToFactoryDefaults();
 bool readFMTDataFromEEPROM();
 bool writeFMTDataToNIV();
 
+// Save results of the persisted data (NVS and record files). noteStorageWrite() returns
+// `saved`; a page compares storageFailureCount() before and after its save to report a
+// failure; storageFailureStatus() is the /getstatus line (empty with no failure).
+bool noteStorageWrite(bool saved, const char *what);
+uint32_t storageFailureCount();
+size_t storageFailureStatus(char *out, size_t size);
+
 
 bool readBatchDataFromEEPROM();
 bool writeBatchDataToNIV();

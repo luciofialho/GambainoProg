@@ -19,11 +19,11 @@ struct Storage {
   }
   bool write(const TemperatureLearning::Snapshot &snapshot) {
     Preferences nvs;
-    if (!nvs.begin("pvt_temp", false)) return false;
+    if (!nvs.begin("pvt_temp", false)) return noteStorageWrite(false, "temperature learning");
     const bool ok = nvs.putBytes("learn", &snapshot, sizeof(snapshot)) == sizeof(snapshot);
     nvs.end();
     if (!ok) Serial.println("Temperature learning: NVS save failed");
-    return ok;
+    return noteStorageWrite(ok, "temperature learning");
   }
   bool clear() {
     Preferences nvs;

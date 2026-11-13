@@ -20,6 +20,8 @@ void handleFMTDataSave(AsyncWebServerRequest *request);
 void handleFMTDataLoad(AsyncWebServerRequest *request);
 void handleDallasScan(AsyncWebServerRequest *request);
 void handleDallasIdentify(AsyncWebServerRequest *request); // GET result, POST address= start
+// Sends an error page and returns true when a save failed since saveMark (storageFailureCount()).
+bool sendIfSaveFailed(AsyncWebServerRequest *request, uint32_t saveMark);
 
 void handleCalibrationDataPage(AsyncWebServerRequest *request);
 void handleCalibrationCurrentRefresh(AsyncWebServerRequest *request);
