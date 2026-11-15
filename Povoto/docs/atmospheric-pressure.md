@@ -37,7 +37,9 @@ Firmware do SideKick, `SideKick/src/Sidekick-ambient.cpp`:
 
 - BMP581 no I²C (SDA 32, SCL 33), lido a 1 Hz;
   a cada 10 s, broadcast `'A'` com a média das leituras válidas desses 10 s.
-- A temperatura ambiente (`'V'`, Dallas opcional do SideKick) está em docs/thermometers.md.
+- Logo depois do `'A'`, no mesmo ciclo de 10 s, vai o `'V'` (Dallas opcional do
+  SideKick, docs/thermometers.md): uma leitura, com a conversão pedida 2 s antes;
+  leitura inválida não é enviada.
 - O pacote `'A'` é novo: Povotos e SideKicks antigos o ignoram, e um Povoto
   novo com um SideKick antigo usa a altitude. O `'V'` continua com um número
   só: os Povotos antigos rejeitam qualquer outro formato.

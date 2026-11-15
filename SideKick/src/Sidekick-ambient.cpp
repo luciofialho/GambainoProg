@@ -13,10 +13,12 @@
 #define AMBIENT_I2C_SCL 33
 #define AMBIENT_DALLAS_PIN 17
 
+// Every AMBIENT_SEND_MS both packets go out together: 'A' with the mean of the
+// barometer samples since the last packet, 'V' with one Dallas reading whose
+// conversion was requested DALLAS_CONVERSION_LEAD_MS before (12 bits: 750 ms).
+static constexpr unsigned long AMBIENT_SEND_MS = 10000UL;
 static constexpr unsigned long BAROMETER_SAMPLE_MS = 1000UL;
-static constexpr unsigned long BAROMETER_SEND_MS = 10000UL;   // mean of the samples since the last packet
-static constexpr unsigned long DALLAS_SAMPLE_MS = 2000UL;
-static constexpr unsigned long DALLAS_SEND_MS = 60000UL;
+static constexpr unsigned long DALLAS_CONVERSION_LEAD_MS = 2000UL;
 static constexpr unsigned long DALLAS_RESCAN_MS = 60000UL;   // hot-plugged sensor
 static constexpr float PRESSURE_MIN_HPA = 700.0f;
 static constexpr float PRESSURE_MAX_HPA = 1100.0f;
@@ -28,8 +30,8 @@ static double pressureSum = 0.0;
 static uint16_t pressureCount = 0;
 static float lastPressureHPa = NAN;
 static float lastBarometerTempC = NAN;
-static unsigned long lastPressureSentMillis = 0;
 static unsigned long barometerErrors = 0;
+static unsigned long nextSendMillis = 0;
 
 static OneWire ambientOneWire(AMBIENT_DALLAS_PIN);
 static DallasTemperature dallas(&ambientOneWire);
@@ -37,7 +39,7 @@ static bool dallasPresent = false;
 static DeviceAddress dallasAddress;
 static float lastDallasC = NAN;
 static unsigned long lastDallasValidMillis = 0;
-static unsigned long lastDallasSentMillis = 0;
+static bool dallasConversionRequested = false;
 
 // Genuine or clone (IOTK_Dallas identifyDallas, read-only, ~10 ms), as the Povoto's
 // Identify button. Repeated while the scratchpad does not decide, up to a few times.
@@ -66,10 +68,10 @@ static void scanAmbientDallas() {
   dallasPresent = dallas.getAddress(dallasAddress, 0);
   dallasIdentified = false;
   dallasIdentifyTries = 0;
+  dallasConversionRequested = false; // the send cycle requests it
   if (dallasPresent) {
     dallas.setResolution(dallasAddress, 12);
     dallas.setWaitForConversion(false);
-    dallas.requestTemperatures();
   }
   Serial.printf("[AMBIENT] Dallas thermometer %s\n", dallasPresent ? "found" : "not found");
 }
@@ -81,9 +83,10 @@ void ambientSensorsBegin() {
   if (barometerPresent) Serial.printf(" at 0x%02X", barometer.address());
   Serial.println();
   scanAmbientDallas();
+  nextSendMillis = millis() + AMBIENT_SEND_MS;
 }
 
-static void processBarometer(unsigned long now) {
+static void sampleBarometer(unsigned long now) {
   static unsigned long lastSample = 0;
   if (!barometerPresent || now - lastSample < BAROMETER_SAMPLE_MS) return;
   lastSample = now;
@@ -97,8 +100,9 @@ static void processBarometer(unsigned long now) {
   } else {
     ++barometerErrors;
   }
-  if (now - lastPressureSentMillis < BAROMETER_SEND_MS) return;
-  lastPressureSentMillis = now;
+}
+
+static void sendPressure() {
   if (pressureCount == 0) return; // no valid sample: the Povotos let it expire
   char payload[16];
   snprintf(payload, sizeof(payload), "%.2f", pressureSum / pressureCount);
@@ -107,39 +111,38 @@ static void processBarometer(unsigned long now) {
   sendEspNow(BROADCAST_MAC, 0, false, (uint8_t)ATMPRESSUREPACKET, payload);
 }
 
-static void processDallas(unsigned long now) {
-  static unsigned long lastSample = 0;
-  static unsigned long lastRescan = 0;
-  if (!dallasPresent) {
-    if (now - lastRescan >= DALLAS_RESCAN_MS) {
-      lastRescan = now;
-      scanAmbientDallas();
-    }
-    return;
-  }
-  if (now - lastSample < DALLAS_SAMPLE_MS) return;
-  lastSample = now;
-  const float t = dallas.getTempC(dallasAddress); // conversion requested 2 s ago
-  // Between the reading and the next conversion: the scratchpad holds this reading.
+static void sendDallas(unsigned long now) {
+  if (!dallasPresent || !dallasConversionRequested) return;
+  dallasConversionRequested = false;
+  const float t = dallas.getTempC(dallasAddress);
+  // Before the next conversion: the scratchpad still holds this reading.
   if (!dallasIdentified && dallasIdentifyTries < DALLAS_IDENTIFY_TRIES) identifyAmbientDallas();
-  dallas.requestTemperatures();
-  if (validDallas(t)) {
-    lastDallasC = t;
-    lastDallasValidMillis = now;
-  }
-  if (now - lastDallasSentMillis < DALLAS_SEND_MS) return;
-  lastDallasSentMillis = now;
-  // Only a reading of the last minute is sent; the Povotos expire it after 10 min.
-  if (lastDallasValidMillis == 0 || now - lastDallasValidMillis > DALLAS_SEND_MS) return;
+  if (!validDallas(t)) return; // nothing sent: the Povotos expire the last one after 10 min
+  lastDallasC = t;
+  lastDallasValidMillis = now;
   char payload[16];
-  snprintf(payload, sizeof(payload), "%.2f", lastDallasC);
+  snprintf(payload, sizeof(payload), "%.2f", t);
   sendEspNow(BROADCAST_MAC, 0, false, (uint8_t)ENVTEMPPACKET, payload);
 }
 
 void ambientSensorsProcess() {
+  static unsigned long lastRescan = 0;
   const unsigned long now = millis();
-  processBarometer(now);
-  processDallas(now);
+  sampleBarometer(now);
+  if (!dallasPresent && now - lastRescan >= DALLAS_RESCAN_MS) {
+    lastRescan = now;
+    scanAmbientDallas();
+  }
+  if (dallasPresent && !dallasConversionRequested &&
+      (long)(now - (nextSendMillis - DALLAS_CONVERSION_LEAD_MS)) >= 0) {
+    dallas.requestTemperatures();
+    dallasConversionRequested = true;
+  }
+  if ((long)(now - nextSendMillis) < 0) return;
+  nextSendMillis += AMBIENT_SEND_MS;
+  if ((long)(now - nextSendMillis) >= 0) nextSendMillis = now + AMBIENT_SEND_MS; // loop stalled
+  sendPressure();
+  sendDallas(now);
 }
 
 void appendAmbientSensorsStatus(char *st, size_t size) {
