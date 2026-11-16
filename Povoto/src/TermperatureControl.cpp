@@ -12,6 +12,7 @@
 #include "AdaptiveTemperature.h"
 #include "TemperatureControl.h"
 #include "TemperatureLearning.h"
+#include "IOTK_DallasMgr.h"
 
 static AdaptiveTemperature::Controller adaptiveTemperature;
 static float lastChillOn = NAN, lastChillOff = NAN;
@@ -285,11 +286,11 @@ String describeFermenterThermometer() {
   formatDallasAddress(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], id, sizeof(id));
   char text[256];
   snprintf(text, sizeof(text),
-           "Fermenter thermometer: %s%s\nDallas reading: %.2f C (offset %+.2f C)\nConsidered temperature: %.2f C (target %.2f C)\n"
+           "Fermenter thermometer: %s%s\nDallas reading: %.2f C (offset %+.2f C included)\nConsidered temperature: %.2f C (target %.2f C)\n"
            "Temperature control: idle while the thermometer is missing\n",
            id[0] ? id : "NOT ASSIGNED",
            id[0] && !dallasOnBus(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]) ? " (not found in last scan)" : "",
-           dallasTemperature, FMTData.fermenterThermometerOffset, ControlData.temperature, SetPointData.setPointTemp);
+           dallasTemperature, dallasMgrOffset(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]), ControlData.temperature, SetPointData.setPointTemp);
   return String(text);
 }
 
@@ -352,7 +353,7 @@ void temperatureControl() {
   }
   else {
     if (!debugTemperatureOverride)
-      ControlData.temperature = dallasTemperature + FMTData.fermenterThermometerOffset;
+      ControlData.temperature = dallasTemperature; // offset added by IOTK_DallasMgr
     lastNoTemp = 0;
   }
 
@@ -716,7 +717,7 @@ char *getTemperatureControlStatus(char *st) {
     sprintf(buf, "<br>-------TEMPERATURE CONTROL<br>Dallas sensor: %s<br>Dallas power mode: %s<br>Temperature: %.2f C (offset %+.2f C)<br>Environment Temp: %.2f C (%s)<br>Target temp: %.2f C<br>Mode: %s<br>Chill: %s<br>Resume at band middle: %s<br>Heat: %s<br>Interrupted heating: %s<br>Total chill time: %ld s<br>Total heat time: %ld s<br>",
           (dallasTemperature == NOTaTEMP || dallasTemperature == 85) ? "NOT DETECTED" : "OK",
           dallasPowerMode,
-          ControlData.temperature, FMTData.fermenterThermometerOffset,
+          ControlData.temperature, dallasMgrOffset(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]),
           environmentTemp, environmentTempSource(),
           SetPointData.setPointTemp,
           getTemperatureModeLabel(),

@@ -21,6 +21,7 @@
 #include "IOTK_Dallas.h"
 #include "IOTK_DallasMgr.h"
 #include "DallasSensors.h"
+#include "TemperatureLearning.h"
 #include "PovotoAlarms.h"
 #include "IOTK_GLog.h"
 
@@ -261,6 +262,24 @@ static void handlePovotoEspNow(char type, const char *payload) {
   else if (type == ATMPRESSUREPACKET) {
     setAtmosphericPressureFromPacket(payload);
   }
+}
+
+// 2026-11: the fermenter thermometer offset moved from FMTData ("fermOffset") to IOTK_DallasMgr,
+// by ROM (page /dallas). Moved once: the old field is zeroed after the copy and no longer used.
+static void migrateFermenterOffset() {
+  const float old = FMTData.fermenterThermometerOffset;
+  if (old == 0.0f) return;
+  const uint8_t *rom = FMTData.dallasAddress[DALLAS_ROLE_FERMENTER];
+  if (!dallasAddressEmpty(rom) && dallasMgrOffset(rom) == 0.0f && !dallasMgrSetOffset(rom, old)) {
+    Serial.printf("[DALLAS] fermenter offset %+.2f C not migrated (NVS)\n", old);
+    return; // tried again at the next boot
+  }
+  FMTData.fermenterThermometerOffset = 0.0f;
+  writeFMTDataToNIV();
+  char text[80];
+  snprintf(text, sizeof(text), "fermenter offset %+.2f C moved to the Dallas manager", old);
+  calibrationEventAppend("dallas-trim", text);
+  Serial.printf("[DALLAS] %s\n", text);
 }
 
 void setup() {
@@ -561,6 +580,11 @@ void setup() {
   dallasMgrAddBus(&oneWire, "Povoto");
   dallasMgrOnEvent([](const char *text, bool) { calibrationEventAppend("dallas-trim", text); });
   dallasMgrBegin();
+  migrateFermenterOffset();
+  dallasMgrOnOffsetChanged([](const uint8_t *rom, float) {
+    // The readings step by the change: what was learned is in the old scale.
+    if (memcmp(rom, FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], 8) == 0) invalidateTemperatureLearning();
+  });
   dallasMgrWeb(server);
   if (!dallasRoleAssigned(DALLAS_ROLE_FERMENTER))
     Serial.println("[DALLAS] Fermenter thermometer NOT assigned: temperature control idle");

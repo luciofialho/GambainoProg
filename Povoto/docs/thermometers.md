@@ -61,16 +61,20 @@ página não apague a atribuição. O mesmo sensor não pode ter dois papéis.
 
 Para identificar um sensor: aqueça-o com a mão e use "Rescan bus".
 
-**Offset do fermentador** (campo "Offset (°C)", ao lado do seletor do
-fermentador): de −6 a 6 °C, duas casas, padrão 0; somado à leitura do Dallas
-do fermentador depois da checagem de validade (85 e `NOTaTEMP` continuam
-reconhecidos na leitura crua). Vale para a temperatura considerada
-(`ControlData.temperature`): controle, telas, logs, nuvem e o headspace sem
-sonda. A tabela e as opções do seletor mostram a leitura crua; o rótulo do
-papel ("now"), a corrigida. O offset é do sensor: trocar o ROM do fermentador
-(na página ou num backup sem o campo) o zera. Mudar o offset invalida o
-aprendizado do controle adaptativo. Ambiente e headspace não têm offset por
-ora. `/getstatus` e o texto de sonda ausente mostram o offset.
+**Offset** (desde 2026-11-16 na página `/dallas`, `IOTK_DallasMgr`; ao lado do
+seletor do fermentador só aparece o valor): por ROM, em qualquer papel (fermentador,
+ambiente, headspace), até ±10 °C em centésimos, guardado na NVS
+(`dallastrim`/`offsets`). Somado pela `dallasMgrCorrect()` dentro do `processDallas`
+a cada leitura válida (85 e −127 passam sem offset), então `dallasTemperature`
+já vem corrigida. "Set offset" digita o valor; "Calibrate" pede a temperatura da
+referência onde o sensor está (gelo: 0) e usa a média de pelo menos 5 leituras em
+30 s, abortando se variarem mais de 0,3 °C. Segue o sensor: trocar o ROM do
+fermentador traz o offset do novo sensor. Mudar o offset do sensor do fermentador
+invalida o aprendizado do controle adaptativo. O antigo campo `fermOffset` do
+FMTData é migrado uma vez no boot para o sensor do fermentador e zerado. O backup
+continua exportando `fermenterThermometerOffset` (o do sensor do fermentador) e,
+ao carregar, grava-o no sensor do fermentador restaurado. A tabela e as opções do
+seletor mostram a leitura crua; o rótulo do papel ("now"), a corrigida.
 
 As leituras da tabela e das opções são ao vivo nos sensores com papel; nos
 outros, são as da última varredura (boot ou "Rescan bus").

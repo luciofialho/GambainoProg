@@ -6,6 +6,7 @@
 #include "PovotoData.h"
 #include "DallasSensors.h"
 #include "TemperatureLearning.h"
+#include "IOTK_DallasMgr.h"
 
 static void appendNumber(String &json, const char *name, double value,
                          uint8_t decimals, bool isLast = false) {
@@ -94,7 +95,7 @@ String savePovotoSettingsBackup() {
   }
   for (uint8_t role = 0; role < DALLAS_ROLE_COUNT; ++role)
     appendDallasAddress(json, DALLAS_BACKUP_KEYS[role], FMTData.dallasAddress[role]);
-  appendNumber(json, "fermenterThermometerOffset", FMTData.fermenterThermometerOffset, 2);
+  appendNumber(json, "fermenterThermometerOffset", dallasMgrOffset(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]), 2); // IOTK_DallasMgr
   appendNumber(json, "screensaverTime", UserConfigurationData.screensaverTime, 0);
   appendNumber(json, "keypadPin", UserConfigurationData.keypadPin, 0);
   appendNumber(json, "displayBrightness", UserConfigurationData.displayBrightness, 0);
@@ -294,13 +295,13 @@ bool loadPovotoSettingsBackup(const String &settings) {
     if (!readDallasAddress(json, DALLAS_BACKUP_KEYS[role], loadedFmt.dallasAddress[role])) return false;
   }
   if (!dallasRolesDistinct(loadedFmt.dallasAddress)) return false;
-  // The offset belongs to the sensor: another ROM without an offset in the file starts at zero.
-  if (memcmp(loadedFmt.dallasAddress[DALLAS_ROLE_FERMENTER], FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], 8) != 0)
-    loadedFmt.fermenterThermometerOffset = 0.0f;
-  READ_BACKUP_FLOAT("fermenterThermometerOffset", loadedFmt.fermenterThermometerOffset);
-  if (!isValidThermometerOffset(loadedFmt.fermenterThermometerOffset)) return false;
-  const bool fermenterOffsetChanged =
-      loadedFmt.fermenterThermometerOffset != FMTData.fermenterThermometerOffset;
+  // The offset lives in IOTK_DallasMgr, by ROM: the file's value goes to the restored fermenter
+  // sensor; without it, that sensor keeps the offset it has.
+  float restoredOffset = dallasMgrOffset(loadedFmt.dallasAddress[DALLAS_ROLE_FERMENTER]);
+  READ_BACKUP_FLOAT("fermenterThermometerOffset", restoredOffset);
+  if (!isValidThermometerOffset(restoredOffset)) return false;
+  loadedFmt.fermenterThermometerOffset = 0.0f;
+  const bool fermenterOffsetChanged = restoredOffset != dallasMgrOffset(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]);
 
 #undef READ_BACKUP_FLOAT
 #undef READ_BACKUP_INT
@@ -311,6 +312,8 @@ bool loadPovotoSettingsBackup(const String &settings) {
   UserConfigurationData = loadedUser;
   updatePatmFromFMTAltitude();
   applyDallasRoles();
+  const bool offsetSaved = dallasAddressEmpty(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]) ||
+                           dallasMgrSetOffset(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], restoredOffset);
   if (fermenterOffsetChanged) invalidateTemperatureLearning();
-  return writeFMTDataToNIV() && writeUserConfigurationDataToNIV();
+  return writeFMTDataToNIV() && writeUserConfigurationDataToNIV() && offsetSaved;
 }

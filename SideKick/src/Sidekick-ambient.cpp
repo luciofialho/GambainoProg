@@ -119,11 +119,11 @@ static void sendPressure() {
 static void sendDallas(unsigned long now) {
   if (!dallasPresent || !dallasConversionRequested) return;
   dallasConversionRequested = false;
-  const float t = dallas.getTempC(dallasAddress);
+  float t = dallas.getTempC(dallasAddress);
   // Before the next conversion: the scratchpad still holds this reading.
   if (!dallasIdentified && dallasIdentifyTries < DALLAS_IDENTIFY_TRIES) identifyAmbientDallas();
-  // Trim checking or in fault (or the reading before a compensation): not sent.
-  if (!dallasMgrReadingOk(dallasAddress, t)) return;
+  // Trim checking or in fault (or the reading before a compensation): not sent. Offset added.
+  if (!dallasMgrCorrect(dallasAddress, t)) return;
   if (!validDallas(t)) return; // nothing sent: the Povotos expire the last one after 10 min
   lastDallasC = t;
   lastDallasValidMillis = now;
