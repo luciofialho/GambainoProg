@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <math.h>
 #include <IOTK_Dallas.h>
+#include <IOTK_DallasMgr.h>
 #include <IOTK_NTP.h>
 #include "datalog.h"
 #include "GambainoCommon.h"
@@ -319,6 +320,7 @@ void dallasSensorsProcess() {
     loadSlots();
   }
   identifyProcess();
+  dallasMgrProcess(); // trim watch and the /dallas page operations (IOTK_DallasMgr)
   const unsigned long now = millis();
   fermenterFaultProcess(now);
   for (uint8_t role = DALLAS_ROLE_ENVIRONMENT; role < DALLAS_ROLE_COUNT; ++role) {

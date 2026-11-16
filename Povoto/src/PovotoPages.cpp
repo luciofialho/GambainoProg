@@ -19,6 +19,7 @@
 #include <memory>
 #include <esp_heap_caps.h>
 #include "CloudLog.h"
+#include "IOTK_DallasMgr.h"
 #include "CloudSync.h"
 #include "GraphHistory.h"
 #include "Povoto_UI.h"
@@ -98,6 +99,12 @@ void handleMainMenu(AsyncWebServerRequest *request) {
     char failure[200];
     if (storageFailureStatus(failure, sizeof(failure)))
       html += "<p style='background:#fdd;padding:8px;border-radius:6px'>" + String(failure) + "</p>";
+  }
+  if (dallasMgrProblemCount()) { // thermometer calibration (trim) changed: IOTK_DallasMgr
+    char problems[400];
+    dallasMgrProblems(problems, sizeof(problems));
+    html += "<p style='background:#fdd;padding:8px;border-radius:6px'>" + String(problems) +
+            "<a href='/dallas'>Dallas sensors</a></p>";
   }
   // Logo and name on the left, the fermenter on the right.
   html += "<h1 class='brand'><a class='brand-name' href='/dashboard'><img src='/assets/povoto.svg' alt='Povoto logo'>Povoto</a>"
@@ -775,7 +782,8 @@ static void appendDallasRolesSection(char *html, size_t capacity) {
                "step='0.01' min='-6' max='6' style='width:80px'>", FMTData.fermenterThermometerOffset);
       append(buffer);
       append("<button type='button' class='btn-secondary' style='margin-top:0;white-space:nowrap' "
-             "onclick='identifyThermometer()'>Identify</button></div>");
+             "onclick='identifyThermometer()'>Identify</button>"
+             "<a href='/dallas' style='white-space:nowrap;align-self:center'>All sensors</a></div>");
     }
     if (r == DALLAS_ROLE_FERMENTER && !dallasRoleAssigned(r))
       append("<small><b>No fermenter thermometer: temperature control is idle.</b></small>");

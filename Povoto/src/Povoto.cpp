@@ -19,6 +19,7 @@
 
 #include "IOTK_NTP.h"
 #include "IOTK_Dallas.h"
+#include "IOTK_DallasMgr.h"
 #include "DallasSensors.h"
 #include "PovotoAlarms.h"
 #include "IOTK_GLog.h"
@@ -122,7 +123,8 @@ void handlePovotoStatus(AsyncWebServerRequest *request) {
     resetReasonToString(esp_reset_reason()));
   const size_t used = strlen(webStatusBuffer);
   const size_t withNvs = used + formatNvsStatus(webStatusBuffer + used, POVOTO_STATUS_SIZE - used); // IOTK_ESPAsyncServer
-  storageFailureStatus(webStatusBuffer + withNvs, POVOTO_STATUS_SIZE - withNvs);
+  const size_t withFailure = withNvs + storageFailureStatus(webStatusBuffer + withNvs, POVOTO_STATUS_SIZE - withNvs);
+  dallasMgrProblems(webStatusBuffer + withFailure, POVOTO_STATUS_SIZE - withFailure); // trim changed
   appendPovotoStatus(webStatusBuffer, POVOTO_STATUS_SIZE);
   request->send(200, "text/html; charset=utf-8", webStatusBuffer);
 }
@@ -555,6 +557,11 @@ void setup() {
   Dallas.setAutoSaveScratchPad(false);
   DallasSetup(PINDALLAS);
   dallasSensorsSetup(); // one slot per role (docs/thermometers.md)
+  // Trim watch of family A sensors and the /dallas page (IOTK_DallasMgr, docs/thermometers.md).
+  dallasMgrAddBus(&oneWire, "Povoto");
+  dallasMgrOnEvent([](const char *text, bool) { calibrationEventAppend("dallas-trim", text); });
+  dallasMgrBegin();
+  dallasMgrWeb(server);
   if (!dallasRoleAssigned(DALLAS_ROLE_FERMENTER))
     Serial.println("[DALLAS] Fermenter thermometer NOT assigned: temperature control idle");
   else if (!dallasOnBus(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]))

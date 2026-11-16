@@ -3,6 +3,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <IOTK_Dallas.h>
+#include <IOTK_DallasMgr.h>
 #include <math.h>
 #include "GambainoCommon.h"
 #include "GambainoBMP581.h"
@@ -74,6 +75,7 @@ static void scanAmbientDallas() {
     dallas.setWaitForConversion(false);
   }
   Serial.printf("[AMBIENT] Dallas thermometer %s\n", dallasPresent ? "found" : "not found");
+  dallasMgrRequestRescan(); // a hot-plugged sensor joins the trim watch
 }
 
 void ambientSensorsBegin() {
@@ -83,6 +85,9 @@ void ambientSensorsBegin() {
   if (barometerPresent) Serial.printf(" at 0x%02X", barometer.address());
   Serial.println();
   scanAmbientDallas();
+  // Trim watch and the /dallas page (IOTK_DallasMgr): warnings only here (Serial, /getstatus).
+  dallasMgrAddBus(&ambientOneWire, "Ambient");
+  dallasMgrBegin();
   nextSendMillis = millis() + AMBIENT_SEND_MS;
 }
 
@@ -117,6 +122,8 @@ static void sendDallas(unsigned long now) {
   const float t = dallas.getTempC(dallasAddress);
   // Before the next conversion: the scratchpad still holds this reading.
   if (!dallasIdentified && dallasIdentifyTries < DALLAS_IDENTIFY_TRIES) identifyAmbientDallas();
+  // Trim checking or in fault (or the reading before a compensation): not sent.
+  if (!dallasMgrReadingOk(dallasAddress, t)) return;
   if (!validDallas(t)) return; // nothing sent: the Povotos expire the last one after 10 min
   lastDallasC = t;
   lastDallasValidMillis = now;
@@ -129,6 +136,7 @@ void ambientSensorsProcess() {
   static unsigned long lastRescan = 0;
   const unsigned long now = millis();
   sampleBarometer(now);
+  dallasMgrProcess();
   if (!dallasPresent && now - lastRescan >= DALLAS_RESCAN_MS) {
     lastRescan = now;
     scanAmbientDallas();
@@ -162,6 +170,14 @@ void appendAmbientSensorsStatus(char *st, size_t size) {
     snprintf(line, sizeof(line), "Environment thermometer (Dallas, GPIO %d): not found<br>", AMBIENT_DALLAS_PIN);
   strlcat(st, line, size);
   if (!dallasPresent) return;
+  if (dallasMgrProblemCount()) { // calibration (trim) changed
+    char problems[300];
+    dallasMgrProblems(problems, sizeof(problems));
+    strlcat(st, "&nbsp;&nbsp;<b>", size);
+    strlcat(st, problems, size);
+    strlcat(st, "</b>", size);
+  }
+  strlcat(st, "&nbsp;&nbsp;<a href='/dallas'>Dallas sensors</a><br>", size);
   char text[sizeof(dallasIdentifyText)];
   portENTER_CRITICAL(&dallasIdentifyMux);
   strlcpy(text, dallasIdentifyText, sizeof(text));

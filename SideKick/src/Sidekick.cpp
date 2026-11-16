@@ -11,6 +11,7 @@
 #include "Sidekick-ambient.h"
 #include "Sidekick-health.h"
 #include "HealthProtocol.h"
+#include "IOTK_DallasMgr.h"
 #include "IOTK.h"
 #include <RCSwitch.h>
 #include <esp_now.h>
@@ -382,6 +383,7 @@ void setup() {
   server.on("/resetbrewcore", HTTP_GET, handleResetBrewCore);
   server.on("/net", HTTP_GET, handleReconnectNetwork);
   server.on("/heap", HTTP_GET, handleHeapInfo);
+  dallasMgrWeb(server); // /dallas: sensors and trim watch (IOTK_DallasMgr)
   registerCloudLogSettings();
 
   pinMode(RESETBREWCOREPIN, OUTPUT);
