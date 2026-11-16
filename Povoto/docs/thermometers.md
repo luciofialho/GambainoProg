@@ -78,12 +78,21 @@ outros, são as da última varredura (boot ou "Rescan bus").
 **Original ou clone** (botão "Identify", ao lado do seletor do fermentador): roda
 `identifyDallas()` da `IOTK_Dallas` no sensor selecionado, no loop principal
 (`POST /fmtsettings/dallasidentify`, resultado por `GET` na mesma rota, em caixa
-de mensagem). Só comandos documentados (ROM, scratchpad, alimentação), sem
-escrita nem espera de conversão (~10 ms). Critérios de
+de mensagem). Só comandos de leitura (ROM, scratchpad, alimentação), sem
+escrita nem espera de conversão (~10 ms). Em ROM da família A
+(`28-xx-xx-xx-xx-00-00-xx`) lê também o trim (calibração interna) por 0x93/0x68,
+leituras descritas na nota Maxim AN247 (DS18x20 EEPROM Corruption Issue): linha
+"Trim: T1 T2, ...". Só o die B7 (Trim2 = BB) tem regra: Trim1 terminado em
+101 ou 011, senão `CORRUPTED` e o Rating vira `Unreliable`. Nos demais os
+valores variam por sensor (A3 lendo certo no Aimbere: 9E 35) e só o teste em
+água com gelo diz se a calibração está boa. Caso real (nov/2026): o sensor do
+SideKick perdeu um bit (Trim1 FE) e lia ~4 °C a menos; regravar FF pela
+sequência da AN247 (0x95, 0x63, 0x94, 0x64; sketch `diagToolBox/DallasRaw`,
+comando `P`) corrigiu de vez. A escrita não é feita pelo Identify. Critérios de
 [cpetrich/counterfeit_DS18B20](https://github.com/cpetrich/counterfeit_DS18B20)
 (nov/2024): padrão do ROM `28-xx-xx-xx-xx-00-00-xx` (A3: `…-00-00-00-xx`),
 prefixos dos clones e o byte 6 do scratchpad (`0x10 − (byte0 & 0x0F)` no
-original). O original e os clones A3/H só se separam por comandos não
+original). O original e os clones A3/H só se separam por outros comandos não
 documentados, que podem danificar o sensor e não são usados (nem a
 `checkupDallas` antiga, que escreve nos registros de trim e bloqueia ~3 s por
 sensor). O offset típico da família a 0 °C é só informativo: não é aplicado.
