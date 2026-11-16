@@ -4,6 +4,7 @@
 //#include "__Timer.h"
 #include <OneWire.h>
 #include <DallasTemperature.h>
+#include <IOTK_Dallas.h>
 #include "TimeLib.h"
 #include "EEPROM.h"
 #include "SPIFFS.h"
@@ -939,7 +940,7 @@ void ProcVar::DallasScan(char * buf, int bufSize) {
   uint8_t addr[8];
   char addrstr[60];
   char *pvID;
-  char line[300];
+  char line[480];
   char notAssigned[] = "NOT ASSIGNED";
 
   if (buf) buf[0] = 0;
@@ -1002,10 +1003,25 @@ void ProcVar::DallasScan(char * buf, int bufSize) {
           }
         }
         //t = DallasDevs[bus]->getTempC(addr);
-        sprintf(line, "Found Dallas thermometer %d addr %s --> %s = %.2fC %s -- diag: %s",i,
+        // Read-only identification (IOTK_Dallas): family, scratchpad, trim and rating, in one line.
+        // Keeps the family, scratchpad, trim and rating lines (the scan page buffer has 4000 bytes).
+        const String full = identifyDallas(DallasBuses[bus], addr);
+        String ident;
+        for (int from = 0; from < (int)full.length();) {
+          int to = full.indexOf('\n', from);
+          if (to < 0) to = full.length();
+          const String part = full.substring(from, to);
+          from = to + 1;
+          if (part.length() == 0 || part.startsWith("Thermometer ") || part.startsWith("Reported offset") ||
+              part.startsWith("Resolution")) continue;
+          if (ident.length()) ident += " | ";
+          ident += part;
+        }
+        ident.replace(", no reference value (check in ice water)", "");
+        snprintf(line, sizeof(line), "Found Dallas thermometer %d addr %s --> %s = %.2fC %s -- diag: %s",i,
           addrstr,pvID,float(t),
           (j<numProcVars && bus != ProcVars[j]->pin() && match)?" --> CONNECTED TO WRONG BUS":"",
-          "Desabilitado" /*checkupDallas(DallasBuses[bus],addr).c_str()*/); //***** Pendencia
+          ident.c_str());
         say(line);
         if (buf) {
           strnncat(buf,line,bufSize);

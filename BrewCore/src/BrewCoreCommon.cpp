@@ -57,16 +57,16 @@ static uint8_t recentAlertCount = 0;
 
 
 void journal(const char *s) {
-  char line[STRBUFFERSIZE+25];
-
-  if (s && s[0]) 
-    sprintf(line, "[%6ld.%1i / %2ld / %02d:%02d:%02d] %s", millis()/1000, int((millis()/100) % 10),numCycles%100,
-                  NTPHour(), NTPMinute(), NTPSecond(),
-                  s);
-  else 
-    line[0] = 0;
-
-  Serial.println(line);
+  // The text is printed directly: lines longer than STRBUFFERSIZE (Dallas scan) must not be copied.
+  if (s && s[0]) {
+    char prefix[40];
+    snprintf(prefix, sizeof(prefix), "[%6ld.%1i / %2ld / %02d:%02d:%02d] ", millis()/1000, int((millis()/100) % 10),
+             numCycles%100, NTPHour(), NTPMinute(), NTPSecond());
+    Serial.print(prefix);
+    Serial.println(s);
+  }
+  else
+    Serial.println();
 
   //****** Todo3: gravar de outra forma
 }
