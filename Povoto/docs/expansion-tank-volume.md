@@ -19,7 +19,8 @@ volume da época do TE com um tanque simples (sem pesagem), sem os tempos fixos
   1. **P1**: espera a pressão estável (a espera conta desde o fechamento da válvula do relief anterior, durante
      a ventilação do tanque) — inclinação dos últimos 2 min abaixo de
      **0,3 mbar/min** (era 0,1: abaixo da deriva do próprio sensor e do gás; a página
-     mostra a inclinação atual e o limite), mínimo 2 min, máximo 15 min (ao bater o máximo, segue e
+     mostra a inclinação atual e o limite), mínimo 2 min (**5 min no primeiro relief**, cuja espera conta desde o
+     Start: com 2 min ele saía 0,3–1 L acima dos demais nos ensaios de 28–29/10), máximo 15 min (ao bater o máximo, segue e
      marca "stable: no"). P1 = média dos últimos 10 s; T_F1 (Dallas do
      fermentador), T_E1 (ambiente: o tanque acompanha o ambiente), Patm1. Durante a espera registra, aos 60, 120,
      180 e 300 s depois do fechamento, a pressão (média de 10 s) e a temperatura do fermentador
@@ -29,13 +30,25 @@ volume da época do TE com um tanque simples (sem pesagem), sem os tempos fixos
      de inclinação). Depois do mínimo de pressão (10–27 mbar abaixo do valor final, a ~17–27 s) a pressão
      se recupera com constante de tempo de 65–87 s (ensaio de 23/10, sem vazamento; em 21/10 a perda de gás
      escondia a cauda); esperas mais longas só acumulam deriva (reliefs de 766 e 888 s em 21/10).
-     **P2 é a assíntota** de uma exponencial `P(t) = P∞ − A·exp(−t/τ)` ajustada aos 6 checkpoints
-     (30, 60, 120, 180, 300 e 480 s; mínimos quadrados para P∞ e A em cada τ de 20 a 300 s, e o melhor τ):
-     aos 300 s ainda faltavam 0,5–1 mbar (28/10, τ de 55–85 s), por isso a leitura passou para 480 s, onde a cauda estimada fica abaixo de 0,1 mbar
-     (0,2–0,9% de volume por mbar, pela amplificação de ~7,7×).
-     Sem ajuste possível (checkpoint ausente, A ≤ 0 ou cauda acima de 3 mbar) usa a média dos últimos 10 s.
-     O relief fica "stable: no" (fora da média) se a cauda estimada passar de 0,3 mbar, ou se a pressão
-     tiver caído mais de 1 mbar entre 300 s e 480 s (sinal de perda). No ensaio de 20/10 a espera de ~2 min
+     **P2 vem do ajuste** de `P(t) = P∞ − A·exp(−t/τ) + b·t` aos 6 checkpoints
+     (30, 60, 120, 180, 300 e 480 s; mínimos quadrados para P∞, A e b em cada τ de 20 a 150 s, e o melhor τ):
+     P2 é o valor do ajuste aos 480 s sem o que resta da exponencial (`P∞ + b·480 s`), na mesma hora de T_F2 e T_E2.
+     Aos 300 s ainda faltavam 0,5–1 mbar (28/10, τ de 55–85 s), por isso a leitura passou para 480 s
+     (0,2–0,9% de volume por mbar, pela amplificação de ~7,7×). O termo linear `b` é a deriva lenta do gás acompanhando o
+     ambiente (até ~0,4 mbar/min em 29/10, com o fermentador subindo 0,06–0,12 °C a cada 3 min); o balanço de mols já a
+     corrige pela temperatura. Sem ele, a exponencial pura não ajustava essa deriva e 5 dos 11 reliefs de 29/10 saíam
+     "stable: no" no limite (cauda de 0,34 mbar, ou 1,06–1,17 mbar entre 300 e 480 s contra 1 mbar); com ele, os 11 ficam
+     com o que resta da exponencial ≤ 0,07 mbar, |b| ≤ 0,4 mbar/min e rms ≤ 0,4 mbar, e a média ponderada passa de 131,70 para 131,52 L.
+     τ vai só até 150 s: acima disso a exponencial se confunde com a reta.
+     Só entram no ajuste os checkpoints mais de **15 s depois da menor pressão** (`t_Pmin_s`), no mínimo 4: antes do
+     mínimo a pressão ainda está caindo. No FMT2 (13/11, 14:02) o mínimo foi a 29–34 s, o checkpoint de 30 s ficava abaixo
+     do de 60 s, e com ele τ batia em 150 s, rms 1,6–4 mbar e nenhum relief era estável; sem ele os 5 ficam estáveis
+     (rms ≤ 0,24 mbar, τ 50–60 s). No FMT1 (mínimo a 17–24 s) o de 30 s também sai, e os 11 reliefs de 29/10 continuam
+     estáveis (rms ≤ 0,25 mbar), média 131,55 L.
+     Sem ajuste possível (checkpoint ausente, A ≤ 0 ou mais de 3 mbar restando da exponencial) usa a média dos últimos 10 s.
+     O relief só é "stable: yes" com ajuste, o que resta da exponencial ≤ **0,3 mbar**, |b| ≤ **0,5 mbar/min** e rms dos
+     resíduos ≤ **1 mbar**. Uma curva caindo (perda de gás) não ajusta e fica fora da média: antes ela caía na regra de
+     |P(480) − P(300)| < 1 mbar, e no FMT2 em 13/11 um relief com P2 = 0 entrou com 100% do peso. No ensaio de 20/10 a espera de ~2 min
      (limite de 0,3 mbar/min) subestimava o volume em 1,3–2%. P2, T_F2, T_E2, Patm2. Durante a
      espera registra, aos 30, 60, 120, 180, 300 e 480 s, a pressão (média de 10 s), a temperatura do
      fermentador e a ambiente (colunas `P2_*s_bar`, `Tferm_*s_C`, `Tenv_*s_C` do CSV). Registra também a menor pressão lida com a válvula aberta, o instante
@@ -44,6 +57,16 @@ volume da época do TE com um tanque simples (sem pesagem), sem os tempos fixos
   3. **Fecha**: o tanque ventila pela porta R. Espera ~6 constantes de tempo do
      tanque pela válvula (curva atual, com ar), 3–15 min. O fermentador, fechado,
      continua a espera do P1 seguinte.
+- **Perda de gás**: a partir de 60 s depois de a válvula mudar de posição (passado o mínimo da abertura), a pressão
+  só se recupera ou acompanha o ambiente devagar. Se a média de 10 s cair **20 mbar** abaixo da maior média desde então,
+  a rotina é abortada ("Aborted (gas loss)"): com a válvula aberta, perda no lado do tanque (tanque, conexões, porta R
+  ou válvula); com o fermentador fechado (ventilação do tanque e espera do P1), perda no fermentador. Um relief
+  interrompido com a válvula aberta entra na tabela e no CSV (checkpoints até ali), não estável. Caso de 13/11 no
+  FMT2: o relief 1 equalizou certo (P2 ≈ 1,72 bar até 300 s) e perdeu 1 bar antes dos 480 s; o relief 2 foi a zero
+  com a válvula aberta. Só esse caso catastrófico gera alerta: um relief com deriva acima do limite fica apenas
+  "stable: no" (o alerta de relief caindo foi retirado em 13/11, disparava com −0,1 mbar entre 300 e 480 s).
+  O alerta aparece em vermelho no topo de todas as abas da página Calibration até o próximo Start, e vai para o
+  arquivo de eventos (`fermenter-volume-alert`).
 - Fim no número planejado (ou abaixo de 0,15 bar). O último relief termina assim que o P2 é lido: a válvula é
   desenergizada (o tanque ventila sozinho pela porta R) e a rotina é encerrada, sem esperar a ventilação. Mudança de modo, task ou
   pressão acima da máxima aborta. Dura cerca de 2–3 h.

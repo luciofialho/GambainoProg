@@ -606,7 +606,7 @@ static void pageBegin(String &html, bool refresh) {
   html += "<!DOCTYPE html><html><head><meta charset='UTF-8'>"
           "<meta name='viewport' content='width=device-width, initial-scale=1'>";
   if (refresh) html += "<meta http-equiv='refresh' content='2'>";
-  html += "<title>Additions</title>";
+  html += "<title>" + pageTitle("Additions") + "</title>";
   html += PAGE_STYLE;
   html += "</head><body><div class='container'><h1>Additions</h1>";
 }

@@ -30,16 +30,27 @@ static constexpr unsigned long TANK_CHECKPOINT_S[TANK_CHECKPOINTS] = {30, 60, 12
 // only logged, the calculation uses the P1 at the end of the wait (docs/expansion-tank-volume.md)
 static constexpr uint8_t TANK_P1_CHECKPOINTS = 4;
 static constexpr unsigned long TANK_P1_CHECKPOINT_S[TANK_P1_CHECKPOINTS] = {60, 120, 180, 300};
-static unsigned long tankWaitMinMs() { return debugging ? 10000UL : 120000UL; }
+// The P1 wait of the first relief counts from the start (the others from the closing of the valve, with at least the
+// 3-min vent before): it is longer, the first relief came out 0.3-1 L above the others with the 2-min minimum.
+static unsigned long tankWaitMinMs(bool first) { return debugging ? 10000UL : first ? 300000UL : 120000UL; }
 // P2 is read at a fixed time after the valve opens; longer waits only accumulate drift. The thermal
-// recovery after the opening has a time constant of 55-85 s (a tail of 0.5-1 mbar was left at 300 s), so P2 is read at
-// 480 s: the asymptote of an exponential fitted to the checkpoints (docs/expansion-tank-volume.md). The relief is not
-// stable if that tail is above TANK_OPEN_TAIL_BAR or if the pressure fell by more than TANK_OPEN_DRIFT_BAR between the
-// last two checkpoints (300 s and 480 s).
+// recovery after the opening has a time constant of 45-85 s, plus a slow trend of the gas temperature following the
+// room (up to ~0.4 mbar/min, 29/10), so P2 comes from P(t) = P_inf - A exp(-t / tau) + b t fitted to the checkpoints:
+// the value at 480 s without the exponential left (docs/expansion-tank-volume.md). The relief is stable if the fit
+// exists (a recovery, A > 0), the exponential left at 480 s is at most TANK_OPEN_TAIL_BAR, |b| is at most
+// TANK_OPEN_SLOPE_BAR_PER_MIN and the residuals at most TANK_OPEN_RMS_BAR; a falling or erratic curve does not fit and is
+// not stable.
 static constexpr unsigned long TANK_OPEN_WAIT_MS = 480000UL;
 static constexpr float TANK_OPEN_TAIL_BAR = 0.0003f;
-static constexpr float TANK_OPEN_DRIFT_BAR = 0.001f;
+static constexpr float TANK_OPEN_SLOPE_BAR_PER_MIN = 0.0005f;
+static constexpr float TANK_OPEN_RMS_BAR = 0.001f;
 static constexpr float TANK_OPEN_MAX_TAIL_BAR = 0.003f; // a larger tail is not believed: the fit is not used
+static constexpr double TANK_FIT_TAU_MAX_S = 150.0;     // longer: confused with the linear trend
+// Gas loss: from 60 s after the valve moved (past the dip of the opening and the start of the vent), the pressure only
+// recovers or follows the room slowly. A fall of TANK_FALL_BAR below the highest 10-s mean since then aborts the run
+// with an alert (13/11, FMT2: 1 bar lost with the valve open).
+static constexpr float TANK_FALL_BAR = 0.020f;
+static constexpr unsigned long TANK_FALL_AFTER_MS = 60000UL;
 static unsigned long tankWaitMaxMs() { return debugging ? 30000UL : 900000UL; }
 static unsigned long tankVentMinMs() { return debugging ? 10000UL : 180000UL; }
 static constexpr unsigned long TANK_VENT_MAX_MS = 900000UL;
@@ -60,7 +71,9 @@ struct TankRelief {
   // solenoid noise window), when it happened (s after opening) and how many were seen.
   float pMin, tMin;
   uint16_t openSamples;
-  float p2Fit, tail, tau; // asymptote of the checkpoints (bar), its distance from the last checkpoint (bar), time constant (s); NAN without a fit
+  // Fit of the checkpoints, NAN without one: P2 (bar, the value at 480 s without the exponential), the exponential left
+  // at 480 s (bar), its time constant (s), the linear trend (bar/min) and the rms residual (bar)
+  float p2Fit, tail, tau, slope, rms;
   float cp1P[TANK_P1_CHECKPOINTS], cp1Tf[TANK_P1_CHECKPOINTS]; // checkpoints of the P1 wait: 10-s mean pressure (gauge) and fermenter temperature (K)
   float cal0Current, calBCurrent, calBBar; // the pressure line in use at the P1 (zero mA, point B mA and bar): documents what the readings mean
   float calDriftMbar; // zero drift taken off the readings at the P1 by the compensation (0 = none)
@@ -109,6 +122,31 @@ static char statusText[96] = "Not run";
 // Set by the web handler; the loop aborts (the wait buffer is freed in the loop only).
 static volatile bool abortRequested = false;
 static volatile float waitSlope = NAN; // bar/min of the last 2 min of the wait, NAN until 5 samples
+// Gross gas loss (the run was stopped): shown in red on the Calibration page until the next start (the web task copies it).
+static char alertText[200] = "";
+static portMUX_TYPE alertLock = portMUX_INITIALIZER_UNLOCKED;
+static void setAlert(const char *text) {
+  portENTER_CRITICAL(&alertLock);
+  snprintf(alertText, sizeof(alertText), "%s", text);
+  portEXIT_CRITICAL(&alertLock);
+  calibrationEventAppend("fermenter-volume-alert", text);
+}
+String expansionTankAlertText() {
+  char copy[sizeof(alertText)];
+  portENTER_CRITICAL(&alertLock);
+  memcpy(copy, alertText, sizeof(copy));
+  portEXIT_CRITICAL(&alertLock);
+  return String(copy);
+}
+// Highest 10-s mean since TANK_FALL_AFTER_MS of the current wait (reset with it), and the elapsed time of the last
+// sample checked.
+static float fallMax = NAN;
+static uint32_t fallChecked = 0;
+static void resetWait(unsigned long now) {
+  wait->reset(now);
+  fallMax = NAN;
+  fallChecked = 0;
+}
 
 bool expansionTankActive() { return stage != TANK_IDLE; }
 
@@ -223,7 +261,10 @@ bool startExpansionTank(float volume, char *reason, size_t reasonSize) {
   routineValve(false); // de-energized: the tank vents through R
   waitSlope = NAN;
   simulated = ControlData.pressure;
-  wait->reset(millis());
+  portENTER_CRITICAL(&alertLock);
+  alertText[0] = '\0';
+  portEXIT_CRITICAL(&alertLock);
+  resetWait(millis());
   clearWaitCheckpoints();
   stageMillis = millis();
   abortRequested = false;
@@ -233,12 +274,12 @@ bool startExpansionTank(float volume, char *reason, size_t reasonSize) {
   return true;
 }
 
-// P1: stable when at least the minimum wait (2 min) has passed and |slope of the last 2 min| is below the
-// limit (0.3 mbar/min); at the maximum the wait ends anyway (settled = false).
+// P1: stable when at least the minimum wait (2 min, 5 min on the first relief) has passed and |slope of the last 2 min|
+// is below the limit (0.3 mbar/min); at the maximum the wait ends anyway (settled = false).
 static bool waitDone(bool &settled) {
   const uint32_t last = wait->lastSampleElapsed();
   settled = false;
-  if (wait->count == 0 || last < tankWaitMinMs()) return false;
+  if (wait->count == 0 || last < tankWaitMinMs(reliefCount == 0)) return false;
   const float slope = wait->slopePerMinute(TANK_SLOPE_WINDOW_MS);
   settled = isfinite(slope) && fabsf(slope) < TANK_STABLE_SLOPE_BAR_PER_MIN;
   // Bench boards: the short wait cannot meet the 120-s slope criterion; the simulated
@@ -247,50 +288,100 @@ static bool waitDone(bool &settled) {
   return settled || last >= tankWaitMaxMs();
 }
 
-// P(t) = P_inf - A exp(-t / tau) fitted to the checkpoints (least squares for P_inf and A at each tau of a grid,
-// the best tau kept). False when a checkpoint is missing or the fit is not a recovery (A <= 0, or a tail above the limit).
-static bool fitOpenAsymptote(TankRelief &k) {
-  k.p2Fit = k.tail = k.tau = NAN;
-  for (uint8_t i = 0; i < TANK_CHECKPOINTS; ++i)
-    if (!isfinite(k.cpP[i])) return false;
-  const double ref = k.cpP[TANK_CHECKPOINTS - 1];
-  double bestSse = INFINITY, bestA = NAN, bestTau = NAN;
-  for (double tau = 20.0; tau <= 300.0; tau += 5.0) {
-    double sx = 0, sxx = 0, sy = 0, sxy = 0;
-    for (uint8_t i = 0; i < TANK_CHECKPOINTS; ++i) {
-      const double x = exp(-(double)TANK_CHECKPOINT_S[i] / tau), y = (k.cpP[i] - ref) * 1000.0; // mbar around the last checkpoint
-      sx += x; sxx += x * x; sy += y; sxy += x * y;
-    }
-    const double n = TANK_CHECKPOINTS, den = n * sxx - sx * sx;
-    if (!(den > 0.0)) continue;
-    const double c = (n * sxy - sx * sy) / den, a = (sy - c * sx) / n; // y = a + c x, c = -A
-    if (!(c < 0.0)) continue;
-    double sse = 0;
-    for (uint8_t i = 0; i < TANK_CHECKPOINTS; ++i) {
-      const double r = (k.cpP[i] - ref) * 1000.0 - (a + c * exp(-(double)TANK_CHECKPOINT_S[i] / tau));
-      sse += r * r;
-    }
-    if (sse < bestSse) { bestSse = sse; bestA = a; bestTau = tau; }
+// Solves the 3x3 system m x = v (Cramer); false when singular.
+static bool solve3(const double m[3][3], const double v[3], double x[3]) {
+  auto det = [](const double a[3][3]) {
+    return a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+           a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+  };
+  const double d = det(m);
+  if (!(fabs(d) > 1e-12)) return false;
+  for (uint8_t c = 0; c < 3; ++c) {
+    double t[3][3];
+    for (uint8_t i = 0; i < 3; ++i)
+      for (uint8_t j = 0; j < 3; ++j) t[i][j] = j == c ? v[i] : m[i][j];
+    x[c] = det(t) / d;
   }
-  if (!isfinite(bestSse)) return false;
-  const float tail = float(bestA / 1000.0); // asymptote minus the last checkpoint
-  if (!(tail >= 0.0f && tail <= TANK_OPEN_MAX_TAIL_BAR)) return false;
-  k.tail = tail;
-  k.tau = (float)bestTau;
-  k.p2Fit = (float)ref + tail;
   return true;
 }
 
-// P2: fixed wait (bench boards keep the short slope wait of the simulation). Stable: the tail left at the last checkpoint is small
-// (or, without a fit, the pressure moved little between the last two checkpoints) and the pressure did not fall.
+// P(t) = P_inf - A exp(-t / tau) + b t fitted to the checkpoints (least squares for P_inf, A and b at each tau of a grid
+// of 20-150 s, the best tau kept). Only the checkpoints more than TANK_FIT_AFTER_MIN_S after the lowest pressure enter:
+// before it the pressure is still falling (FMT2 13/11: minimum at 29-34 s, the 30-s checkpoint below the 60-s one, and
+// with it no relief was stable). False when a checkpoint is missing, fewer than 4 are left, or the fit is not a recovery
+// (A <= 0, or the exponential left at the last checkpoint above the limit): a falling or erratic curve.
+static constexpr float TANK_FIT_AFTER_MIN_S = 15.0f;
+static bool fitOpenAsymptote(TankRelief &k) {
+  k.p2Fit = k.tail = k.tau = k.slope = k.rms = NAN;
+  for (uint8_t i = 0; i < TANK_CHECKPOINTS; ++i)
+    if (!isfinite(k.cpP[i])) return false;
+  uint8_t first = 0;
+  while (first < TANK_CHECKPOINTS && isfinite(k.tMin) && TANK_CHECKPOINT_S[first] <= k.tMin + TANK_FIT_AFTER_MIN_S) ++first;
+  const uint8_t used = TANK_CHECKPOINTS - first;
+  if (used < 4) return false;
+  const double ref = k.cpP[TANK_CHECKPOINTS - 1];
+  const double tLast = (double)TANK_CHECKPOINT_S[TANK_CHECKPOINTS - 1];
+  double bestSse = INFINITY, best[3] = {NAN, NAN, NAN}, bestTau = NAN;
+  for (double tau = 20.0; tau <= TANK_FIT_TAU_MAX_S; tau += 5.0) {
+    double m[3][3] = {}, v[3] = {}, x[3];
+    for (uint8_t i = first; i < TANK_CHECKPOINTS; ++i) {
+      // mbar around the last checkpoint; basis 1, exp(-t/tau), t in minutes
+      const double f[3] = {1.0, exp(-(double)TANK_CHECKPOINT_S[i] / tau), TANK_CHECKPOINT_S[i] / 60.0};
+      const double y = (k.cpP[i] - ref) * 1000.0;
+      for (uint8_t r = 0; r < 3; ++r) {
+        v[r] += f[r] * y;
+        for (uint8_t c = 0; c < 3; ++c) m[r][c] += f[r] * f[c];
+      }
+    }
+    if (!solve3(m, v, x) || !(x[1] < 0.0)) continue; // x[1] = -A
+    double sse = 0;
+    for (uint8_t i = first; i < TANK_CHECKPOINTS; ++i) {
+      const double r = (k.cpP[i] - ref) * 1000.0 -
+                       (x[0] + x[1] * exp(-(double)TANK_CHECKPOINT_S[i] / tau) + x[2] * TANK_CHECKPOINT_S[i] / 60.0);
+      sse += r * r;
+    }
+    if (sse < bestSse) {
+      bestSse = sse;
+      bestTau = tau;
+      for (uint8_t c = 0; c < 3; ++c) best[c] = x[c];
+    }
+  }
+  if (!isfinite(bestSse)) return false;
+  const float tail = float(-best[1] * exp(-tLast / bestTau) / 1000.0); // the exponential left at the last checkpoint
+  if (!(tail <= TANK_OPEN_MAX_TAIL_BAR)) return false;
+  k.tail = tail;
+  k.tau = (float)bestTau;
+  k.slope = float(best[2] / 1000.0);
+  k.rms = float(sqrt(bestSse / (used - 3)) / 1000.0);
+  k.p2Fit = float(ref + (best[0] + best[2] * tLast / 60.0) / 1000.0);
+  return true;
+}
+
+// P2: fixed wait (bench boards keep the short slope wait of the simulation). Stable: the fit exists, with a small
+// exponential left, a slow trend and small residuals. Only a gross gas loss raises the alert (gasLossDetected).
 static bool openWaitDone(TankRelief &k, bool &settled) {
   if (debugging) return waitDone(settled);
   settled = false;
   if (wait->count == 0 || wait->lastSampleElapsed() < TANK_OPEN_WAIT_MS) return false;
-  const bool haveCheckpoints = isfinite(k.cpP[TANK_CHECKPOINTS - 2]) && isfinite(k.cpP[TANK_CHECKPOINTS - 1]);
-  const float change = haveCheckpoints ? k.cpP[TANK_CHECKPOINTS - 1] - k.cpP[TANK_CHECKPOINTS - 2] : NAN;
-  if (fitOpenAsymptote(k)) settled = k.tail <= TANK_OPEN_TAIL_BAR && change > -TANK_OPEN_DRIFT_BAR;
-  else settled = haveCheckpoints && fabsf(change) < TANK_OPEN_DRIFT_BAR;
+  if (fitOpenAsymptote(k))
+    settled = k.tail <= TANK_OPEN_TAIL_BAR && fabsf(k.slope) <= TANK_OPEN_SLOPE_BAR_PER_MIN && k.rms <= TANK_OPEN_RMS_BAR;
+  return true;
+}
+
+// A fall of TANK_FALL_BAR below the highest 10-s mean since TANK_FALL_AFTER_MS of the current wait: gas lost. Checked
+// once per new sample; true (and the text) when the run must stop.
+static bool gasLossDetected(char *text, size_t size) {
+  const uint32_t e = wait->lastSampleElapsed();
+  if (debugging || e < TANK_FALL_AFTER_MS + TANK_AVERAGE_MS || e == fallChecked) return false;
+  fallChecked = e;
+  const float m = wait->mean(TANK_AVERAGE_MS);
+  if (!isfinite(m)) return false;
+  if (!isfinite(fallMax) || m > fallMax) fallMax = m;
+  if (fallMax - m < TANK_FALL_BAR) return false;
+  snprintf(text, size, "Relief %u: pressure fell %.0f mbar %s (%.3f to %.3f bar, %lu s): gas loss%s. Run stopped.",
+           reliefCount + 1, (fallMax - m) * 1000.0f,
+           stage == TANK_OPEN ? "with the valve open" : "with the fermenter closed", fallMax, m, (unsigned long)(e / 1000UL),
+           stage == TANK_OPEN ? " on the tank side (tank, fittings, port R or valve)" : " in the fermenter");
   return true;
 }
 
@@ -363,6 +454,27 @@ void processExpansionTank() {
         k.cpTe[i] = environmentKelvin();
       }
   }
+  char lossText[200];
+  if (gasLossDetected(lossText, sizeof(lossText))) {
+    if (stage == TANK_OPEN) { // the relief goes to the table and the CSV (its checkpoints so far), not stable
+      k.p2 = wait->mean(TANK_AVERAGE_MS);
+      k.fermenterK2 = ControlData.temperature + 273.15f;
+      k.tankK2 = environmentKelvin();
+      k.patm2 = Patm;
+      k.settled2 = false;
+      k.waitP2 = wait->lastSampleElapsed() / 1000.0f;
+      k.ventSeconds = NAN;
+      computeRelief(k);
+      portENTER_CRITICAL(&reliefLock);
+      ++reliefCount;
+      reliefShown = reliefCount;
+      portEXIT_CRITICAL(&reliefLock);
+    }
+    Serial.printf("[EXPTANK] %s\n", lossText);
+    setAlert(lossText);
+    finish("Aborted (gas loss)");
+    return;
+  }
   bool settled = false;
   if (stage == TANK_WAIT_P1 && waitDone(settled)) {
     k = {};
@@ -378,7 +490,7 @@ void processExpansionTank() {
     const float driftCelsius = pressureCompensationCelsius();
     k.calDriftMbar = pressureCompensationConfigured() && isfinite(driftCelsius)
         ? FMTData.pressureDriftSlope * (driftCelsius - FMTData.pressure0Celsius) : 0.0f;
-    k.p2Fit = k.tail = k.tau = NAN;
+    k.p2Fit = k.tail = k.tau = k.slope = k.rms = NAN;
     k.epoch = NTPEpoch();
     k.p1 = wait->mean(TANK_AVERAGE_MS);
     k.fermenterK1 = ControlData.temperature + 273.15f;
@@ -387,7 +499,7 @@ void processExpansionTank() {
     k.settled1 = settled;
     k.waitP1 = wait->lastSampleElapsed() / 1000.0f;
     routineValve(true); // fermenter -> tank
-    wait->reset(now);
+    resetWait(now);
     stageMillis = now;
     stage = TANK_OPEN;
     showProgress(true);
@@ -420,7 +532,7 @@ void processExpansionTank() {
     const double tau = VentModel::tauRef(FMTData.ventCurve, k.p2, Patm) * expansionTankVolume / VentModel::V_REF;
     ventWaitMs = (unsigned long)fmin((double)TANK_VENT_MAX_MS, fmax((double)tankVentMinMs(), 6000.0 * tau));
     if (debugging) ventWaitMs = tankVentMinMs();
-    wait->reset(now);
+    resetWait(now);
     clearWaitCheckpoints();
     stageMillis = now;
     stage = TANK_VENTING;
@@ -557,8 +669,9 @@ void handleExpansionTankCSV(AsyncWebServerRequest *request) {
   // P1 wait checkpoints: pressure and fermenter temperature at 60, 120, 180 and 300 s after the valve closed
   for (uint8_t c = 0; c < TANK_P1_CHECKPOINTS; ++c) csv += ";P1_" + String(TANK_P1_CHECKPOINT_S[c]) + "s_bar";
   for (uint8_t c = 0; c < TANK_P1_CHECKPOINTS; ++c) csv += ";Tferm_P1_" + String(TANK_P1_CHECKPOINT_S[c]) + "s_C";
-  // weight: share of (P1 - P2)^2 among the stable reliefs (0 = not in the mean); drift_mbar: calDriftMbar
-  csv += ";p0_mA;pB_mA;pB_bar;weight;drift_mbar;build\n";
+  // weight: share of (P1 - P2)^2 among the stable reliefs (0 = not in the mean); drift_mbar: calDriftMbar;
+  // P2_slope / P2_rms: linear trend and rms residual of the fit of the P2 checkpoints
+  csv += ";p0_mA;pB_mA;pB_bar;weight;drift_mbar;P2_slope_mbar_min;P2_rms_mbar;build\n";
   auto add = [&csv](float v, int d) {
     if (isfinite(v)) {
       String t(v, (unsigned int)d);
@@ -590,6 +703,7 @@ void handleExpansionTankCSV(AsyncWebServerRequest *request) {
     add(k.cal0Current, 4); add(k.calBCurrent, 4); add(k.calBBar, 4);
     add(reliefStable(k) && weightSum > 0.0 ? float(((double)k.p1 - k.p2) * ((double)k.p1 - k.p2) / weightSum) : 0.0f, 4);
     add(k.calDriftMbar, 2);
+    add(k.slope * 1000.0f, 2); add(k.rms * 1000.0f, 2);
     csv += BUILD_ID;
     csv += '\n';
   }

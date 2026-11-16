@@ -40,6 +40,9 @@
 #include "NucleationRecord.h"
 #include "AtmosphericPressure.h"
 
+String pageTitle(const char *name) { return String(name) + " - " + String(FMTData.PovotoNum); }
+void updateAppName() { snprintf(ESP_AppName, sizeof(ESP_AppName), "Povoto - %u", (unsigned)FMTData.PovotoNum); }
+
 // ========== MAIN MENU ==========
 
 // A save during this request failed (storageFailureCount() moved past saveMark): the values
@@ -65,7 +68,7 @@ void handleMainMenu(AsyncWebServerRequest *request) {
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
   html += "<meta name='viewport' content='width=device-width, initial-scale=1'>";
-  html += "<title>Povoto " + String(FMTData.PovotoNum) + "</title>";
+  html += "<title>" + pageTitle("Povoto") + "</title>";
   html += "<style>";
   html += "body { font-family: Arial, sans-serif; margin: 0; padding: 20px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; }";
   html += ".container { max-width: 600px; margin: 0 auto; background: white; padding: 30px; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }";
@@ -186,6 +189,7 @@ void handleGraphsMeta(AsyncWebServerRequest *request) {
   else
     snprintf(text, sizeof(text), "{\"og\":null");
   json += text;
+  json += ",\"povoto\":" + String(FMTData.PovotoNum); // browser tab title
   json += ",\"readings\":[";
   bool first = true;
   for (uint8_t i = 0; i < SGReadingsRecord.count; ++i) {
@@ -496,7 +500,9 @@ void handleDebugParamsPage(AsyncWebServerRequest *request) {
   strcpy(html, "<!DOCTYPE html><html><head>"
                 "<meta charset='UTF-8'>"
                 "<meta name='viewport' content='width=device-width, initial-scale=1.0'>"
-                "<title>Debug Params</title>"
+                "<title>");
+  strcat(html, pageTitle("Debug Params").c_str());
+  strcat(html, "</title>"
                 "<style>"
                 "body { font-family: Arial, sans-serif; margin: 20px; background-color: #f0f0f0; color: #333; }"
                 "h1 { color: #333; }"
@@ -838,7 +844,9 @@ void handleFMTDataPage(AsyncWebServerRequest *request) {
   strcpy(html, "<!DOCTYPE html><html><head>"
                 "<meta charset='UTF-8'>"
                 "<meta name='viewport' content='width=device-width, initial-scale=1.0'>"
-                "<title>Fermenter settings</title>"
+                "<title>");
+  strcat(html, pageTitle("Fermenter settings").c_str());
+  strcat(html, "</title>"
                 "<style>"
                 "body { font-family: Arial, sans-serif; margin: 20px; background-color: #f0f0f0; color: #333; }"
                 "h1 { color: #333; }"
@@ -1070,6 +1078,7 @@ void handleFMTDataUpdate(AsyncWebServerRequest *request) {
   memcpy(FMTData.coolingCycle, cooling, sizeof(cooling));
   if (request->hasParam("PovotoNum", true)) {
     FMTData.PovotoNum = povotoNumber;
+    updateAppName();
   }
   if (request->hasParam("PovotoNum", true)) {
     FMTData.debugMode = request->hasParam("debugMode", true);
@@ -1903,7 +1912,7 @@ void handleCalibrationDataPage(AsyncWebServerRequest *request) {
   // Sections in order, with a dividing line; the editable fields of all of them
   // belong to the empty form 'calForm', saved by the Save button at the end.
   String page = "<!DOCTYPE html><html><head><meta charset='UTF-8'>"
-    "<meta name='viewport' content='width=device-width, initial-scale=1'><title>Calibration</title><style>"
+    "<meta name='viewport' content='width=device-width, initial-scale=1'><title>" + pageTitle("Calibration") + "</title><style>"
     "body { font-family: Arial, sans-serif; margin: 20px; background: #f0f0f0; }"
     ".container { max-width: 600px; margin: 0 auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }"
     "h1 { color: #333; text-align: center; }"
@@ -1944,6 +1953,11 @@ void handleCalibrationDataPage(AsyncWebServerRequest *request) {
   for (uint8_t i = 0; i < tabCount; ++i)
     page += String("<a href='/calibration?tab=") + tabIds[i] + "'" + (i == tab ? " class='active'" : "") + ">" + tabNames[i] + "</a>";
   page += "</div>";
+  // Gas loss in the volume determination: on every tab until the next run starts.
+  const String volumeAlert = expansionTankAlertText();
+  if (volumeAlert.length())
+    page += "<p style='background:#fdd;padding:8px;border-radius:6px'><b>Volume determination:</b> " + volumeAlert +
+      " Check it and run the Leak test before repeating.</p>";
   bool running = false, editable = true;
   if (tab == 0) {
     page += pressureSensorSectionHtml(pageCurrentReading, usingAverageCurrent);
@@ -2139,7 +2153,7 @@ void handleBatchDataPage(AsyncWebServerRequest *request) {
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<meta name='viewport' content='width=device-width, initial-scale=1'>", remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, "<title>Batch Data</title>", remaining);
+  strncat(html, ("<title>" + pageTitle("Batch Data") + "</title>").c_str(), remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<style>", remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
@@ -2376,7 +2390,7 @@ void handleCountersDataPage(AsyncWebServerRequest *request) {
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<meta name='viewport' content='width=device-width, initial-scale=1'>", remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, "<title>Counters Data</title>", remaining);
+  strncat(html, ("<title>" + pageTitle("Counters Data") + "</title>").c_str(), remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<style>", remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
@@ -3083,7 +3097,7 @@ void handleSetPointDataPage(AsyncWebServerRequest *request) {
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<meta name='viewport' content='width=device-width, initial-scale=1'>", remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
-  strncat(html, "<title>SetPoint Data</title>", remaining);
+  strncat(html, ("<title>" + pageTitle("SetPoint Data") + "</title>").c_str(), remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<style>", remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
@@ -3337,7 +3351,9 @@ void handleControlDataPage(AsyncWebServerRequest *request) {
   
   strcpy(html, "<!DOCTYPE html><html><head>"
                 "<meta charset='UTF-8'>"
-                "<title>Control</title>"
+                "<title>");
+  strcat(html, pageTitle("Control").c_str());
+  strcat(html, "</title>"
                 "<style>"
                 "body{font-family:Arial;margin:20px;background:#f0f0f0;}"
                 ".c{background:white;padding:20px;border-radius:8px;max-width:520px;margin:0 auto;}"
@@ -3493,7 +3509,7 @@ void handleControlReliefOnce(AsyncWebServerRequest *request) {
 void handleUserConfigPage(AsyncWebServerRequest *request) {
   String html = "<!DOCTYPE html><html><head><meta charset='UTF-8'>"
     "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-    "<title>User Configuration</title><style>"
+    "<title>" + pageTitle("User Configuration") + "</title><style>"
     "body{font-family:Arial,sans-serif;background:#f7f7ff;padding:20px;}"
     ".container{max-width:600px;margin:auto;background:white;padding:24px;border-radius:15px;}"
     "label{display:block;margin-top:20px;}input{box-sizing:border-box;width:100%;padding:10px;}"

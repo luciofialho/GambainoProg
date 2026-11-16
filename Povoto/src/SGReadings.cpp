@@ -348,7 +348,7 @@ void handleSGPage(AsyncWebServerRequest *request) {
   html += "<!DOCTYPE html><html><head><meta charset='UTF-8'>"
           "<meta name='viewport' content='width=device-width, initial-scale=1'>";
   if (busy) html += "<meta http-equiv='refresh' content='2'>";
-  html += "<title>SG reading</title>";
+  html += "<title>" + pageTitle("SG reading") + "</title>";
   html += PAGE_STYLE;
   html += "</head><body><div class='container'><h1>SG reading</h1>";
   if (busy) html += "<div class='msg'>Processing...</div>";

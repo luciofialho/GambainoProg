@@ -287,6 +287,7 @@ void setup() {
   });
   //esp_register_shutdown_handler(writeCountersDataToNIV);
 
+  updateAppName();
   povotoWiFiInit();
   loadPeers();
   registerOwnPeer(PEERTYPE_POVOTO, FMTData.PovotoNum);

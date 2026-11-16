@@ -260,7 +260,7 @@ void handleTasksPage(AsyncWebServerRequest *request) {
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
   html += "<meta name='viewport' content='width=device-width, initial-scale=1'>";
-  html += "<title>Tasks</title>";
+  html += "<title>" + pageTitle("Tasks") + "</title>";
   html += "<style>";
   html += "body { font-family: Arial, sans-serif; margin: 0; padding: 20px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; }";
   html += ".container { max-width: 600px; margin: 0 auto; background: white; padding: 30px; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }";
@@ -323,7 +323,7 @@ void handleTaskStart(AsyncWebServerRequest *request) {
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
   html += "<meta name='viewport' content='width=device-width, initial-scale=1'>";
-  html += "<title>Task: "; html += taskName(type); html += "</title>";
+  html += "<title>Task: "; html += taskName(type); html += " - " + String(FMTData.PovotoNum) + "</title>";
   html += "<style>";
   html += "body { font-family: Arial, sans-serif; margin: 0; padding: 20px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; }";
   html += ".container { max-width: 600px; margin: 0 auto; background: white; padding: 30px; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); text-align: center; }";
@@ -352,7 +352,7 @@ void handleTaskActive(AsyncWebServerRequest *request) {
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";
   html += "<meta name='viewport' content='width=device-width, initial-scale=1'>";
-  html += "<title>Task: "; html += taskName(type); html += "</title>";
+  html += "<title>Task: "; html += taskName(type); html += " - " + String(FMTData.PovotoNum) + "</title>";
   html += "<style>";
   html += "body { font-family: Arial, sans-serif; margin: 0; padding: 20px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; }";
   html += ".container { max-width: 600px; margin: 0 auto; background: white; padding: 30px; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); text-align: center; }";

@@ -33,6 +33,8 @@ void abortExpansionTank();
 bool expansionTankActive();
 void processExpansionTank(); // pressureControl(), main loop
 String expansionTankStatusText();
+// Gross gas loss that stopped the last run (empty if none); cleared at the next start.
+String expansionTankAlertText();
 ExpansionTankResult getExpansionTankResult();
 // Saves the mean as the FMT volume and appends a calibration event.
 bool saveExpansionTankAsFmtVolume(char *reason, size_t reasonSize);

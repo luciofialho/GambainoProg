@@ -34,5 +34,9 @@ extern float environmentTemp;
 extern byte DisplayMode;
 extern bool  soundAlarm;
 extern volatile uint8_t buzzerBeepRequest; // number of short beeps to play (loop() consumes it)
+// Browser tab title of every page: "<name> - <Povoto number>" (PovotoPages.cpp).
+String pageTitle(const char *name);
+// ESP_AppName = "Povoto - <number>" (title of the library pages, e.g. Connection settings): at boot and when the number changes.
+void updateAppName();
 
 

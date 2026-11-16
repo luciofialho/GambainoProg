@@ -422,6 +422,7 @@
       const response = await fetch('status.json', { cache: 'no-store' });
       if (!response.ok) throw new Error(response.statusText);
       status = await response.json();
+      if (status.povotoNum !== undefined && status.povotoNum !== '') document.title = 'Povoto Dashboard - ' + status.povotoNum;
       applyPageTexts();
       online = true;
     } catch (error) {

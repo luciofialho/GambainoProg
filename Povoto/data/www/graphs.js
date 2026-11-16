@@ -424,6 +424,7 @@
       return response.json();
     })
     .then(meta => {
+      if (Number.isInteger(meta.povoto)) document.title = 'Povoto Charts - ' + meta.povoto;
       applyCloudMeta(meta);
       originalGravity = typeof meta.og === 'number' && Number.isFinite(meta.og) && meta.og > 0
         ? meta.og : null;

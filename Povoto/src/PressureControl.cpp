@@ -3330,7 +3330,7 @@ String getVentStatusHtml() {
   String html;
   html.reserve(4096);
   html = "<!DOCTYPE html><html><head><meta charset='UTF-8'><meta http-equiv='refresh' content='10'>"
-         "<title>Vent status</title><style>body{font-family:Arial,sans-serif;margin:16px}</style></head><body>"
+         "<title>" + pageTitle("Vent status") + "</title><style>body{font-family:Arial,sans-serif;margin:16px}</style></head><body>"
          "<h2>Vent status</h2><p><a href='/calibration'>Calibration</a> | <a href='/getstatus'>Status</a></p>";
   html += "<h3>Parameters</h3><p>Target drop " + num(FMTData.ventTargetDropPercent, 2) + "%, minimum opening " +
           num(VENT_MIN_SECONDS, 2) + " s, safety drop " + num(VENT_SAFETY_DROP_FACTOR * FMTData.ventTargetDropPercent, 1) +
