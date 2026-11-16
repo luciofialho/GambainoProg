@@ -1,6 +1,6 @@
 if (URLArduino==null) {
   console.log("Development mode");
-  var URLArduino = "http://192.168.29.178/";
+  var URLArduino = "http://192.168.13.27/";
 }
 else
   console.log("Operational mode");
