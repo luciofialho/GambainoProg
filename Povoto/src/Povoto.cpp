@@ -241,8 +241,6 @@ static void handlePovotoEspNow(char type, const char *payload) {
   }
   else if (type == TRANSFERENDPACKET) {
     SetPointData.mode = MODE_FERMENTING;
-    BatchData.startPressure = ControlData.pressure;
-    BatchData.startTemperature = ControlData.temperature;
     writeSetPointDataToNIV();
     resetChillHeatCycle();
     resetCountersForNewBatch();

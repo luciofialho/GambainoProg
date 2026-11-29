@@ -875,6 +875,12 @@ void povotoDataInit() {
 }
 
 void resetCountersForNewBatch() {
+  // Start pressure/temperature of the batch: taken here, so the page and TRANSFEREND both record them.
+  // An invalid reading leaves 0 (the value can be fixed on the batch page).
+  BatchData.startPressure = isfinite(ControlData.pressure) ? ControlData.pressure : 0.0f;
+  BatchData.startTemperature = (isfinite(ControlData.temperature) && ControlData.temperature != NOTaTEMP)
+                               ? ControlData.temperature : 0.0f;
+  writeBatchDataToNIV();
   invalidateTemperatureLearning();
   graphHistoryResetForNewBatch();
   //zera totalbubblecount 

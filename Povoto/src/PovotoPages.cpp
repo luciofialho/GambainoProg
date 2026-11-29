@@ -2235,7 +2235,7 @@ void handleBatchDataPage(AsyncWebServerRequest *request) {
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<div class='form-group'>"
                "<label for='startPressure'>Start Pressure (bar):</label>", remaining);
-  sprintf(buffer, "<input type='number' id='startPressure' name='startPressure' value='%.1f' step='0.1' min='0' placeholder='0.0'>", BatchData.startPressure);
+  sprintf(buffer, "<input type='number' id='startPressure' name='startPressure' value='%.4f' step='0.0001' min='0' placeholder='0.0000'>", BatchData.startPressure);
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, buffer, remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
@@ -2244,7 +2244,7 @@ void handleBatchDataPage(AsyncWebServerRequest *request) {
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "<div class='form-group'>"
                "<label for='startTemperature'>Start Temperature (&deg;C):</label>", remaining);
-  sprintf(buffer, "<input type='number' id='startTemperature' name='startTemperature' value='%.1f' step='0.1' placeholder='0.0'>", BatchData.startTemperature);
+  sprintf(buffer, "<input type='number' id='startTemperature' name='startTemperature' value='%.2f' step='0.01' placeholder='0.00'>", BatchData.startTemperature);
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, buffer, remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
