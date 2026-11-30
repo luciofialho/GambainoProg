@@ -4,6 +4,7 @@
 #include <arduino.h>
 #include <ESPAsyncWebServer.h>
 #include "VentModel.h"
+#include "IOTK_DallasMgr.h"
 
 // Fermenter operating modes
 #define MODE_OFF                 0
@@ -125,7 +126,10 @@ inline bool isValidFlowLevelFactor(float factor) { return isfinite(factor) && fa
 inline bool isValidPressureCelsius(float celsius) { return isfinite(celsius) && celsius >= -10.0f && celsius <= 50.0f; }
 // Thermal drift of the zero, mbar/C (the sensor of FMT1 drifts about -7.5).
 inline bool isValidPressureDriftSlope(float slope) { return isfinite(slope) && fabsf(slope) <= 50.0f; }
-inline bool isValidThermometerOffset(float offset) { return isfinite(offset) && fabsf(offset) <= 6.0f; }
+// Same limit as IOTK_DallasMgr, which keeps the offset (a backup of any accepted offset restores).
+inline bool isValidThermometerOffset(float offset) {
+  return isfinite(offset) && fabsf(offset) <= DALLAS_MGR_MAX_OFFSET_C;
+}
 // Rows 20, 10 and 0 C, each time from 0.01 to 1440 min. The on time cannot
 // increase as the temperature drops (it is recalculated during a run); the
 // rest time has no order.

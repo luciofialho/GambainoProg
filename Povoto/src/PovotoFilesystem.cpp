@@ -56,7 +56,22 @@ bool povotoFilesystemBegin() {
 // under a temporary name and renamed, so a power loss leaves the old record or the new one.
 static const char RECORD_DIRECTORY[] = "/store";
 
+static SemaphoreHandle_t recordMutex() {
+  static StaticSemaphore_t storage;
+  static SemaphoreHandle_t mutex = xSemaphoreCreateRecursiveMutexStatic(&storage);
+  return mutex;
+}
+
+DataRecordLock::DataRecordLock() {
+  xSemaphoreTakeRecursive(recordMutex(), portMAX_DELAY);
+}
+
+DataRecordLock::~DataRecordLock() {
+  xSemaphoreGiveRecursive(recordMutex());
+}
+
 bool readDataRecord(const char *name, void *data, size_t size) {
+  DataRecordLock lock;
   if (!povotoFilesystemBegin()) return false;
   char path[40];
   snprintf(path, sizeof(path), "%s/%s", RECORD_DIRECTORY, name);
@@ -70,6 +85,7 @@ bool readDataRecord(const char *name, void *data, size_t size) {
 }
 
 bool writeDataRecord(const char *name, const void *data, size_t size) {
+  DataRecordLock lock;
   if (!povotoFilesystemBegin()) return false;
   char path[40], temporary[44];
   snprintf(path, sizeof(path), "%s/%s", RECORD_DIRECTORY, name);
@@ -88,6 +104,7 @@ bool writeDataRecord(const char *name, const void *data, size_t size) {
 }
 
 void removeDataRecord(const char *name) {
+  DataRecordLock lock;
   if (!povotoFilesystemBegin()) return;
   char path[40];
   snprintf(path, sizeof(path), "%s/%s", RECORD_DIRECTORY, name);

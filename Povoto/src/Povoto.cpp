@@ -264,18 +264,29 @@ static void handlePovotoEspNow(char type, const char *payload) {
 
 // 2026-11: the fermenter thermometer offset moved from FMTData ("fermOffset") to IOTK_DallasMgr,
 // by ROM (page /dallas). Moved once: the old field is zeroed after the copy and no longer used.
+// With no fermenter sensor assigned, or when that sensor already has an offset in the manager,
+// the old value is discarded (accepted loss) and the event says so.
 static void migrateFermenterOffset() {
   const float old = FMTData.fermenterThermometerOffset;
   if (old == 0.0f) return;
   const uint8_t *rom = FMTData.dallasAddress[DALLAS_ROLE_FERMENTER];
-  if (!dallasAddressEmpty(rom) && dallasMgrOffset(rom) == 0.0f && !dallasMgrSetOffset(rom, old)) {
+  const bool assigned = !dallasAddressEmpty(rom);
+  const float existing = assigned ? dallasMgrOffset(rom) : 0.0f;
+  char outcome[80];
+  if (!assigned) {
+    strlcpy(outcome, "discarded: no fermenter sensor assigned", sizeof(outcome));
+  } else if (existing != 0.0f) {
+    snprintf(outcome, sizeof(outcome), "discarded: the sensor already has %+.2f C in the Dallas manager", existing);
+  } else if (!dallasMgrSetOffset(rom, old)) {
     Serial.printf("[DALLAS] fermenter offset %+.2f C not migrated (NVS)\n", old);
     return; // tried again at the next boot
+  } else {
+    strlcpy(outcome, "moved to the Dallas manager", sizeof(outcome));
   }
+  char text[120];
+  snprintf(text, sizeof(text), "fermenter offset %+.2f C %s", old, outcome);
   FMTData.fermenterThermometerOffset = 0.0f;
   writeFMTDataToNIV();
-  char text[80];
-  snprintf(text, sizeof(text), "fermenter offset %+.2f C moved to the Dallas manager", old);
   calibrationEventAppend("dallas-trim", text);
   Serial.printf("[DALLAS] %s\n", text);
 }

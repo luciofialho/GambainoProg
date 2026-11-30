@@ -474,6 +474,7 @@ static const char DAILY_HS_RECORD[] = "dailyhs.bin";
 static bool writeDailyHeadspaceRecord(const DailyHeadspace_t &dailyHs) {
   static DailyHeadspace_t written;
   static bool writtenValid = false;
+  DataRecordLock lock; // web task and loop: the cache must match the file
   if (writtenValid && memcmp(&written, &dailyHs, sizeof(written)) == 0) return true;
   if (!writeDataRecord(DAILY_HS_RECORD, &dailyHs, sizeof(dailyHs))) {
     Serial.println("Daily headspace: save to the record file failed");

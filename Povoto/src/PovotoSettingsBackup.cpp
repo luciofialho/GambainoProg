@@ -312,8 +312,11 @@ bool loadPovotoSettingsBackup(const String &settings) {
   UserConfigurationData = loadedUser;
   updatePatmFromFMTAltitude();
   applyDallasRoles();
-  const bool offsetSaved = dallasAddressEmpty(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]) ||
-                           dallasMgrSetOffset(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], restoredOffset);
+  // A failure here is a save failure (the file was valid): reported as one, like the writes below.
+  const bool offsetSaved = noteStorageWrite(
+      dallasAddressEmpty(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]) ||
+          dallasMgrSetOffset(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], restoredOffset),
+      "thermometer offset");
   if (fermenterOffsetChanged) invalidateTemperatureLearning();
   return writeFMTDataToNIV() && writeUserConfigurationDataToNIV() && offsetSaved;
 }

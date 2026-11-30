@@ -106,15 +106,16 @@ String validateAutoSetpointRule(const AutoSetpointRule_t &rule, bool enforceSetP
 // The given rules with the trigger times in RAM.
 static bool writeRules(const AutoSetpointRule_t *rules) {
   static RulesRecord_t record; // 1 KB: not on the stack
-  static SemaphoreHandle_t recordLock = xSemaphoreCreateMutex();
-  xSemaphoreTake(recordLock, portMAX_DELAY);
-  memset(&record, 0, sizeof(record));
-  memcpy(record.rules, rules, sizeof(record.rules));
-  portENTER_CRITICAL(&autoSetpointLock);
-  for (int i = 0; i < AUTO_SETPOINT_RULE_COUNT; i++) record.triggeredAt[i] = autoSetpointStatus.triggeredAt[i];
-  portEXIT_CRITICAL(&autoSetpointLock);
-  const bool saved = writeDataRecord(RULES_RECORD, &record, sizeof(record));
-  xSemaphoreGive(recordLock);
+  bool saved;
+  {
+    DataRecordLock lock; // the static record is shared by the web task and the loop
+    memset(&record, 0, sizeof(record));
+    memcpy(record.rules, rules, sizeof(record.rules));
+    portENTER_CRITICAL(&autoSetpointLock);
+    for (int i = 0; i < AUTO_SETPOINT_RULE_COUNT; i++) record.triggeredAt[i] = autoSetpointStatus.triggeredAt[i];
+    portEXIT_CRITICAL(&autoSetpointLock);
+    saved = writeDataRecord(RULES_RECORD, &record, sizeof(record));
+  }
   if (!saved) Serial.println("Rules: save to the record file failed");
   return noteStorageWrite(saved, "rules");
 }
