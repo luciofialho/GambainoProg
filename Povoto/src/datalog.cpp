@@ -18,6 +18,7 @@
 
 #define BREWFATHER_SEND_INTERVAL_MS 600000UL  // 10 minutos
 #define BREWFATHER_RETRY_INTERVAL_MS 30000UL  // 15 segundos entre tentativas
+#define BREWFATHER_PAYLOAD_MAX_BYTES 384      // terminator included, as the SideKick slot
 
 static bool isValidTemp(float value) {
   return isfinite(value) && value != NOTaTEMP && value != 85;
@@ -173,12 +174,17 @@ void maybeSendBrewfatherLog() {
     return;
   }
 
-  char payload[512];
+  lastAttemptTime = now;  // Registra tentativa antes de enviar
+
+  // The SideKick keeps Brewfather payloads of up to 383 bytes and drops longer
+  // ones (BREWFATHER_PAYLOAD_MAX in SideKick/src/Sidekick-log.cpp); the longest
+  // built here is ~290 (31-character batch name, all escaped).
+  char payload[BREWFATHER_PAYLOAD_MAX_BYTES];
   if (!buildBrewfatherPayload(payload, sizeof(payload))) {
+    Serial.printf("[BREWFATHER] Payload longer than %u bytes: not sent\n",
+                  (unsigned)(BREWFATHER_PAYLOAD_MAX_BYTES - 1));
     return;
   }
-
-  lastAttemptTime = now;  // Registra tentativa antes de enviar
 
   esp_err_t err = sendEspNow(peerSideKick.mac, 0, false, (uint8_t)BREWFATHERLOGPACKET, payload);
   if (err != ESP_OK) {
