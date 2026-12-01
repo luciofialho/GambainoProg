@@ -10,6 +10,7 @@
 #include "Sidekick-cloud.h"
 #include "Sidekick-ambient.h"
 #include "Sidekick-health.h"
+#include "Sidekick-heapwatch.h"
 #include "HealthProtocol.h"
 #include "IOTK_DallasMgr.h"
 #include "IOTK.h"
@@ -223,11 +224,17 @@ void logSendTask(void *pvParameters) {
   const TickType_t xDelay = pdMS_TO_TICKS(15000); // 15 segundos
   
   for(;;) {
+    // Each send tagged: the status shows which one reaches the heap low point.
+    heapWatchPhase(PHASE_MAIL);
     healthSendMail();
+    heapWatchPhase(PHASE_GOOGLE);
     sendLogToGoogleSheets();
+    heapWatchPhase(PHASE_BREWFATHER);
     sendLogToBrewfather();
+    heapWatchPhase(PHASE_CLOUD);
     sendCloudLog();
-    
+    heapWatchPhase(PHASE_IDLE);
+
     // 15 s, or less when woken: an answer of a Povoto to a cloud request goes
     // out at once (cashCloudLogRecord).
     ulTaskNotifyTake(pdTRUE, xDelay);
@@ -271,6 +278,9 @@ static bool setDebugModeSetting(const char *value) {
   if (WiFi.status() == WL_CONNECTED) peerAutoDetect();  // the peers answer the ones in the same mode
   return true;
 }
+
+// Longest status page built so far (sizing data for MAXSTATUSLEN).
+static size_t longestStatus = 0;
 
 char *getSideKickStatus(char *st) {
   // Same text as the BrewCore status (the SideKick mode is configured, see the Connection settings).
@@ -317,6 +327,7 @@ char *getSideKickStatus(char *st) {
 
   healthStatus(st, MAXSTATUSLEN);
   appendCloudLogStatus(st, MAXSTATUSLEN);
+  appendHeapWatchStatus(st, MAXSTATUSLEN);
   appendAmbientSensorsStatus(st, MAXSTATUSLEN);
   if (logSendTaskHandle) {
     // Least free stack ever of the task that runs the three TLS clients.
@@ -324,6 +335,19 @@ char *getSideKickStatus(char *st) {
     snprintf(stackLine, sizeof(stackLine), "LogSend stack free (minimum): %u bytes<br>",
              (unsigned)uxTaskGetStackHighWaterMark(logSendTaskHandle));
     strlcat(st, stackLine, MAXSTATUSLEN);
+  }
+  {
+    // Sizing data: the web server (async_tcp) builds this page in a
+    // MAXSTATUSLEN buffer on its stack; loopTask runs loop().
+    const TaskHandle_t web = xTaskGetHandle("async_tcp");
+    const TaskHandle_t loopTask = xTaskGetHandle("loopTask");
+    char sizeLine[160];
+    snprintf(sizeLine, sizeof(sizeLine),
+             "Stack free (minimum): async_tcp %u, loopTask %u bytes; longest status %u of %u<br>",
+             web ? (unsigned)uxTaskGetStackHighWaterMark(web) : 0u,
+             loopTask ? (unsigned)uxTaskGetStackHighWaterMark(loopTask) : 0u, (unsigned)longestStatus,
+             (unsigned)MAXSTATUSLEN);
+    strlcat(st, sizeLine, MAXSTATUSLEN);
   }
   iotkWifiStatus(st, MAXSTATUSLEN);
   char gsURL[SHEETS_URL_MAXLEN + 1];
@@ -337,6 +361,8 @@ char *getSideKickStatus(char *st) {
   appendCloudSiteStatus(st, MAXSTATUSLEN);
   getPeerStatus(st, MAXSTATUSLEN);
 
+  const size_t length = strlen(st);
+  if (length > longestStatus) longestStatus = length;
   return st;
 }
 
@@ -344,6 +370,7 @@ char *getSideKickStatus(char *st) {
 void setup() {
   strcpy(ESP_AppName, "Gambaino - SideKick");  
   Serial.begin(115200);
+  heapWatchBegin();
   delay(500);
 
   // Initialize all storage before web callbacks, LogSend or ESP-NOW can run.
@@ -393,7 +420,9 @@ void setup() {
   BaseType_t taskCreated = logQueuesReady ? xTaskCreatePinnedToCore(
     logSendTask,           // Função da task
     "LogSend",             // Nome da task (para debug)
-    16384,                 // Stack size in bytes (SMTP and HTTPS run sequentially)
+    12288,                 // Stack size in bytes (SMTP and HTTPS run sequentially). Was 16384,
+                           // with at most ~7 KB used (status "LogSend stack free"); the 4 KB
+                           // went back to the byte heap that the TLS handshakes need.
     NULL,                  // Parâmetros (não usado)
     1,                     // Prioridade (1 = baixa)
     &logSendTaskHandle,    // Handle da task

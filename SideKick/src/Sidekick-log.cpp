@@ -18,18 +18,34 @@ constexpr char GOOGLE_LOG_PRODUCTION_FIELD[] = "\"folderName\":\"" GOOGLE_LOG_FO
 constexpr char GOOGLE_LOG_DEBUG_FIELD[] = "\"folderName\":\"" GOOGLE_LOG_FOLDER_DEBUG_MARKER;
 
 namespace {
-// 2 KB each, taken from the heap that TLS needs (~50 KB per connection):
-// with 20 slots the Google and cloud handshakes ran out of memory.
-constexpr size_t LOGCACHESIZE = 8;
-constexpr size_t BREWFATHER_QUEUE_SIZE = 4;
+// 2 KB each, taken from the byte heap that TLS needs (~60 KB free in all):
+// with 20 slots the Google and cloud handshakes ran out of memory, and with 8
+// (2026-11-30, bench with a Povoto in Fermenting) the cloud handshake still
+// came within ~4 KB of it. With Google down, 4 slots hold ~20 min of logs of
+// one Povoto before records are dropped (the cloud has its own spool).
+constexpr size_t LOGCACHESIZE = 4;
 struct LogRecord {
   char payload[MAXPACKETSIZE + 1];
 };
-// The Povoto builds the Brewfather JSON in 512 bytes (datalog.cpp): 2 KB
-// records here only took ~7.5 KB from the heap that TLS needs.
-constexpr size_t BREWFATHER_PAYLOAD_MAX = 511;
-struct BrewfatherRecord {
+
+// Brewfather stamps a stream point on arrival, so only the latest payload of
+// each device is worth sending: an older one sent later shows the wrong time.
+// One slot per device ("name" in the payload, e.g. Fmt3); with every slot
+// pending, a new device takes the slot received longest ago. One payload goes
+// out per LogSend pass (15 s), so 5 slots serve 10 Povotos sending every
+// 10 min. The Povoto builds the JSON in 512 bytes (datalog.cpp) but it is at
+// most ~290 (31-character batch name, all escaped); a longer one is dropped.
+// 5 slots take less of the heap that TLS needs than the old queue of 4 x 512
+// bytes plus the 512-byte retry copy.
+constexpr size_t BREWFATHER_SLOTS = 5;
+constexpr size_t BREWFATHER_PAYLOAD_MAX = 383;
+constexpr size_t BREWFATHER_NAME_MAX = 15;
+struct BrewfatherSlot {
+  char name[BREWFATHER_NAME_MAX + 1];
   char payload[BREWFATHER_PAYLOAD_MAX + 1];
+  uint32_t version;     // new on every payload: a send frees only what it sent
+  unsigned long turnMs; // arrival or last failed attempt: the oldest goes next
+  bool pending;
 };
 
 // Ownership: free queue -> receiver -> ready queue -> LogSend batch -> free queue.
@@ -37,25 +53,27 @@ struct BrewfatherRecord {
 LogRecord googleRecords[LOGCACHESIZE];
 QueueHandle_t freeLogQueue = nullptr;
 QueueHandle_t readyLogQueue = nullptr;
-QueueHandle_t brewfatherQueue = nullptr; // Pending payloads in arrival order.
-StaticQueue_t freeLogQueueControl, readyLogQueueControl, brewfatherQueueControl;
+StaticQueue_t freeLogQueueControl, readyLogQueueControl;
 LogRecord *freeLogQueueStorage[LOGCACHESIZE];
 LogRecord *readyLogQueueStorage[LOGCACHESIZE];
-BrewfatherRecord brewfatherQueueStorage[BREWFATHER_QUEUE_SIZE];
+
+// Written by the receiver (loop) and the LogSend task, only under brewfatherMux;
+// the HTTP POST works on a copy.
+BrewfatherSlot brewfatherSlots[BREWFATHER_SLOTS];
+uint32_t brewfatherVersion = 0;
+portMUX_TYPE brewfatherMux = portMUX_INITIALIZER_UNLOCKED;
 
 // Accessed exclusively by the one LogSend task.
 LogRecord *googleBatch[LOGCACHESIZE];
 size_t googleBatchCount = 0;
-BrewfatherRecord brewfatherPayload;
-bool brewfatherRetryPending = false;
 
 // Diagnostic values read by the web task; these do not control ownership.
 std::atomic<unsigned long> retainedGoogleLogs{0};
-std::atomic<bool> brewfatherRetained{false};
 std::atomic<unsigned long> numCacheOverflow{0};
 std::atomic<unsigned long> numLogsAccepted{0};
 std::atomic<unsigned long> numBrewfatherReceived{0};
-std::atomic<unsigned long> numBrewfatherQueueOverflow{0};
+std::atomic<unsigned long> numBrewfatherTooLong{0};
+std::atomic<unsigned long> numBrewfatherReplaced{0};
 std::atomic<unsigned long> lastCashLogMs{0};
 std::atomic<unsigned long> lastCashBrewfatherLogMs{0};
 std::atomic<unsigned long> lastSendAttemptMs{0};
@@ -70,14 +88,12 @@ std::atomic<unsigned long> numBrewfatherSendConnected{0};
 
 bool initLogQueues() {
   // Called only in setup, before any receiver or LogSend task can use the queues.
-  if (freeLogQueue) return readyLogQueue && brewfatherQueue;
+  if (freeLogQueue) return readyLogQueue != nullptr;
   freeLogQueue = xQueueCreateStatic(LOGCACHESIZE, sizeof(LogRecord *),
       reinterpret_cast<uint8_t *>(freeLogQueueStorage), &freeLogQueueControl);
   readyLogQueue = xQueueCreateStatic(LOGCACHESIZE, sizeof(LogRecord *),
       reinterpret_cast<uint8_t *>(readyLogQueueStorage), &readyLogQueueControl);
-  brewfatherQueue = xQueueCreateStatic(BREWFATHER_QUEUE_SIZE, sizeof(BrewfatherRecord),
-      reinterpret_cast<uint8_t *>(brewfatherQueueStorage), &brewfatherQueueControl);
-  if (!freeLogQueue || !readyLogQueue || !brewfatherQueue) return false;
+  if (!freeLogQueue || !readyLogQueue) return false;
   for (size_t i = 0; i < LOGCACHESIZE; ++i) {
     LogRecord *record = &googleRecords[i];
     xQueueSend(freeLogQueue, &record, 0);
@@ -214,7 +230,7 @@ static bool startsWithIgnoreCase(const char *value, const char *prefix) {
   return true;
 }
 
-// Roots for script.google.com (GTS R1/R4) are in HttpsRootCAs.h.
+// Root for script.google.com (GTS R4, ECDSA chain) is in HttpsRootCAs.h.
 
 void cashLogRequest(const char *logEntry) {
   if (!logEntry || !freeLogQueue || !readyLogQueue) return;
@@ -259,21 +275,59 @@ void cashLogRequest(const char *logEntry) {
   ++numLogsAccepted;
 }
 
+// The "name" value of a Brewfather payload (the device); empty when absent.
+static void brewfatherDeviceName(const char *payload, char *name, size_t size) {
+  name[0] = '\0';
+  const char key[] = "\"name\":\"";
+  const char *start = strstr(payload, key);
+  if (!start) return;
+  start += sizeof(key) - 1;
+  const char *end = strchr(start, '"');
+  if (!end) return;
+  const size_t length = min((size_t)(end - start), size - 1);
+  memcpy(name, start, length);
+  name[length] = '\0';
+}
+
 void cashBrewfatherLogRequest(const char *logEntry) {
-  if (!logEntry || !brewfatherQueue) return;
+  if (!logEntry) return;
   const size_t length = strnlen(logEntry, BREWFATHER_PAYLOAD_MAX + 1);
-  if (length == 0 || length > BREWFATHER_PAYLOAD_MAX) {
-    ++numBrewfatherQueueOverflow;   // too long to keep: counted with the losses
-    return;
-  }
-  BrewfatherRecord record = {};
-  memcpy(record.payload, logEntry, length + 1);
+  if (length == 0) return;
   lastCashBrewfatherLogMs = millis();
   ++numBrewfatherReceived;
-  // Never wait in the receive path or overwrite an already queued payload.
-  if (xQueueSend(brewfatherQueue, &record, 0) != pdTRUE) {
-    ++numBrewfatherQueueOverflow;
+  if (length > BREWFATHER_PAYLOAD_MAX) {
+    ++numBrewfatherTooLong;
+    return;
   }
+  char name[BREWFATHER_NAME_MAX + 1];
+  brewfatherDeviceName(logEntry, name, sizeof(name));
+
+  bool replaced = false;
+  portENTER_CRITICAL(&brewfatherMux);
+  // The same device's slot, else a free one, else the one waiting longest.
+  BrewfatherSlot *slot = nullptr;
+  for (BrewfatherSlot &s : brewfatherSlots) {
+    if (s.pending && !strcmp(s.name, name)) { slot = &s; break; }
+  }
+  for (size_t i = 0; !slot && i < BREWFATHER_SLOTS; ++i) {
+    if (!brewfatherSlots[i].pending) slot = &brewfatherSlots[i];
+  }
+  if (!slot) {
+    const unsigned long now = millis();
+    slot = &brewfatherSlots[0];
+    for (BrewfatherSlot &s : brewfatherSlots) {
+      if (now - s.turnMs > now - slot->turnMs) slot = &s;
+    }
+    replaced = true;
+  }
+  // A device sending again keeps its turn; a new one goes to the end.
+  if (!slot->pending || strcmp(slot->name, name)) slot->turnMs = millis();
+  strlcpy(slot->name, name, sizeof(slot->name));
+  memcpy(slot->payload, logEntry, length + 1);
+  slot->version = ++brewfatherVersion;
+  slot->pending = true;
+  portEXIT_CRITICAL(&brewfatherMux);
+  if (replaced) ++numBrewfatherReplaced;
 }
 
 static bool writeGoogleString(WiFiClientSecure &client, const char *text) {
@@ -386,16 +440,23 @@ void sendLogToGoogleSheets() {
 void sendLogToBrewfather() {
   char brewfatherStreamURL[BREWFATHER_URL_MAXLEN + 1];
   getBrewfatherStreamURL(brewfatherStreamURL, sizeof(brewfatherStreamURL));
-  if (!brewfatherStreamURL[0] || !brewfatherQueue || WiFi.status() != WL_CONNECTED) return;
-  // LogSend alone owns the retry payload. Keep it until a successful POST,
-  // then take the next queued payload on the following send attempt.
-  if (!brewfatherRetryPending &&
-      xQueueReceive(brewfatherQueue, &brewfatherPayload, 0) == pdTRUE) {
-    brewfatherRetryPending = true;
+  if (!brewfatherStreamURL[0] || WiFi.status() != WL_CONNECTED) return;
+  // The pending slot waiting longest, copied: the receiver may replace it
+  // during the POST, and then the newer payload stays pending.
+  char payload[BREWFATHER_PAYLOAD_MAX + 1];
+  BrewfatherSlot *slot = nullptr;
+  uint32_t version = 0;
+  portENTER_CRITICAL(&brewfatherMux);
+  const unsigned long now = millis();
+  for (BrewfatherSlot &s : brewfatherSlots) {
+    if (s.pending && (!slot || now - s.turnMs > now - slot->turnMs)) slot = &s;
   }
-  if (!brewfatherRetryPending) return;
-  brewfatherRetained = true;
-  const char *payload = brewfatherPayload.payload;
+  if (slot) {
+    memcpy(payload, slot->payload, sizeof(payload));
+    version = slot->version;
+  }
+  portEXIT_CRITICAL(&brewfatherMux);
+  if (!slot) return;
 
   HTTPClient http;
   WiFiClient plainClient;
@@ -431,8 +492,13 @@ void sendLogToBrewfather() {
     Serial.println("[BREWFATHER] http.begin failed");
   }
 
-  brewfatherRetryPending = !sent;
-  brewfatherRetained = brewfatherRetryPending;
+  // Sent: free the slot. Failed: retry after the other devices had a turn.
+  portENTER_CRITICAL(&brewfatherMux);
+  if (slot->pending && slot->version == version) {
+    if (sent) slot->pending = false;
+    else slot->turnMs = millis();
+  }
+  portEXIT_CRITICAL(&brewfatherMux);
 }
 
 static void appendAgoStr(char *buf, size_t sz, const char *label, unsigned long ts) {
@@ -459,13 +525,15 @@ char * getLogStatus(char * st) {
   snprintf(buf, sizeof(buf), "Logs accepted: %lu <br>Log cache overflows: %lu <br>",
            numLogsAccepted.load(), numCacheOverflow.load());
   strncat(st, buf, 200);
-  snprintf(buf, sizeof(buf), "Brewfather received: %lu <br>Brewfather queue: %u / %u <br>",
-           numBrewfatherReceived.load(),
-           brewfatherQueue ? (unsigned)uxQueueMessagesWaiting(brewfatherQueue) : 0,
-           (unsigned)BREWFATHER_QUEUE_SIZE);
+  unsigned brewfatherPending = 0;
+  portENTER_CRITICAL(&brewfatherMux);
+  for (const BrewfatherSlot &s : brewfatherSlots) brewfatherPending += s.pending ? 1 : 0;
+  portEXIT_CRITICAL(&brewfatherMux);
+  snprintf(buf, sizeof(buf), "Brewfather received: %lu <br>Brewfather pending: %u / %u <br>",
+           numBrewfatherReceived.load(), brewfatherPending, (unsigned)BREWFATHER_SLOTS);
   strncat(st, buf, 200);
-  snprintf(buf, sizeof(buf), "Brewfather retained for send/retry: %s <br>Brewfather queue overflows: %lu <br>",
-           brewfatherRetained.load() ? "YES" : "NO", numBrewfatherQueueOverflow.load());
+  snprintf(buf, sizeof(buf), "Brewfather dropped: %lu too long, %lu replaced by another device <br>",
+           numBrewfatherTooLong.load(), numBrewfatherReplaced.load());
   strncat(st, buf, 200);
 
   appendAgoStr(buf, sizeof(buf), "Last log received:", lastCashLogMs.load());

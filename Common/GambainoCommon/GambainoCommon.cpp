@@ -560,8 +560,13 @@ static inline uint16_t crc16_ccitt_false(const uint8_t *data, uint16_t len) {
   return crc;
 }
 
-// Buffer estático para evitar stack overflow
-static char sendBuffer[MAXPACKETSIZE + 1];
+// Buffer estático para evitar stack overflow. SERIAL2_SEND_MAX: the longest
+// packet this device sends; a project that only sends short commands (the
+// SideKick, -DSERIAL2_SEND_MAX=256) saves the rest of the 2 KB of RAM.
+#ifndef SERIAL2_SEND_MAX
+#define SERIAL2_SEND_MAX MAXPACKETSIZE
+#endif
+static char sendBuffer[SERIAL2_SEND_MAX + 1];
 // Mutex para proteger contra chamadas concorrentes
 static SemaphoreHandle_t serial2Mutex = NULL;
 // Counter para detectar chamadas muito frequentes

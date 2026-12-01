@@ -10,10 +10,18 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <sys/stat.h>
+#include <stdarg.h>
+#include <mbedtls/x509.h>
+#include <mbedtls/x509_crt.h>
+#include <mbedtls/md.h>
+#include <mbedtls/pk.h>
+#include <ssl_client.h>
+#include <new>
 #include "Sidekick-cloud.h"
 #include "GambainoCommon.h"
 #include "IOTK_WifiConfig.h"
 #include "HttpsRootCAs.h"
+#include <esp_heap_caps.h>
 
 extern TaskHandle_t logSendTaskHandle; // Sidekick.cpp: woken to post an answer at once
 
@@ -26,6 +34,7 @@ constexpr char NVS_NAMESPACE[] = "sk_cloud";
 // All production SideKicks post to this single public ingest route. The token
 // remains per SideKick/site and is the only cloud setting stored in NVS.
 constexpr char CLOUD_INGEST_URL[] = "https://public.brewtal.one/api/ingest";
+constexpr char CLOUD_HOST[] = "public.brewtal.one";
 // ~1,300 records: more than a day of 4 Povotos every 5 min.
 constexpr size_t SPOOL_MAX_BYTES = 600UL * 1024UL;
 constexpr size_t RECORD_MAX_BYTES = 1024;
@@ -42,16 +51,19 @@ bool spoolReady = false;
 
 // Phase 2: with nothing to send, the SideKick still posts every POLL_MS, and
 // the cloud answers each post with the pending requests of this site (one
-// TLS connection per minute at most). LogSend queues them; loop() sends them
-// to the Povotos (the ESP-NOW sends stay in one task).
+// TLS connection per minute at most). LogSend hands them to loop(), which
+// sends them to the Povotos (the ESP-NOW sends stay in one task).
 constexpr unsigned long POLL_MS = 60000;
+// One request at a time, in a single buffer owned by whoever the flag says
+// (false: LogSend may write it; true: loop() reads and sends it, then clears
+// the flag). LogSend waits for the buffer instead of queueing: the cloud marks
+// requests as sent when it answers, so a request dropped here is lost. Before
+// 2026-11-30 a 3-slot queue plus two working copies took 5.5 KB of the byte
+// heap that the TLS handshakes need.
 constexpr size_t COMMAND_MAX_BYTES = 1100;
-struct CloudCommand {
-  char json[COMMAND_MAX_BYTES];
-};
-CloudCommand commandStorage[3];
-StaticQueue_t commandQueueControl;
-QueueHandle_t commandQueue = nullptr;
+constexpr unsigned long COMMAND_HANDOFF_WAIT_MS = 3000;
+char commandJson[COMMAND_MAX_BYTES];
+std::atomic<bool> commandPending{false};
 std::atomic<unsigned long> commandsReceived{0};
 std::atomic<unsigned long> commandsForwarded{0};
 std::atomic<unsigned long> commandsUndeliverable{0};
@@ -60,7 +72,9 @@ std::atomic<unsigned long> commandsUndeliverable{0};
 // posted with the history while newer than the last one the cloud accepted.
 // A reboot loses it, but the Povoto sends a new one every slot.
 constexpr size_t STATE_MAX_BYTES = 400;
-constexpr int STATE_SLOTS = 10;
+// One per Povoto of the site (4 at most): each slot is static RAM taken from
+// the byte heap that the TLS handshakes need.
+constexpr int STATE_SLOTS = 4;
 struct CloudState {
   uint8_t num;            // PovotoNum, 0 = free slot
   uint32_t version;       // bumped on every state received
@@ -112,6 +126,14 @@ std::atomic<int> lastFailTlsError{0};
 std::atomic<unsigned> lastFailLargestBlock{0};
 std::atomic<unsigned long> lastPostOkMs{0};
 std::atomic<unsigned long> lastPostAttemptMs{0};
+
+// Certificate diagnosis, after a post refused with "certificate verification
+// failed" (at most every CERT_DIAG_RETRY_MS): what the server sent and why the
+// firmware roots do not accept it. Written by LogSend, read by the web task.
+constexpr unsigned long CERT_DIAG_RETRY_MS = 10UL * 60UL * 1000UL;
+std::atomic<unsigned long> lastCertDiagMs{0};
+char certDiag[480] = "";
+portMUX_TYPE certDiagMux = portMUX_INITIALIZER_UNLOCKED;
 std::atomic<size_t> pendingBytes{0};
 
 // stat() on the VFS path: unlike LittleFS.open()/exists(), a missing file is
@@ -251,8 +273,6 @@ void refreshCloudSite() {
 bool initCloudLog() {
   spoolMutex = xSemaphoreCreateMutex();
   if (!spoolMutex) return false;
-  commandQueue = xQueueCreateStatic(3, sizeof(CloudCommand), reinterpret_cast<uint8_t *>(commandStorage),
-                                    &commandQueueControl);
   loadConfig();
   // The partition holds only this spool; a blank or old SPIFFS image is formatted.
   if (!LittleFS.begin(true, LITTLEFS_MOUNT)) {
@@ -335,6 +355,153 @@ void cashCloudState(const char *state) {
   xSemaphoreGive(spoolMutex);
 }
 
+static void appendf(char *buf, size_t size, const char *format, ...) {
+  const size_t used = strlen(buf);
+  if (used + 1 >= size) return;
+  va_list args;
+  va_start(args, format);
+  vsnprintf(buf + used, size - used, format, args);
+  va_end(args);
+}
+
+// Parent of child: a firmware root with the child's issuer name, else the next
+// certificate the server sent.
+static const mbedtls_x509_crt *findChainParent(const mbedtls_x509_crt *child, const mbedtls_x509_crt *roots,
+                                               bool &isRoot) {
+  for (const mbedtls_x509_crt *root = roots; root && root->version; root = root->next) {
+    if (root->subject_raw.len == child->issuer_raw.len &&
+        memcmp(root->subject_raw.p, child->issuer_raw.p, child->issuer_raw.len) == 0) {
+      isRoot = true;
+      return root;
+    }
+  }
+  isRoot = false;
+  return child->next && child->next->version ? child->next : nullptr;
+}
+
+// mbedtls return code of the signature of child checked with the parent key
+// (0 = good; a failure here is what the verification reports as "not trusted").
+static int checkChainSignature(const mbedtls_x509_crt *child, const mbedtls_x509_crt *parent) {
+  const mbedtls_md_info_t *md = mbedtls_md_info_from_type(child->sig_md);
+  if (!md) return -1;
+  unsigned char hash[MBEDTLS_MD_MAX_SIZE];
+  const int ret = mbedtls_md(md, child->tbs.p, child->tbs.len, hash);
+  if (ret) return ret;
+  return mbedtls_pk_verify_ext(child->sig_pk, child->sig_opts, const_cast<mbedtls_pk_context *>(&parent->pk),
+                               child->sig_md, hash, mbedtls_md_get_size(md), child->sig.p, child->sig.len);
+}
+
+// LogSend task. Repeats the verified connection with its own ssl_client
+// context, so the verification flags and the chain the handshake saw can be
+// read before the context is freed (WiFiClientSecure frees it on failure).
+// Then verifies that chain again against the firmware roots, outside the
+// handshake: OK there and flags in the handshake point to the handshake
+// conditions (memory), not to the certificate.
+static void diagnoseCloudCertificate() {
+  // From the heap, only while the check runs (after the failed post).
+  char *text = (char *)calloc(1, sizeof(certDiag));
+  if (!text) return;
+  constexpr size_t TEXT_SIZE = sizeof(certDiag);
+  constexpr int MAX_CERTS = 4;
+  uint8_t *der[MAX_CERTS] = {};
+  size_t derLength[MAX_CERTS] = {};
+  int certs = 0;
+  const char *rootPem = httpsRootCAs;
+  appendf(text, TEXT_SIZE, "Certificate check (byte heap %u, largest block %u):<br>",
+          (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+          (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  IPAddress ip;
+  sslclient_context *probe = new (std::nothrow) sslclient_context;
+  if (!probe) appendf(text, TEXT_SIZE, "&nbsp;&nbsp;no memory for the check<br>");
+  else if (!WiFi.hostByName(CLOUD_HOST, ip)) appendf(text, TEXT_SIZE, "&nbsp;&nbsp;DNS failed<br>");
+  else {
+    ssl_init(probe);
+    probe->handshake_timeout = 10000; // ms
+    const int ret = start_ssl_client(probe, ip, 443, CLOUD_HOST, 10000, rootPem, false, nullptr, nullptr,
+                                     nullptr, nullptr, false, nullptr);
+    const uint32_t flags = mbedtls_ssl_get_verify_result(&probe->ssl_ctx);
+    appendf(text, TEXT_SIZE, "&nbsp;&nbsp;handshake %s (%d), ip %s, verify flags 0x%X", ret >= 0 ? "OK" : "failed",
+            ret, ip.toString().c_str(), (unsigned)flags);
+    if (flags && flags != 0xFFFFFFFFu) {
+      char info[200];
+      if (mbedtls_x509_crt_verify_info(info, sizeof(info), "", flags) < 0) info[0] = '\0';
+      for (char *c = info; *c; ++c) if (*c == '\n') *c = ';';
+      appendf(text, TEXT_SIZE, ": %s", info);
+    }
+    appendf(text, TEXT_SIZE, "<br>");
+    stop_ssl_socket(probe, rootPem, nullptr, nullptr);
+  }
+  delete probe;
+
+  // mbedtls frees the chain of a failed handshake: read it again without verification.
+  {
+    WiFiClientSecure insecure;
+    insecure.setInsecure();
+    insecure.setTimeout(10);          // seconds
+    insecure.setHandshakeTimeout(10); // seconds
+    if (!insecure.connect(CLOUD_HOST, 443)) {
+      appendf(text, TEXT_SIZE, "&nbsp;&nbsp;connection without verification failed: -0x%X<br>",
+              (unsigned)-insecure.lastError(nullptr, 0));
+    }
+    else {
+      for (const mbedtls_x509_crt *cert = insecure.getPeerCertificate(); cert && cert->version && certs < MAX_CERTS;
+           cert = cert->next) {
+        der[certs] = (uint8_t *)malloc(cert->raw.len);
+        if (!der[certs]) break;
+        memcpy(der[certs], cert->raw.p, cert->raw.len);
+        derLength[certs++] = cert->raw.len;
+      }
+    }
+    insecure.stop();
+  }
+
+  if (certs) {
+    // Parsed after the connections are closed: their TLS buffers are free again.
+    mbedtls_x509_crt chain, roots;
+    mbedtls_x509_crt_init(&chain);
+    mbedtls_x509_crt_init(&roots);
+    int ret = 0;
+    for (int i = 0; i < certs && ret == 0; ++i) ret = mbedtls_x509_crt_parse_der(&chain, der[i], derLength[i]);
+    const int rootsRet = mbedtls_x509_crt_parse(&roots, (const unsigned char *)rootPem, strlen(rootPem) + 1);
+    if (ret != 0) appendf(text, TEXT_SIZE, "&nbsp;&nbsp;chain parse error -0x%X<br>", (unsigned)-ret);
+    else if (rootsRet < 0) appendf(text, TEXT_SIZE, "&nbsp;&nbsp;roots parse error -0x%X<br>", (unsigned)-rootsRet);
+    else {
+      char leafIssuer[64];
+      if (mbedtls_x509_dn_gets(leafIssuer, sizeof(leafIssuer), &chain.issuer) < 0) strcpy(leafIssuer, "?");
+      appendf(text, TEXT_SIZE, "&nbsp;&nbsp;chain: %d certificates, leaf issuer %s<br>", certs, leafIssuer);
+      // Each signature of the chain (mbedtls code, 0 = good), then the whole
+      // verification, outside the handshake.
+      appendf(text, TEXT_SIZE, "&nbsp;&nbsp;outside the handshake (byte heap %u): signatures",
+              (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
+      for (const mbedtls_x509_crt *child = &chain; child && child->version;) {
+        bool parentIsRoot = false;
+        const mbedtls_x509_crt *parent = findChainParent(child, &roots, parentIsRoot);
+        if (!parent) {
+          appendf(text, TEXT_SIZE, " (no parent)");
+          break;
+        }
+        const int sig = checkChainSignature(child, parent);
+        appendf(text, TEXT_SIZE, " %s%X", sig ? "-0x" : "", (unsigned)(sig < 0 ? -sig : sig));
+        if (parentIsRoot) break;
+        child = parent;
+      }
+      uint32_t flags = 0;
+      ret = mbedtls_x509_crt_verify(&chain, &roots, nullptr, CLOUD_HOST, &flags, nullptr, nullptr);
+      appendf(text, TEXT_SIZE, "; verify %s0x%X flags 0x%X<br>", ret ? "-" : "", (unsigned)(ret < 0 ? -ret : ret),
+              (unsigned)flags);
+    }
+    mbedtls_x509_crt_free(&chain);
+    mbedtls_x509_crt_free(&roots);
+  }
+  for (int i = 0; i < certs; ++i) free(der[i]);
+
+  portENTER_CRITICAL(&certDiagMux);
+  memcpy(certDiag, text, sizeof(certDiag));
+  portEXIT_CRITICAL(&certDiagMux);
+  Serial.printf("[CLOUD] %s\n", text);
+  free(text);
+}
+
 void sendCloudLog() {
   if (!spoolReady || WiFi.status() != WL_CONNECTED) return;
   refreshCloudSite();
@@ -400,7 +567,7 @@ void sendCloudLog() {
   http.setTimeout(10000);
   http.addHeader("Content-Type", "application/x-ndjson");
   http.addHeader("Authorization", "Bearer " + token);
-  const unsigned largestBefore = ESP.getMaxAllocHeap();
+  const unsigned largestBefore = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
   const int code = http.POST(body);
   const int tlsError = client.lastError(nullptr, 0);
   // NDJSON answer: a summary line, then one line per request for a Povoto.
@@ -414,12 +581,21 @@ void sendCloudLog() {
     const String line = answer.substring(start, end);
     start = end + 1;
     if (line.indexOf("\"k\":\"cmd\"") < 0) continue;
-    // Static: 1.1 KB more on the LogSend stack, which TLS already fills.
-    static CloudCommand command;
-    if (line.length() >= sizeof(command.json) || !commandQueue) continue;
-    strlcpy(command.json, line.c_str(), sizeof(command.json));
     ++commandsReceived;
-    if (xQueueSend(commandQueue, &command, 0) != pdTRUE) ++commandsUndeliverable;
+    if (line.length() >= sizeof(commandJson)) {
+      ++commandsUndeliverable;
+      continue;
+    }
+    // loop() frees the buffer within milliseconds; the wait only matters if it stalls.
+    const unsigned long waitStart = millis();
+    while (commandPending.load(std::memory_order_acquire) && millis() - waitStart < COMMAND_HANDOFF_WAIT_MS)
+      vTaskDelay(pdMS_TO_TICKS(10));
+    if (commandPending.load(std::memory_order_acquire)) {
+      ++commandsUndeliverable;
+      continue;
+    }
+    strlcpy(commandJson, line.c_str(), sizeof(commandJson));
+    commandPending.store(true, std::memory_order_release);
   }
 
   // 2xx: stored (the cloud ignores records it already has and counts bad
@@ -435,7 +611,14 @@ void sendCloudLog() {
     lastFailTlsError = tlsError;
     lastFailLargestBlock = largestBefore;
     Serial.printf("[CLOUD] POST failed: %d (heap %u, largest block %u)\n", code,
-                  (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    const unsigned long lastDiag = lastCertDiagMs;
+    if (tlsError == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED &&
+        (!lastDiag || millis() - lastDiag >= CERT_DIAG_RETRY_MS)) {
+      lastCertDiagMs = millis() | 1UL;
+      diagnoseCloudCertificate();
+    }
     return;
   }
   if (code == 400) Serial.println("[CLOUD] Batch rejected (400); skipped");
@@ -477,14 +660,31 @@ void appendCloudLogStatus(char *st, size_t size) {
     snprintf(line, sizeof(line), "Debug mode: no cloud backlog (dropped %lu times)<br>", backlogsDropped.load());
     strncat(st, line, size - strlen(st) - 1);
   }
-  // TLS needs ~40 KB, partly contiguous: watch the largest block.
+  // ESP.getFreeHeap() counts the IRAM heap too (~38 KB, 32-bit access only),
+  // which mbedtls cannot use: the byte-addressable heap is what TLS has.
   snprintf(line, sizeof(line), "Heap free: %u, largest block: %u, minimum ever: %u<br>",
            (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), (unsigned)ESP.getMinFreeHeap());
+  strncat(st, line, size - strlen(st) - 1);
+  snprintf(line, sizeof(line), "Byte heap (TLS) free: %u, largest block: %u, minimum ever: %u<br>",
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
   strncat(st, line, size - strlen(st) - 1);
   if (postsFailed.load()) {
     snprintf(line, sizeof(line), "Last failed post: TLS error -0x%X, largest block before connect %u<br>",
              (unsigned)-lastFailTlsError.load(), lastFailLargestBlock.load());
     strncat(st, line, size - strlen(st) - 1);
+  }
+  const unsigned long lastDiag = lastCertDiagMs;
+  if (lastDiag) {
+    snprintf(line, sizeof(line), "Last certificate check: %lu s ago<br>", (millis() - lastDiag) / 1000UL);
+    strncat(st, line, size - strlen(st) - 1);
+    const size_t used = strlen(st);
+    if (used + 1 < size) {
+      portENTER_CRITICAL(&certDiagMux);
+      strlcpy(st + used, certDiag, size - used);
+      portEXIT_CRITICAL(&certDiagMux);
+    }
   }
   snprintf(line, sizeof(line), "Cloud requests: received %lu, forwarded %lu, not delivered %lu<br>",
            commandsReceived.load(), commandsForwarded.load(), commandsUndeliverable.load());
@@ -519,15 +719,16 @@ void appendCloudSiteStatus(char *st, size_t size) {
 
 // loop(): each request goes to its Povoto ("p", the first key after "k").
 void forwardCloudCommands() {
-  if (!commandQueue) return;
-  static CloudCommand command; // loop task only
-  if (xQueueReceive(commandQueue, &command, 0) != pdTRUE) return;
-  const char *numKey = strstr(command.json, "\"p\":");
+  if (!commandPending.load(std::memory_order_acquire)) return;
+  const char *numKey = strstr(commandJson, "\"p\":");
   const int num = numKey ? atoi(numKey + 4) : 0;
   const uint8_t *mac = num >= 1 && num <= MAXFMTS ? peerPovotos[num - 1].mac : nullptr;
   bool known = false;
   for (int i = 0; mac && i < 6; ++i) known = known || mac[i];
-  if (!known || sendEspNow(mac, 0, false, (uint8_t)CLOUDCMDPACKET, command.json) != ESP_OK) {
+  // sendEspNow copies each chunk into the ESP-NOW driver before returning.
+  const bool sent = known && sendEspNow(mac, 0, false, (uint8_t)CLOUDCMDPACKET, commandJson) == ESP_OK;
+  commandPending.store(false, std::memory_order_release);   // the buffer is LogSend's again
+  if (!sent) {
     ++commandsUndeliverable;
     Serial.printf("[CLOUD] request for Povoto %d not delivered\n", num);
     return;
