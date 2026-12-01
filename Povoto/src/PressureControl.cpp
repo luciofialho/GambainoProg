@@ -149,7 +149,7 @@ static void resetCO2Transition(bool startAtNextSample);
 // kept up to CO2_ESTIMATE_LEAVE_WIDTH. Batch 001 (01/12): slow ramp 0.50 ->
 // 0.55 bar at ~17 g/L/d gave 6-11%; the pressure build-up and the first reliefs
 // gave 60-250%. Display, graph and Cold log only: rules and Brewfather keep the
-// calculated rate. RAM only.
+// calculated rate. Saved with the CO2 buffers: a quick boot continues it.
 static constexpr float CO2_ESTIMATE_MIN_RATE = 2.0f;    // g/L/d, midpoint
 static constexpr float CO2_ESTIMATE_ENTER_WIDTH = 0.15f;
 static constexpr float CO2_ESTIMATE_LEAVE_WIDTH = 0.25f;
@@ -1217,6 +1217,13 @@ struct HenrySampleFile {
   float henryMols;
   float pressure;
 } __attribute__((packed));
+// CB03 only, after the Henry samples: the transition estimate, so that after a
+// quick boot (restored window) it does not wait CO2_ESTIMATE_ENTER_SAMPLES again.
+struct CO2EstimateFile {
+  uint16_t okCount;
+  float estimate;     // NAN = not shown
+  float gasDissolved; // g/L/d
+} __attribute__((packed));
 
 void saveCO2Buffers() {
   const unsigned long epoch = NTPEpoch();
@@ -1239,6 +1246,10 @@ void saveCO2Buffers() {
     const HenrySample &s = henryAt(i);
     const HenrySampleFile r = {(uint32_t)(now - s.millisStamp), s.henryMols, s.pressure};
     ok = f.write((const uint8_t *)&r, sizeof(r)) == sizeof(r);
+  }
+  if (ok) {
+    const CO2EstimateFile e = {co2EstimateOkCount, co2EstimateRate, co2GasDissolvedRate};
+    ok = f.write((const uint8_t *)&e, sizeof(e)) == sizeof(e);
   }
   f.close();
   if (!ok) {
@@ -1285,13 +1296,14 @@ static void restoreCO2Buffers() {
   const char *reject = nullptr;
   const bool headerRead = f.read((uint8_t *)&h, sizeof(h)) == sizeof(h);
   // CB02 (before the transition estimate): samples without dissolvedPerL.
-  const size_t sampleSize = headerRead && h.magic == CO2_BUFFER_MAGIC_V2
-      ? CO2_SAMPLE_FILE_V2_SIZE : sizeof(CO2SampleFile);
+  const bool v2 = headerRead && h.magic == CO2_BUFFER_MAGIC_V2;
+  const size_t sampleSize = v2 ? CO2_SAMPLE_FILE_V2_SIZE : sizeof(CO2SampleFile);
+  const size_t trailerSize = v2 ? 0 : sizeof(CO2EstimateFile);
   if (!headerRead) reject = "invalid file";
   else if (h.magic == 0) reject = "zeroed file";
   else if (h.magic != CO2_BUFFER_MAGIC && h.magic != CO2_BUFFER_MAGIC_V2) reject = "invalid file";
   else if (h.co2Count > CO2_EVOLUTION_HISTORY_SIZE || h.henryCount > HENRY_MEAN_SAMPLES ||
-           f.size() != sizeof(h) + h.co2Count * sampleSize + h.henryCount * sizeof(HenrySampleFile))
+           f.size() != sizeof(h) + h.co2Count * sampleSize + h.henryCount * sizeof(HenrySampleFile) + trailerSize)
     reject = "invalid file";
   else if (h.batchNumber != BatchData.batchNumber || CountersData.totalReliefCount < h.reliefCount)
     reject = "other batch";
@@ -1317,12 +1329,18 @@ static void restoreCO2Buffers() {
     ok = f.read((uint8_t *)&r, sizeof(r)) == sizeof(r);
     henryBuffer[i] = {now - (r.ageMs + gapMs), r.henryMols, r.pressure};
   }
+  CO2EstimateFile e = {0, NAN, NAN};
+  if (ok && trailerSize) ok = f.read((uint8_t *)&e, sizeof(e)) == sizeof(e);
   f.close();
   if (!ok) {
     resetBeerCO2Evolution();
     strcpy(co2BufferStatus, "not restored (read error)");
     return;
   }
+  // Same window: the estimate continues; the next sample re-evaluates it.
+  co2EstimateOkCount = e.okCount <= CO2_ESTIMATE_ENTER_SAMPLES ? e.okCount : CO2_ESTIMATE_ENTER_SAMPLES;
+  co2EstimateRate = isfinite(e.estimate) ? e.estimate : NAN;
+  co2GasDissolvedRate = isfinite(e.gasDissolved) ? e.gasDissolved : NAN;
   co2EvolutionStart = 0;
   co2EvolutionCount = h.co2Count;
   henryStart = 0;

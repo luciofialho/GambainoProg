@@ -51,7 +51,7 @@ A estimativa é **mostrada** quando valem todas estas condições (`updateCO2Tra
 3. ponto médio ≥ **2 g/L/d**;
 4. largura ≤ **15%** por **10 amostras seguidas** (~10 min) para entrar. Uma vez mostrada, ela continua enquanto a largura ficar ≤ **25%** e as condições 1–3 valerem.
 
-O estado fica só na RAM: depois de um reboot, são mais 10 min.
+O estado (contagem dos 10 min, valor mostrado e gás+dis) é gravado no fim do `/co2buffers.bin` (seção 4). Num boot rápido, com o buffer restaurado, a estimativa continua de onde estava e a amostra seguinte a reavalia. Sem buffer restaurado, a janela recomeça: ~30 min até ela ter 31 amostras, mais os 10 min.
 
 Calibrado no lote 001 (FMT 1, 29/11–01/12):
 
@@ -97,7 +97,7 @@ Janela em função do tempo desde o boot:
 
 ## 4. Depois de um reboot
 
-**Buffers restaurados** (`saveCO2Buffers()` / `restoreCO2Buffers()` em `PressureControl.cpp`): o buffer do gCO2 (71 amostras da fase gasosa) e as 30 amostras de Henry do dissolvido (docs/dissolved-co2.md) são gravados na partição de dados `persist` (`povotoDataFS()`; em placas não migradas, no LittleFS único) (`/co2buffers.bin`, ~1,9 KB, formato `CB03`; um arquivo `CB02`, sem o dissolvido, ainda é lido, e o dissolvido dessas amostras fica vazio; gravação atômica por arquivo temporário) a cada 10 min e no início de um OTA, com a hora NTP e a idade de cada amostra. No boot a amostragem espera o NTP (até 5 min) e o arquivo é restaurado se:
+**Buffers restaurados** (`saveCO2Buffers()` / `restoreCO2Buffers()` em `PressureControl.cpp`): o buffer do gCO2 (71 amostras da fase gasosa) e as 30 amostras de Henry do dissolvido (docs/dissolved-co2.md) são gravados na partição de dados `persist` (`povotoDataFS()`; em placas não migradas, no LittleFS único) (`/co2buffers.bin`, ~1,9 KB, formato `CB03`, com o estado da estimativa de transição no fim; um arquivo `CB02`, sem o dissolvido e sem esse estado, ainda é lido, e o dissolvido dessas amostras fica vazio; gravação atômica por arquivo temporário) a cada 10 min e no início de um OTA, com a hora NTP e a idade de cada amostra. No boot a amostragem espera o NTP (até 5 min) e o arquivo é restaurado se:
 - tiver no máximo **10 min** (`CO2_BUFFER_MAX_GAP_S`): OTA (~1 min), quedas rápidas de energia e travamentos ficam bem abaixo; um intervalo maior é uma queda de energia sem controle de temperatura e pressão, e a janela recomeça;
 - for do mesmo lote, com o contador de reliefs não menor que o gravado (contadores não zerados), e o modo for Fermenting (gravado e atual).
 
