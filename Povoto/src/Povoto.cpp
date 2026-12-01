@@ -15,6 +15,7 @@
 #include "PovotoData.h"
 #include "PovotoPages.h"
 #include "PovotoWifi.h"
+#include "PovotoMail.h"
 #include "IOTK_WifiConfig.h"
 
 #include "IOTK_NTP.h"
@@ -319,6 +320,7 @@ void setup() {
 
   updateAppName();
   povotoWiFiInit();
+  povotoMailInit();
   loadPeers();
   registerOwnPeer(PEERTYPE_POVOTO, FMTData.PovotoNum);
 

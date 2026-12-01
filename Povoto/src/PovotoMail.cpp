@@ -2,11 +2,59 @@
 #include <WiFi.h>
 #include <IOTK_ESPAsyncServer.h> // Before IOTK_SimpleMail.h: keeps its dependencies in the graph.
 #include <IOTK_SimpleMail.h>
+#include "IOTK_WifiConfig.h"
+#include "PovotoFilesystem.h"
 #include "PovotoMail.h"
 
-// SMTP (server, account, recipient) comes from IOTK_SimpleMail, as in
-// BrewCore. sendSimpleMail() blocks for seconds, so it runs in its own task;
-// a failure is only reported on Serial and never affects the control loop.
+// SMTP (server, account) comes from IOTK_SimpleMail, as in BrewCore. The
+// recipients are a field of the /wifi page, kept in a record file (a string this
+// long does not go to the NVS, docs/NVS-storage.md); blank uses the library default.
+// sendSimpleMail() blocks for seconds, so it runs in its own task; a failure is
+// only reported on Serial and never affects the control loop.
+
+static const char MAIL_RECIPIENTS_RECORD[] = "mailto.bin";
+struct MailRecipientsRecord {
+  char list[SIMPLEMAIL_RECIPIENTS_MAXLEN + 1];
+};
+
+static void getMailRecipientsSetting(char *buf, size_t size) { getSimpleMailRecipients(buf, size); }
+
+// Web task. The record is written first, so the list in use is always the saved one.
+static bool setMailRecipientsSetting(const char *value) {
+  String text(value);
+  text.trim();
+  if (!simpleMailRecipientsValid(text.c_str())) return false;
+  MailRecipientsRecord record = {};
+  getSimpleMailRecipients(record.list, sizeof(record.list));
+  if (text == record.list) return true;
+  memset(&record, 0, sizeof(record));
+  strlcpy(record.list, text.c_str(), sizeof(record.list));
+  bool saved;
+  if (record.list[0]) saved = writeDataRecord(MAIL_RECIPIENTS_RECORD, &record, sizeof(record));
+  else {
+    removeDataRecord(MAIL_RECIPIENTS_RECORD);
+    saved = true;
+  }
+  if (!saved) return false;
+  setSimpleMailRecipients(record.list);
+  Serial.printf("[MAIL] recipients: %s\n", record.list[0] ? record.list : "(default)");
+  return true;
+}
+
+void povotoMailInit() {
+  MailRecipientsRecord record = {};
+  if (readDataRecord(MAIL_RECIPIENTS_RECORD, &record, sizeof(record))) {
+    record.list[sizeof(record.list) - 1] = '\0';
+    if (!setSimpleMailRecipients(record.list)) Serial.println("[MAIL] saved recipients invalid; using the default");
+  }
+  iotkWifiAddSettingsField({"mailto", "Mail recipients (comma separated, blank: default)",
+                            SIMPLEMAIL_RECIPIENTS_MAXLEN, getMailRecipientsSetting, setMailRecipientsSetting});
+}
+
+void povotoMailFactoryReset() {
+  removeDataRecord(MAIL_RECIPIENTS_RECORD);
+  setSimpleMailRecipients("");
+}
 
 static constexpr size_t MAIL_SUBJECT_SIZE = 160;
 static constexpr size_t MAIL_BODY_SIZE = 1536;

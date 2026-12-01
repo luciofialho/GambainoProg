@@ -401,6 +401,7 @@ void setup() {
                             getGoogleLogDebugFolder, setGoogleLogDebugFolder});
   iotkWifiAddSettingsField({"bfurl", "Brewfather stream URL (blank disables)", BREWFATHER_URL_MAXLEN,
                             getBrewfatherStreamURL, setBrewfatherStreamURL});
+  registerMailSettings();
   loadPeers();
   registerOwnPeer(PEERTYPE_SIDEKICK);
 

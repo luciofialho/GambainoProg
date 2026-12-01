@@ -12,6 +12,7 @@
 #include "datalog.h"
 #include "GraphHistory.h"
 #include "Feedback.h"
+#include "PovotoMail.h"
 
 // Preferences writes a float or a double as a blob: 3 NVS entries for 4 or 8 bytes. This
 // one writes their bits as an integer (1 entry) under the same key and reads either form,
@@ -738,6 +739,7 @@ bool resetPovotoDataToFactoryDefaults() {
   eraseLegacyNvs("pvt_autosp", NULL);   // the rules live in a record file, rewritten below
   eraseLegacyNvs("pvt_wifi", NULL);     // legacy; not opened for writing, which would create it again
   saved = clearPovotoNamespace("iotk_wifi") && saved;  // IOTK_WifiConfig
+  povotoMailFactoryReset();             // mail recipients: a field of the same /wifi page
   eraseLegacyNvs("pvt_feedback", NULL); // the feedback store too
   saved = invalidateTemperatureLearning() && saved;
   feedbackFactoryReset();

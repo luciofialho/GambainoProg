@@ -5,6 +5,7 @@
 #include <Preferences.h>
 #include <IOTK_ESPAsyncServer.h>
 #include <IOTK_SimpleMail.h>
+#include "IOTK_WifiConfig.h"
 #include <freertos/semphr.h>
 #include "GambainoCommon.h"
 #include "HealthProtocol.h"
@@ -164,6 +165,43 @@ void healthSerial(const char *payload) {
   if (sscanf(payload, "HEALTHACK1,%lu,%lu%n", &boot, &seq, &end) == 2 &&
       end && !payload[end] && boot == challenge && seq == ledSeq) ledAck = seq;
 }
+// Mail recipients (IOTK_SimpleMail): blank uses the library default.
+static const char MAIL_NVS_NAMESPACE[] = "sidekick";
+static const char MAIL_RECIPIENTS_KEY[] = "mail_to";
+
+static void getMailRecipientsSetting(char *buf, size_t size) { getSimpleMailRecipients(buf, size); }
+
+// Web task. Saved first, so the list in use is always the stored one.
+static bool setMailRecipientsSetting(const char *value) {
+  String text(value);
+  text.trim();
+  if (!simpleMailRecipientsValid(text.c_str())) return false;
+  char current[SIMPLEMAIL_RECIPIENTS_MAXLEN + 1];
+  getSimpleMailRecipients(current, sizeof(current));
+  if (text == current) return true;
+  Preferences store;
+  const bool saved = store.begin(MAIL_NVS_NAMESPACE, false) &&
+      store.putString(MAIL_RECIPIENTS_KEY, text) == text.length();
+  store.end();
+  if (!saved) return false;
+  setSimpleMailRecipients(text.c_str());
+  Serial.printf("[MAIL] recipients: %s\n", text.length() ? text.c_str() : "(default)");
+  return true;
+}
+
+void registerMailSettings() {
+  Preferences store;
+  char list[SIMPLEMAIL_RECIPIENTS_MAXLEN + 1] = "";
+  // isKey first: getString() of a missing key logs an error
+  if (store.begin(MAIL_NVS_NAMESPACE, true)) {
+    if (store.isKey(MAIL_RECIPIENTS_KEY)) store.getString(MAIL_RECIPIENTS_KEY, list, sizeof(list));
+    store.end();
+  }
+  if (!setSimpleMailRecipients(list)) Serial.println("[MAIL] saved recipients invalid; using the default");
+  iotkWifiAddSettingsField({"mailto", "Mail recipients (comma separated, blank: default)",
+                            SIMPLEMAIL_RECIPIENTS_MAXLEN, getMailRecipientsSetting, setMailRecipientsSetting});
+}
+
 void healthSendMail() {
   if (!mutex) return;
   // NTPEpoch may perform network I/O: only LogSend calls it, never the receiver.

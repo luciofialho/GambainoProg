@@ -97,7 +97,8 @@ Até **8 regras**. Cada uma:
 
 ## 4. E-mail
 
-- Biblioteca `IOTK_SimpleMail` (mesma do BrewCore; servidor, conta e destinatário estão no `.cpp` da lib, em `A:\Nuvem\Arduino\Sketches\libraries\IOTK_SimpleMail`, fora do git).
+- Biblioteca `IOTK_SimpleMail` (mesma do BrewCore; servidor, conta e destinatário padrão estão no `.cpp` da lib, em `A:\Nuvem\Arduino\Sketches\libraries\IOTK_SimpleMail`, fora do git).
+- Destinatários (2026-12-01): campo "Mail recipients" da página `/wifi`, em cada aparelho (Povoto e SideKick, sem troca por ESP-NOW). Lista separada por vírgula ou ponto e vírgula, até 160 caracteres; em branco usa o padrão da lib. Um `RCPT TO` por endereço; basta um aceito. No Povoto fica no arquivo `/store/mailto.bin` (fora da NVS) e o reset de fábrica o apaga; no SideKick, na NVS (`sidekick`/`mail_to`).
 - Mudanças na lib: `sendSimpleMail()` retorna `bool` (true só com resposta 250 ao DATA); cabeçalhos sempre com `charset=UTF-8`; assunto não ASCII codificado em RFC 2047.
 - No Povoto (`PovotoMail.cpp`), `sendSimpleMail()` roda numa **task FreeRTOS própria** (core 0, prioridade 1, stack 16 KB), criada no primeiro envio. O `loop()` só enfileira (timeout 0; fila de 3; se cheia, descarta e registra no Serial).
 - Até 3 tentativas com 60 s de intervalo; antes de cada uma exige Wi-Fi conectado e ≥ 45 KB de heap contíguo. Resultado no Serial (`[MAIL] …`); falha não desfaz a aplicação.
