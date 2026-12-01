@@ -48,6 +48,10 @@ struct Events {
   uint32_t resetAt = 0, breakAt = 0;   // millis
 };
 
+// Largest drop after a cut accepted as chiller inertia (C). The plant has
+// 4-7 min of dead time between relay and thermometer: the field saw 0.37-0.69.
+constexpr float MaxDrop = 1.2f;
+
 // Only established estimates cross a reboot; no relay state or millis clocks.
 struct Learned {
   float drop = 0, rise = 0, center = 0;
@@ -62,7 +66,7 @@ inline bool hasLearning(const Learned &v) {
   return v.dropSamples || v.riseSamples || v.center != 0;
 }
 inline bool validLearning(const Learned &v) {
-  return isfinite(v.drop) && v.drop >= 0 && v.drop <= 0.6f &&
+  return isfinite(v.drop) && v.drop >= 0 && v.drop <= MaxDrop &&
       isfinite(v.rise) && v.rise >= 0 && v.rise <= 0.15f &&
       isfinite(v.center) && fabsf(v.center) <= 0.2f &&
       (v.recoveryMs == 0 || (v.recoveryMs >= 120000 && v.recoveryMs <= 3480000)) &&
@@ -213,7 +217,12 @@ class Controller {
       if (filtered < valley_) { valley_ = filtered; valleySince_ = now; valleyConfirm_ = 0; }
       if (filtered >= valley_ + 2 * Quantum - 0.001f) ++valleyConfirm_;
       else valleyConfirm_ = 0;
-      if (valleyConfirm_ >= 2) {
+      // Three medians in a row two steps above the valley and a rising trend
+      // (9 medians over 2 min). A 30 s two-step flicker gives at most two high
+      // medians and, at the end of the window, can tilt the trend up during a
+      // slow fall. No fixed delay after the cut: fermentation heat may turn
+      // early, cold ambient may never turn.
+      if (valleyConfirm_ >= 3 && trendKnown_ && velocity_ > 0) {
         learnDrop(offTemperature_ - valley_);
         recoveryMs_ = uint32_t(bound(float(now - offSince_), float(2 * Minute), float(58 * Minute)));
         coast_ = false;
@@ -236,6 +245,15 @@ class Controller {
     const float upper = onThreshold(legacyUpper, legacyLower) - 2 * Quantum;
     return fmaxf(legacyLower, fminf(upper,
         target_ + centerShift(legacyUpper, legacyLower) - Band + drop_));
+  }
+  // Cooling stop. The legacy cut stays on the reading; the adaptive one uses
+  // the 15 s median (the anchor of the learned drop): near the ceiling it is
+  // only two steps under the start, the amplitude of the DS18B20 flicker, and
+  // a reading would end a pulse in seconds while the dead time holds the
+  // thermometer still. Without a recent median, the reading.
+  bool cutReached(uint32_t now, float temperature, float legacyLower, float legacyUpper) const {
+    if (temperature <= legacyLower || !active()) return temperature <= legacyLower;
+    return anchor(now, temperature) <= offThreshold(legacyLower, legacyUpper);
   }
   void coolingStopped(uint32_t now, bool anticipated) {
     if ((!active() || !ready_) && !anticipated) return;
@@ -320,8 +338,14 @@ class Controller {
   }
   void learnDrop(float value) {
     // A large drift/intervention is not a valid cycle observation.
-    if (value < -Quantum || value > 0.6f) return;
-    drop_ += bound(0.5f * (fmaxf(0, value) - drop_), -0.1f, 0.1f);
+    if (value < -Quantum || value > MaxDrop) return;
+    value = fmaxf(0, value);
+    // First sample adopted, then the plain mean up to three samples (drop_ is
+    // already the mean of the previous ones: no accumulator), then a 0.5
+    // moving average with a limited step.
+    if (dropSamples_ < 3) drop_ += (value - drop_) / float(dropSamples_ + 1);
+    else drop_ += bound(0.5f * (value - drop_), -0.25f, 0.25f);
+    drop_ = bound(drop_, 0, MaxDrop);
     if (dropSamples_ < 65535) ++dropSamples_;
   }
   void interruptCoast(uint32_t now) {

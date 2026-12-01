@@ -120,8 +120,13 @@ void handleMainMenu(AsyncWebServerRequest *request) {
   if (co2RateInTransition()) {
     uint32_t stableAt = 0;
     const float stableRate = getCO2TransitionStableRate(&stableAt);
+    const float estimate = getCO2TransitionEstimate();
     String tip;
-    if (isfinite(stableRate)) {
+    if (isfinite(estimate)) {
+      tip = "Transition estimate: midpoint of " + co2RateHtml + " (net release) and " +
+            String(getCO2GasDissolvedRate(), 2) + " (with dissolved CO2)";
+      co2RateHtml = "~" + String(estimate, 2);
+    } else if (isfinite(stableRate)) {
       const time_t at = stableAt, today = NTPEpoch();
       struct tm atTm, todayTm;
       gmtime_r(&at, &atTm);

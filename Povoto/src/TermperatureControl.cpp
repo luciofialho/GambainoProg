@@ -506,7 +506,9 @@ void temperatureControl() {
       }
 
       case FMTCHILL: 
-        if (ControlData.temperature <= adaptiveLower) {
+        if (FMTData.adaptiveTemperature
+                ? adaptiveTemperature.cutReached(millis(), ControlData.temperature, minTarget, maxTarget)
+                : ControlData.temperature <= adaptiveLower) {
           anticipatedStop = ControlData.temperature > minTarget;
           newMode = FMTIDLE;
           interruptedCooling = false;

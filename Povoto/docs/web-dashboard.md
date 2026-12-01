@@ -29,6 +29,7 @@ sync with the selected tab). The batch number opens `/batch`, the left strip
 batch info, task and keyboard screens).
 
 The label next to g CO2 shows gCO2/L/d (`gCO2 [8.3/L/d]`;
+`gCO2 [~8.3/L/d]` for the transition estimate, docs/gco2-rate.md;
 `gCO2 [---]` without a value; `g CO2` outside Fermenting), with the
 graph's rule (Fermenting only, positive, outside a transition), the same
 text as the TFT (`getCO2RateLabel()`). Differences from the TFT: the screen

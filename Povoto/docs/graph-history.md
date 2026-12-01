@@ -12,8 +12,9 @@ Firmware and LittleFS uploads remain separate operations.
   docs/sg-readings.md), never in the file. Invalid
   values are `NAN`; the graph API should serialize them as JSON `null`.
   The rate follows Brewfather's `bpm` inclusion criterion exactly: positive,
-  finite and outside a pressure/temperature transition. The flags distinguish
-  held and transition values.
+  finite and outside a pressure/temperature transition; in a transition, the
+  transition estimate when it is shown (docs/gco2-rate.md). The flags
+  distinguish held and transition values.
 - PSRAM contains a chronological circular buffer of 5,952 points (62 days at
   96 points/day). A getter copies one point under a mutex. Expired points are
   discarded by epoch on sampling or reading.

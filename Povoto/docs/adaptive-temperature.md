@@ -81,7 +81,8 @@ evento, em vez da primeira linha CHILL/IDLE do log de 30–60 s. Uma leitura
 isolada não serve: a partida ocorre justamente na leitura do degrau de cima da
 oscilação, e no log 999 de 29/10/2026 isso fez a subida ser aprendida como zero
 em todas as partidas. As medianas seguintes fornecem extremos robustos; pico e
-vale exigem dois degraus (0,125 °C) para serem confirmados. Um pulso de frio com
+vale exigem dois degraus (0,125 °C) para serem confirmados (o vale também exige
+tendência de subida). Um pulso de frio com
 menos de um minuto (piscada do relé) não ensina subida nem queda.
 
 - **Subida:** observa o pico após uma nova demanda, até dois blocos seguidos pelo
@@ -89,9 +90,17 @@ menos de um minuto (piscada do relé) não ensina subida nem queda.
   máxima de um degrau por atualização e compensação limitada a 0,15 °C. Só aplica
   a antecipação de partida após três observações completas e duas positivas
   consecutivas. Retomadas de uma pausa temporizada não treinam esse valor.
-- **Queda:** depois de um pulso completo observado, acompanha o vale até dois
-  blocos seguidos dois degraus acima. Peso 0,5, atualização limitada a ±0,1 °C por
-  observação; são aceitas respostas entre zero e 0,6 °C. Uma nova ação antes da
+- **Queda:** depois de um pulso completo observado, acompanha o vale até três
+  blocos seguidos (45 s) dois degraus acima dele **e** tendência de subida
+  confirmada (reta das 9 medianas em 2 min). A oscilação de dois degraus por
+  30 s do DS18B20 produz no máximo duas medianas altas e, no fim da janela, pode
+  sozinha tornar a reta positiva durante uma queda lenta: por isso os três
+  blocos. Não há tempo mínimo após o desligamento (com calor de fermentação o
+  vale pode vir cedo). Com 4–7 min de tempo morto entre o relé e o sensor, a
+  queda após o corte chegou a 0,37–0,69 °C em FMT1 (29–30/11/2026). A primeira
+  observação é adotada, até três vale a média simples, depois média móvel de
+  peso 0,5 limitada a ±0,25 °C por observação; são aceitas respostas entre zero
+  e `MaxDrop` (1,2 °C). Uma nova ação antes da
   recuperação fornece apenas um limite inferior: nos primeiros 15 min ele pode
   aumentar a estimativa, nunca diminuí-la como se fosse resposta completa.
   Ao completar 30 min sem recuperação, descarta-se a observação; uma queda
@@ -100,6 +109,14 @@ menos de um minuto (piscada do relé) não ensina subida nem queda.
   de frio à seguinte, havendo pelo menos dez minutos e nenhum aquecimento,
   corrige o centro por 25% de `alvo − média`, limitado a ±0,05 °C por ciclo e
   ±0,2 °C acumulados. Pausas intermediárias não são ciclos completos.
+
+**Corte pela mediana.** O corte adaptativo (`cutReached`) compara a mediana de
+15 s, a mesma âncora da queda aprendida; o corte original (alvo − FMTOFFSET)
+continua na leitura e nunca espera. Com a queda no teto, o corte fica só dois
+degraus abaixo da partida, a amplitude da oscilação do DS18B20, e no tempo morto
+o termômetro fica parado: pela leitura, uma oscilação encerrava o pulso em
+segundos (simulação com o platô de FMT1 em 30/11/2026: até 34 de 38 pulsos com
+menos de 1 min). Sem mediana recente, vale a leitura.
 
 Os ganhos e limites são valores iniciais conservadores da implementação,
 testados em cenários do controlador. A previsão histórica não é uma validação
@@ -121,7 +138,7 @@ faixa pode fornecer essa observação, sem exigir uma nova partida.
 A queda aprendida nas pausas já pode antecipar o corte ao chegar perto do alvo,
 sempre limitada pelos critérios originais. Uma recuperação incompleta continua
 fornecendo apenas um limite inferior, nunca uma queda completa menor. O limite
-de resposta aceita continua sendo 0,6 °C: ampliar a faixa de observação não
+de resposta aceita continua sendo `MaxDrop`: ampliar a faixa de observação não
 amplia a compensação máxima. Essa estimativa inicial é atualizada pelos eventos
 seguintes; pulsos de aproximação podem ter resposta diferente dos de manutenção.
 Observar pausas na aproximação, por si só, não inicia a espera adaptativa de

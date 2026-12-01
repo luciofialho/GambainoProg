@@ -129,6 +129,10 @@ float getCO2TransitionStableRate(uint32_t *epoch);
 // (docs/gco2-rate.md). Automatic rules use beerCO2EvolutionGramsPerLiterPerDay.
 float getReportedCO2EvolutionGramsPerLiterPerDay();
 const char *getCO2EvolutionSource(); // "calculated", "held" or "transition"
+// Transition estimate (docs/gco2-rate.md): midpoint of the gas-phase rate and
+// gas + dissolved, NAN when not shown. Display, graph and Cold log only.
+float getCO2TransitionEstimate();
+float getCO2GasDissolvedRate(); // gas + dissolved g/L/d over the window, NAN without
 float CO2DissolvedMols(float pressureBar, float sg, float temperatureC, float volumeL);
 boolean inPressureNoiseWindow();
 // "gCO2 [x.x/(L.d)]" in Fermenting, "g CO2" otherwise (TFT and dashboards).

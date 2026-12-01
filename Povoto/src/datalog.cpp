@@ -88,10 +88,14 @@ static bool buildBrewfatherPayload(char *out, size_t outSize) {
   if (isnan(pressure)) snprintf(pressureField, sizeof(pressureField), "null");
   else snprintf(pressureField, sizeof(pressureField), "%.3f", pressure);
 
-  // No rate during a pressure/temperature transition: the net CO2 released by the beer
-  // would draw a false slowdown (docs/gco2-rate.md).
+  // During a pressure/temperature transition the net CO2 released by the beer
+  // would draw a false slowdown: only the transition estimate, when shown, is
+  // sent (same rule as the graph; docs/gco2-rate.md).
+  const float estimate = getCO2TransitionEstimate();
   if (isfinite(bpm) && bpm > 0.0f && !co2RateInTransition())
     snprintf(bpmField, sizeof(bpmField), ",\"bpm\":%.2f", bpm);
+  else if (isfinite(estimate))
+    snprintf(bpmField, sizeof(bpmField), ",\"bpm\":%.2f", estimate);
 
   int written = snprintf(
     out,
@@ -328,6 +332,8 @@ void doDataLog() {
     GLogAddData("HystRiseSamples");
     GLogAddData("DallasFaults");   // fermenter thermometer faults since boot
     GLogAddData("AddedVolume");    // material additions in the batch (docs/additions.md)
+    GLogAddData("gCO2GasDis");     // gas + dissolved g/L/d (equilibrium only; docs/gco2-rate.md)
+    GLogAddData("gCO2Estimate");   // transition estimate shown (empty = not shown)
 
     headerWritten = sendLogHeader("Cold", headerAttempts);
   }
@@ -395,6 +401,8 @@ void doDataLog() {
     GLogAddData(tempControl.riseSamples);
     GLogAddData((unsigned long)dallasFaultCount());
     GLogAddData(additionsVolumeL(), 3);
+    GLogAddData(getCO2GasDissolvedRate(), 3);
+    GLogAddData(getCO2TransitionEstimate(), 3);
     GLogSend();
     if (SetPointData.mode == MODE_CONDITIONING) conditioningFinalColdPending = false;
   }

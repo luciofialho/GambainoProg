@@ -110,6 +110,8 @@ GraphHistoryPoint capturePoint(uint32_t epoch) {
   if (FMTData.pressureSensorDisabled) point.flags |= GRAPH_PRESSURE_DISABLED;
   const float rate = getBeerCO2EvolutionGramsPerLiterPerDay();
   if (isfinite(rate) && rate > 0.0f && !co2RateInTransition()) point.co2Rate = rate;
+  // In a transition, the estimate when shown (flag 2 kept; as bpm; docs/gco2-rate.md).
+  else if (isfinite(getCO2TransitionEstimate())) point.co2Rate = getCO2TransitionEstimate();
   return point;
 }
 } // namespace

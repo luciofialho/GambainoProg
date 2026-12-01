@@ -31,18 +31,46 @@ O CO2 dissolvido **não** entra na taxa: ele é modelado, não medido, e numa tr
 
 Durante a transição:
 - regras "gCO2 < x": avaliam só quando a cerveja está **liberando**. O saldo é então um teto da produção, e "saldo < x" implica "produção < x". Absorvendo, desconhecida ou mista: não avaliam (docs/triggered-actions.md);
-- Brewfather: sem o campo `bpm` (o saldo liberado desenharia uma falsa desaceleração);
+- Brewfather: o campo `bpm` leva a estimativa de transição quando ela é mostrada (abaixo); sem ela, o campo não vai (o saldo liberado desenharia uma falsa desaceleração);
 - log Cold e `/getstatus`: `gCO2Source` = `transition`; o valor no log continua sendo o saldo medido;
-- página inicial: mostra o **último valor estável**, com um ícone ⓘ cujo tooltip diz "Value is last stable reading at hh:mm. Preliminary unstable reading now is x.xx". Sem valor estável (boot, volta do Conditioning), mostra o saldo, e o tooltip diz "Transition: net CO2 release (production − absorption)".
+- página inicial: mostra a **estimativa de transição** (abaixo) quando ela vale, como `~x.xx`, com o tooltip "Transition estimate: midpoint of g (net release) and f (with dissolved CO2)". Sem ela, mostra o **último valor estável**, com um ícone ⓘ cujo tooltip diz "Value is last stable reading at hh:mm. Preliminary unstable reading now is x.xx". Sem valor estável (boot, volta do Conditioning), mostra o saldo, e o tooltip diz "Transition: net CO2 release (production − absorption)".
 
 Uma projeção do saldo foi testada no 160 e descartada. O ajuste exponencial (assíntota) deu 42–68 g/L/d nas primeiras 2 h; a reta (+1 h) só somava 0,5–1,5 com ruído.
+
+### Estimativa de transição
+
+Com o CO2 dissolvido em **equilíbrio** (geração confirmada, docs/dissolved-co2.md), a produção fica entre duas taxas da mesma janela:
+- **gás**: o saldo liberado (ejetado + headspace), a taxa acima;
+- **gás+dis**: gás mais a variação do dissolvido. O dissolvido entra **por litro** (`CO2InSolution / beerVolume` em cada amostra), para que uma mudança do volume de cerveja não vire degrau.
+
+Absorvendo, o gás é piso e o gás+dis fica perto do teto (a cerveja atrasa em relação ao equilíbrio). Liberando, é o contrário. O valor mostrado é o **ponto médio** (gás + dis/2). A **largura** é |dis| / ponto médio.
+
+A estimativa é **mostrada** quando valem todas estas condições (`updateCO2TransitionEstimate()`, a cada amostra):
+1. em transição, em Fermenting, sem contabilidade congelada e sem tarefa em curso;
+2. janela com pelo menos 31 amostras (30 min), todas em equilíbrio e sem degrau externo;
+3. ponto médio ≥ **2 g/L/d**;
+4. largura ≤ **15%** por **10 amostras seguidas** (~10 min) para entrar. Uma vez mostrada, ela continua enquanto a largura ficar ≤ **25%** e as condições 1–3 valerem.
+
+O estado fica só na RAM: depois de um reboot, são mais 10 min.
+
+Calibrado no lote 001 (FMT 1, 29/11–01/12):
+
+| Trecho | Gás | Gás+dis | Largura |
+|---|---|---|---|
+| rampa 0,50 → 0,55 bar a ~17 g/L/d (01/12) | 16,6–16,8 | 17,6–18,5 | 6–11% |
+| subida da pressão sem relief, até 0,5 bar (29–30/11) | 0,1–1,8 | 0,2–3,9 | 20–250% |
+| primeiros reliefs (30/11 19 h) | 2,1–2,7 | 4,2–5,9 | 60–80% |
+
+O ponto médio teve a mesma oscilação de minuto a minuto que o gás (desvio-padrão de 0,047 g/L/d na rampa). Os ciclos do termostato (17,3 ↔ 18,25 °C) dão picos de ±1–1,5 g/L/d no gás+dis. Em fermentação ativa isso fica dentro da largura. Em taxa baixa a largura passa do limite, e o piso de 2 g/L/d também barra.
+
+A estimativa é **só para leitura**: página inicial, rótulo `gCO2 [~x.x/L/d]` (TFT, dashboard web e da nuvem), gráfico (com a faixa de transição sombreada, flag 2), `bpm` do Brewfather (a mesma regra do gráfico) e log Cold (colunas `gCO2GasDis` e `gCO2Estimate`; `gCO2/L/d` e `gCO2Source` não mudam). As regras "gCO2 < x" continuam como acima e nunca usam a estimativa. O `/getstatus` mostra `Transition estimate: x.xx (gas g, gas+dissolved f)` ou `not shown`.
 
 ## 2. Amostragem
 
 - `processPressure()` roda a cada ~1 s (pelo `pressureControl()`) e ao fim de cada relief. Em cada chamada, uma amostra `{millis, total, pressão}` só entra se já tiverem passado **60 s** desde a anterior (`CO2_EVOLUTION_SAMPLE_MS`). Na prática, 1 amostra por minuto.
 - Nenhuma amostra nos **2 primeiros minutos** depois do boot.
 - Buffer circular de **71 amostras** (`CO2_EVOLUTION_HISTORY_SIZE`), cerca de 70 min. Cheio, a mais antiga é substituída.
-- Cada amostra guarda a fase gasosa e um indicador de degrau externo. A mesma série dá a taxa exibida e a taxa que decide o estado do CO2 dissolvido (`GasCO2Rate`, vazia sem decisão: docs/dissolved-co2.md).
+- Cada amostra guarda a fase gasosa, o dissolvido por litro (só em equilíbrio, para a estimativa de transição) e um indicador de degrau externo. A mesma série dá a taxa exibida e a taxa que decide o estado do CO2 dissolvido (`GasCO2Rate`, vazia sem decisão: docs/dissolved-co2.md).
 
 ## 3. Cálculo da taxa
 
@@ -69,7 +97,7 @@ Janela em função do tempo desde o boot:
 
 ## 4. Depois de um reboot
 
-**Buffers restaurados** (`saveCO2Buffers()` / `restoreCO2Buffers()` em `PressureControl.cpp`): o buffer do gCO2 (71 amostras da fase gasosa) e as 30 amostras de Henry do dissolvido (docs/dissolved-co2.md) são gravados na partição de dados `persist` (`povotoDataFS()`; em placas não migradas, no LittleFS único) (`/co2buffers.bin`, ~1,6 KB, gravação atômica por arquivo temporário) a cada 10 min e no início de um OTA, com a hora NTP e a idade de cada amostra. No boot a amostragem espera o NTP (até 5 min) e o arquivo é restaurado se:
+**Buffers restaurados** (`saveCO2Buffers()` / `restoreCO2Buffers()` em `PressureControl.cpp`): o buffer do gCO2 (71 amostras da fase gasosa) e as 30 amostras de Henry do dissolvido (docs/dissolved-co2.md) são gravados na partição de dados `persist` (`povotoDataFS()`; em placas não migradas, no LittleFS único) (`/co2buffers.bin`, ~1,9 KB, formato `CB03`; um arquivo `CB02`, sem o dissolvido, ainda é lido, e o dissolvido dessas amostras fica vazio; gravação atômica por arquivo temporário) a cada 10 min e no início de um OTA, com a hora NTP e a idade de cada amostra. No boot a amostragem espera o NTP (até 5 min) e o arquivo é restaurado se:
 - tiver no máximo **10 min** (`CO2_BUFFER_MAX_GAP_S`): OTA (~1 min), quedas rápidas de energia e travamentos ficam bem abaixo; um intervalo maior é uma queda de energia sem controle de temperatura e pressão, e a janela recomeça;
 - for do mesmo lote, com o contador de reliefs não menor que o gravado (contadores não zerados), e o modo for Fermenting (gravado e atual).
 
@@ -95,7 +123,7 @@ Sem NTP válido não dá para saber a idade, e o valor retido não é usado. Um 
 
 | Uso | Valor |
 |---|---|
-| Página inicial, `/getstatus`, Brewfather (`bpm`, só se > 0) | informado (retido ou calculado), cortado em 0 — `getBeerCO2EvolutionGramsPerLiterPerDay()` |
+| Página inicial, `/getstatus`, Brewfather (`bpm`, só se > 0) | informado (retido ou calculado), cortado em 0 — `getBeerCO2EvolutionGramsPerLiterPerDay()`; em transição, a página, o rótulo, o gráfico e o `bpm` usam a estimativa de transição quando mostrada (`getCO2TransitionEstimate()`) |
 | Colunas `gCO2/L/d` dos logs Cold e Relief | informado, com sinal — `getReportedCO2EvolutionGramsPerLiterPerDay()`; origem na coluna Cold `gCO2Source` (`calculated` / `held`) |
 | Gatilho "gCO2/L/d < x" das triggered actions | **só o calculado**, > 0, com janela ≥ 30 min e fora de transição (`getRuleCO2EvolutionGramsPerLiterPerDay()`), abaixo de x por 20 min seguidos — o valor retido nunca dispara regra (docs/triggered-actions.md) |
 

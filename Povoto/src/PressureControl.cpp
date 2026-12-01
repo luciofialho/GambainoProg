@@ -121,6 +121,7 @@ struct CO2EvolutionSample {
   float pressure;
   double gasMols;       // ejected + headspace
   bool externalStep;    // pressure jump without relief (e.g. gas added): no decision
+  float dissolvedPerL;  // mol/L, NAN outside the equilibrium state (transition estimate)
 };
 static CO2EvolutionSample co2EvolutionHistory[CO2_EVOLUTION_HISTORY_SIZE];
 static uint16_t co2EvolutionStart = 0;
@@ -139,6 +140,29 @@ static uint16_t co2TrendStart = 0;
 static uint16_t co2TrendCount = 0;
 static void updateCO2Transition();
 static void resetCO2Transition(bool startAtNextSample);
+
+// Transition estimate (docs/gco2-rate.md): during a transition with the
+// dissolved CO2 in equilibrium (generation confirmed), the production lies
+// between the net release (gas phase) and gas + dissolved. The midpoint is
+// shown when the two agree: width |dissolved| / midpoint up to
+// CO2_ESTIMATE_ENTER_WIDTH for CO2_ESTIMATE_ENTER_SAMPLES minutes in a row,
+// kept up to CO2_ESTIMATE_LEAVE_WIDTH. Batch 001 (01/12): slow ramp 0.50 ->
+// 0.55 bar at ~17 g/L/d gave 6-11%; the pressure build-up and the first reliefs
+// gave 60-250%. Display, graph and Cold log only: rules and Brewfather keep the
+// calculated rate. RAM only.
+static constexpr float CO2_ESTIMATE_MIN_RATE = 2.0f;    // g/L/d, midpoint
+static constexpr float CO2_ESTIMATE_ENTER_WIDTH = 0.15f;
+static constexpr float CO2_ESTIMATE_LEAVE_WIDTH = 0.25f;
+static constexpr uint16_t CO2_ESTIMATE_ENTER_SAMPLES = 10;
+static float co2GasDissolvedRate = NAN; // g/L/d, gas + dissolved over the window; NAN without
+static float co2EstimateRate = NAN;     // g/L/d, midpoint while shown; NAN = not shown
+static uint16_t co2EstimateOkCount = 0;
+static void updateCO2TransitionEstimate();
+static void clearCO2TransitionEstimate() {
+  co2GasDissolvedRate = NAN;
+  co2EstimateRate = NAN;
+  co2EstimateOkCount = 0;
+}
 
 static unsigned long int timeToStartRelief     = 0;
 static unsigned long int timeToFinishRelief    = 0;
@@ -1116,6 +1140,7 @@ static void resetBeerCO2Evolution() {
   co2TrendStart = 0;
   co2TrendCount = 0;
   beerCO2EvolutionGramsPerLiterPerDay = 0.0f;
+  clearCO2TransitionEstimate();
   resetHenryBuffer();
 }
 
@@ -1158,7 +1183,8 @@ static float gasPhaseCO2Rate(unsigned long now) {
 // in the counters) does not look like a change of the rate.
 static constexpr const char *CO2_BUFFER_FILE = "/co2buffers.bin";
 static constexpr const char *CO2_BUFFER_TMP = "/co2buffers.tmp";
-static constexpr uint32_t CO2_BUFFER_MAGIC = 0x32304243UL; // "CB02"
+static constexpr uint32_t CO2_BUFFER_MAGIC = 0x33304243UL;    // "CB03": samples with dissolvedPerL
+static constexpr uint32_t CO2_BUFFER_MAGIC_V2 = 0x32304243UL; // "CB02": read, dissolved NAN
 // Quick boots (OTA ~1 min, power blips, crashes) are well below this; a longer
 // gap is a power cut without temperature and pressure control: start over.
 static constexpr uint32_t CO2_BUFFER_MAX_GAP_S = 600;
@@ -1183,7 +1209,9 @@ struct CO2SampleFile {
   float pressure;
   double gasMols;
   uint8_t externalStep;
+  float dissolvedPerL; // absent in CB02
 } __attribute__((packed));
+static constexpr size_t CO2_SAMPLE_FILE_V2_SIZE = sizeof(CO2SampleFile) - sizeof(float);
 struct HenrySampleFile {
   uint32_t ageMs;
   float henryMols;
@@ -1204,7 +1232,7 @@ void saveCO2Buffers() {
   for (uint16_t i = 0; ok && i < co2EvolutionCount; ++i) {
     const CO2EvolutionSample &s = co2EvolutionHistory[(co2EvolutionStart + i) % CO2_EVOLUTION_HISTORY_SIZE];
     const CO2SampleFile r = {(uint32_t)(now - s.millisStamp), s.pressure, s.gasMols,
-                             (uint8_t)(s.externalStep ? 1 : 0)};
+                             (uint8_t)(s.externalStep ? 1 : 0), s.dissolvedPerL};
     ok = f.write((const uint8_t *)&r, sizeof(r)) == sizeof(r);
   }
   for (uint16_t i = 0; ok && i < henryCount; ++i) {
@@ -1255,11 +1283,15 @@ static void restoreCO2Buffers() {
   CO2BufferHeader h;
   const unsigned long epoch = NTPEpoch();
   const char *reject = nullptr;
-  if (f.read((uint8_t *)&h, sizeof(h)) != sizeof(h)) reject = "invalid file";
+  const bool headerRead = f.read((uint8_t *)&h, sizeof(h)) == sizeof(h);
+  // CB02 (before the transition estimate): samples without dissolvedPerL.
+  const size_t sampleSize = headerRead && h.magic == CO2_BUFFER_MAGIC_V2
+      ? CO2_SAMPLE_FILE_V2_SIZE : sizeof(CO2SampleFile);
+  if (!headerRead) reject = "invalid file";
   else if (h.magic == 0) reject = "zeroed file";
-  else if (h.magic != CO2_BUFFER_MAGIC) reject = "invalid file";
+  else if (h.magic != CO2_BUFFER_MAGIC && h.magic != CO2_BUFFER_MAGIC_V2) reject = "invalid file";
   else if (h.co2Count > CO2_EVOLUTION_HISTORY_SIZE || h.henryCount > HENRY_MEAN_SAMPLES ||
-           f.size() != sizeof(h) + h.co2Count * sizeof(CO2SampleFile) + h.henryCount * sizeof(HenrySampleFile))
+           f.size() != sizeof(h) + h.co2Count * sampleSize + h.henryCount * sizeof(HenrySampleFile))
     reject = "invalid file";
   else if (h.batchNumber != BatchData.batchNumber || CountersData.totalReliefCount < h.reliefCount)
     reject = "other batch";
@@ -1275,8 +1307,10 @@ static void restoreCO2Buffers() {
   bool ok = true;
   for (uint16_t i = 0; ok && i < h.co2Count; ++i) {
     CO2SampleFile r;
-    ok = f.read((uint8_t *)&r, sizeof(r)) == sizeof(r);
-    co2EvolutionHistory[i] = {now - (r.ageMs + gapMs), r.pressure, r.gasMols, r.externalStep != 0};
+    r.dissolvedPerL = NAN;
+    ok = f.read((uint8_t *)&r, sampleSize) == sampleSize;
+    co2EvolutionHistory[i] = {now - (r.ageMs + gapMs), r.pressure, r.gasMols, r.externalStep != 0,
+                              r.dissolvedPerL};
   }
   for (uint16_t i = 0; ok && i < h.henryCount; ++i) {
     HenrySampleFile r;
@@ -1356,8 +1390,11 @@ static void recomputeBeerCO2EvolutionFromCurrentState() {
   }
   co2EvolutionLastReliefCount = CountersData.totalReliefCount;
 
+  // Per litre, so a change of the beer volume is not a step of the dissolved CO2.
+  const float dissolvedPerL = co2DissolvedState == CO2_STATE_EQUILIBRIUM && isfinite(CountersData.CO2InSolution)
+      ? float(CountersData.CO2InSolution / double(beerVolume)) : NAN;
   const uint16_t index = (co2EvolutionStart + co2EvolutionCount) % CO2_EVOLUTION_HISTORY_SIZE;
-  co2EvolutionHistory[index] = {now, ControlData.pressure, gasMols, externalStep};
+  co2EvolutionHistory[index] = {now, ControlData.pressure, gasMols, externalStep, dissolvedPerL};
   ++co2EvolutionCount;
   nucleationEstimateSample(gasMols, ControlData.pressure, externalStep); // once per CO2 sample
   addHenrySample(now);
@@ -1369,6 +1406,7 @@ static void recomputeBeerCO2EvolutionFromCurrentState() {
   if (co2EvolutionCount < 5) {
     beerCO2EvolutionGramsPerLiterPerDay = 0.0f;
     updateCO2Transition();
+    clearCO2TransitionEstimate();
     return;
   }
 
@@ -1391,6 +1429,7 @@ static void recomputeBeerCO2EvolutionFromCurrentState() {
   if (elapsedMs <= 0.0) {
     beerCO2EvolutionGramsPerLiterPerDay = 0.0f;
     updateCO2Transition();
+    clearCO2TransitionEstimate();
     return;
   }
   // Preserve the signed net change; clamp only when presenting the result.
@@ -1418,6 +1457,54 @@ static void recomputeBeerCO2EvolutionFromCurrentState() {
     ++co2TrendCount;
   }
   updateCO2Transition();
+  updateCO2TransitionEstimate();
+}
+
+// Dissolved-CO2 rate (g/L/d) over the gCO2 window, with the same end
+// averaging: NAN unless the window has CO2_RULE_MIN_SAMPLES, every sample in
+// the equilibrium state and no external gas step.
+static float dissolvedCO2WindowRate() {
+  if (co2EvolutionCount < CO2_RULE_MIN_SAMPLES) return NAN;
+  for (uint16_t i = 0; i < co2EvolutionCount; ++i) {
+    const CO2EvolutionSample &s = co2EvolutionHistory[(co2EvolutionStart + i) % CO2_EVOLUTION_HISTORY_SIZE];
+    if (s.externalStep || !isfinite(s.dissolvedPerL)) return NAN;
+  }
+  const uint16_t avgWindow = co2EvolutionCount / 3 < 10 ? co2EvolutionCount / 3 : 10;
+  const unsigned long firstMillis = co2EvolutionHistory[co2EvolutionStart].millisStamp;
+  double first = 0.0, last = 0.0, firstTime = 0.0, lastTime = 0.0;
+  for (uint16_t i = 0; i < avgWindow; ++i) {
+    const CO2EvolutionSample &a = co2EvolutionHistory[(co2EvolutionStart + i) % CO2_EVOLUTION_HISTORY_SIZE];
+    const CO2EvolutionSample &b = co2EvolutionHistory[(co2EvolutionStart + co2EvolutionCount - avgWindow + i) % CO2_EVOLUTION_HISTORY_SIZE];
+    first += a.dissolvedPerL;
+    last += b.dissolvedPerL;
+    firstTime += a.millisStamp - firstMillis;
+    lastTime += b.millisStamp - firstMillis;
+  }
+  const double elapsedMs = (lastTime - firstTime) / avgWindow;
+  if (elapsedMs <= 0.0) return NAN;
+  return float((last - first) / avgWindow * CO2MOLAR_MASS * 86400000.0 / elapsedMs);
+}
+
+// Once per gCO2 sample, after updateCO2Transition() (constants above).
+static void updateCO2TransitionEstimate() {
+  const float gas = beerCO2EvolutionGramsPerLiterPerDay;
+  const float dissolved = dissolvedCO2WindowRate();
+  co2GasDissolvedRate = isfinite(gas) && isfinite(dissolved) ? gas + dissolved : NAN;
+  bool enter = false, keep = false;
+  float mid = NAN;
+  if (isfinite(co2GasDissolvedRate) && co2DissolvedState == CO2_STATE_EQUILIBRIUM &&
+      taskWindowType == 0 && !co2AccountingFrozen() && co2RateInTransition()) {
+    mid = gas + 0.5f * dissolved;
+    if (mid >= CO2_ESTIMATE_MIN_RATE) {
+      const float width = fabsf(dissolved) / mid;
+      enter = width <= CO2_ESTIMATE_ENTER_WIDTH;
+      keep = width <= CO2_ESTIMATE_LEAVE_WIDTH;
+    }
+  }
+  const bool shown = isfinite(co2EstimateRate);
+  if (shown && !keep) co2EstimateOkCount = 0;
+  else if (!shown) co2EstimateOkCount = enter ? co2EstimateOkCount + 1 : 0;
+  co2EstimateRate = (shown ? keep : co2EstimateOkCount >= CO2_ESTIMATE_ENTER_SAMPLES) ? mid : NAN;
 }
 
 // The rate saved before a reboot replaces the calculated one only while the
@@ -1668,6 +1755,15 @@ float getBeerCO2EvolutionGramsPerLiterPerDay() {
   return fmaxf(0.0f, getReportedCO2EvolutionGramsPerLiterPerDay());
 }
 
+float getCO2TransitionEstimate() {
+  if (SetPointData.mode != MODE_FERMENTING || co2AccountingFrozen() || !co2RateInTransition()) return NAN;
+  return co2EstimateRate;
+}
+
+float getCO2GasDissolvedRate() {
+  return co2AccountingFrozen() ? NAN : co2GasDissolvedRate;
+}
+
 // TBLV: the longer of the interval between the last two vents and the time since
 // the last one (a vent that is late shows it at once). Fermenting only.
 static void updateTimeBetweenVents(bool registerVent) {
@@ -1694,8 +1790,11 @@ void getCO2RateLabel(char *out, size_t outSize) {
     return;
   }
   const float rate = getBeerCO2EvolutionGramsPerLiterPerDay();
+  const float estimate = getCO2TransitionEstimate();
   if (isfinite(rate) && rate > 0.0f && !co2RateInTransition())
     snprintf(out, outSize, "gCO2 [%.1f/L/d]", rate);
+  else if (isfinite(estimate)) // transition estimate (docs/gco2-rate.md)
+    snprintf(out, outSize, "gCO2 [~%.1f/L/d]", estimate);
   else
     snprintf(out, outSize, "gCO2 [---]");
 }
@@ -3210,11 +3309,11 @@ char *getPressureControlStatus(char *st) {
       + CountersData.CO2InSolution + headSpaceCO2Mols;
 
     if (FMTData.pressureSensorDisabled)
-      snprintf(tmp, sizeof(tmp), "Measured pressure: N/A (sensor disabled, CO2 accounting frozen)<br>Target pressure: %.3f bar<br>",
+      snprintf(tmp, sizeof(tmp), "Measured pressure: N/A (sensor disabled, CO2 accounting frozen)<br>Target pressure: %.2f bar<br>",
                SetPointData.setPointPressure);
     else
       snprintf(tmp, sizeof(tmp),
-               "Measured pressure: %.3f bar<br>Target pressure: %.3f bar<br>",
+               "Measured pressure: %.3f bar<br>Target pressure: %.2f bar<br>",
                ControlData.pressure, SetPointData.setPointPressure);
     strnncat(st, tmp, PRESSURE_STATUS_SIZE);
     appendAtmosphericPressureStatus(st, PRESSURE_STATUS_SIZE);
@@ -3258,6 +3357,13 @@ char *getPressureControlStatus(char *st) {
              getBeerCO2EvolutionGramsPerLiterPerDay(), getCO2EvolutionSource(),
              (unsigned)co2EvolutionCount);
     strnncat(st, tmp, PRESSURE_STATUS_SIZE);
+    if (co2RateInTransition() && isfinite(getCO2GasDissolvedRate())) {
+      const float estimate = getCO2TransitionEstimate();
+      snprintf(tmp, sizeof(tmp), "&nbsp;&nbsp;&nbsp;&nbsp;Transition estimate: %s (gas %.2f, gas+dissolved %.2f)<br>",
+               isfinite(estimate) ? String(estimate, 2).c_str() : "not shown",
+               beerCO2EvolutionGramsPerLiterPerDay, getCO2GasDissolvedRate());
+      strnncat(st, tmp, PRESSURE_STATUS_SIZE);
+    }
     snprintf(tmp, sizeof(tmp), "&nbsp;&nbsp;&nbsp;&nbsp;CO2 buffers at boot: %s<br>", co2BufferStatus);
     strnncat(st, tmp, PRESSURE_STATUS_SIZE);
 

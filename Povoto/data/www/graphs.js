@@ -74,7 +74,8 @@
       imported: lines.length - 1, unique: epochs.length};
   }
 
-  // gCO2/L/d transition (flag 2): the rate is not recorded, so the line is
+  // gCO2/L/d transition (flag 2): the rate is recorded only when the
+  // transition estimate is shown (docs/gco2-rate.md); otherwise the line is
   // interpolated across it. Each band runs from its first flagged point to the
   // next point, or one sample interval past the last flagged point when the
   // next one is missing or far away (device off).

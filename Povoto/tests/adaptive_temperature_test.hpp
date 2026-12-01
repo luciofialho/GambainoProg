@@ -30,7 +30,170 @@ struct Rig {
   }
 };
 
+// FMT1 29-30/11: about 5 min of pure dead time between relay and DS18B20 plus a
+// 1.5 min lag (4-7 min in total), the chiller cools 0.12 C/min at full effect;
+// heat is the fermentation (+) or ambient (-) rate in C/min.
+struct Field {
+  Controller c;
+  float temperature = 18.25f, heat = .02f, target = 18;
+  float effect = 0;
+  uint8_t line[300] = {};
+  unsigned head = 0;
+  uint32_t now = 1000, seed = 12345, offAt = 0, minAt = 0, learnedAt = 0, risenAt = 0;
+  float minimum = 99;
+  int spikeAt = -1; // seconds after the cut: +2 steps for 30 s
+  State state = Idle;
+  bool timed = false;
+  float rnd() { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / float(1 << 24); }
+  // Quantized 0.0625 C with dither: one-step flicker near every boundary
+  // (0.08 C peak to peak), two steps from about 0.14.
+  float dither = .08f;
+  float sense() {
+    return Controller::Quantum * floorf((temperature + (rnd() - .5f) * dither) / Controller::Quantum + .5f);
+  }
+  // The firmware's composition (TermperatureControl.cpp, FMTCHILL).
+  bool cut() const { return c.cutReached(now, last, target - .3f, target + .3f); }
+  float on() const { return c.onThreshold(target + .3f, target - .3f); }
+  float off() const { return c.offThreshold(target - .3f, target + .3f); }
+  void tick() {
+    now += 1000;
+    const bool delayed = line[head]; line[head] = state == Cooling; head = (head + 1) % 300;
+    effect += (float(delayed) - effect) / 90;
+    temperature += (heat - .12f * effect) / 60;
+    float t = sense();
+    if (offAt && spikeAt >= 0 && now - offAt >= uint32_t(spikeAt) * 1000 &&
+        now - offAt < uint32_t(spikeAt + 30) * 1000) t += 2 * Controller::Quantum;
+    const uint16_t samples = c.dropSamples();
+    c.observe(now, t, target, true, true, state, timed);
+    if (c.dropSamples() != samples) learnedAt = now;
+    if (offAt && !learnedAt && temperature < minimum) { minimum = temperature; minAt = now; }
+    // The true temperature two steps above its minimum: no detector can do better.
+    if (offAt && !risenAt && temperature >= minimum + 2 * Controller::Quantum) risenAt = now;
+    last = t;
+  }
+  float last = 0;
+  // Starts at the legacy (or adaptive) start; stops at the ChillOff, or after
+  // onSeconds when given. Then idles for idleSeconds.
+  void pulse(unsigned idleSeconds, unsigned onSeconds = 0) {
+    while (last < on()) tick();
+    state = Cooling; const uint32_t start = now;
+    do tick(); while (onSeconds ? now - start < onSeconds * 1000u : !cut());
+    state = Idle; offAt = now; learnedAt = risenAt = 0; minimum = 99; tick();
+    c.coolingStopped(now, false);
+    for (unsigned i = 0; i < idleSeconds; ++i) tick();
+  }
+  float minutes(uint32_t at) const { return float(at - offAt) / Controller::Minute; }
+};
+
 int main() {
+  {
+    // 04:16-like: on at 18.3, off at the ChillOff (17.7), about 0.65 C more
+    // after the cut. The old 0.6 limit discarded this sample.
+    Field f; f.pulse(35 * 60);
+    assert(f.c.dropSamples() == 1 && f.c.drop() > .6f && f.c.drop() <= MaxDrop);
+    assert(f.learnedAt && f.learnedAt > f.minAt && f.minutes(f.learnedAt) < 30);
+    // With the field estimate (0.2 from two samples) the new cycle moves it by
+    // more than the old 0.1 step.
+    Learned v; v.drop = .2f; v.dropSamples = 2; v.regulated = 1;
+    Field g; assert(g.c.restore(v, g.now, 18.25f, 18, Idle));
+    g.pulse(35 * 60);
+    assert(g.c.dropSamples() == 3 && g.c.drop() > .3f);
+  }
+  for (float heat : {-.02f, -.01f, -.005f, .02f}) {
+    // Two-step flicker for 30 s, anywhere in the fall, never confirms a valley:
+    // with a sustained ambient fall nothing is learned, and with fermentation
+    // heat the valley is confirmed only after the true minimum.
+    for (int spike = 60; spike <= 1500; spike += 60) {
+      Field f; f.heat = heat; f.spikeAt = spike;
+      if (heat < 0) f.temperature = 18.31f;
+      f.pulse(35 * 60);
+      if (heat < 0) assert(f.c.dropSamples() == 0);
+      else assert(f.c.dropSamples() == 1 && f.learnedAt > f.minAt);
+    }
+  }
+  for (float heat : {.02f, .05f}) {
+    // A real rise right after the valley confirms in a few minutes (two steps
+    // at 0.02 C/min take about 6 min by themselves): within 3 min of the true
+    // temperature being two steps up. No fixed delay after the cut.
+    Field f; f.heat = heat; f.pulse(35 * 60);
+    assert(f.c.dropSamples() == 1 && f.risenAt && f.learnedAt > f.minAt);
+    assert(f.minutes(f.learnedAt) - f.minutes(f.risenAt) < 3);
+  }
+  {
+    // A sustained ambient fall for 30 min: timeout, nothing learned, and the
+    // ended coast teaches nothing later either.
+    Field f; f.heat = -.02f; f.temperature = 18.31f; f.pulse(45 * 60);
+    assert(f.c.dropSamples() == 0 && f.c.drop() == 0);
+    f.heat = .1f; for (unsigned i = 0; i < 600; ++i) f.tick();
+    assert(f.c.dropSamples() == 0);
+  }
+  {
+    // Convergence: 13-minute pulses, about 0.6-0.7 C after each cut.
+    Field f; float first = 0;
+    for (unsigned cycle = 0; cycle < 4; ++cycle) {
+      f.pulse(30 * 60, 13 * 60);
+      assert(f.c.dropSamples() == cycle + 1);
+      if (!cycle) first = f.c.drop();
+      while (f.last < f.target) f.tick();
+    }
+    assert(first > .55f && fabsf(f.c.drop() - first) < .1f);
+    // The ChillOff stops at the ceiling: two steps under the start.
+    assert(fabsf(f.off() - (f.on() - 2 * Controller::Quantum)) < 1e-4f && f.off() > f.target - .3f);
+  }
+  {
+    // The adaptive cut reads the 15 s median; the legacy cut, the reading.
+    Learned v; v.drop = .6f; v.dropSamples = 4; v.regulated = 1;
+    Field f; assert(f.c.restore(v, f.now, 18.25f, 18, Idle));
+    for (unsigned i = 0; i < 30; ++i) { f.now += 1000; f.c.observe(f.now, 18.25f, 18, true, true, Idle, false); }
+    const float off = f.off();
+    assert(fabsf(off - 18.175f) < 1e-4f); // Ceiling: two steps under the start.
+    assert(!f.c.cutReached(f.now, 18.125f, 17.7f, 18.3f));  // Flicker under a 18.25 median.
+    assert(f.c.cutReached(f.now, 17.6875f, 17.7f, 18.3f));  // Legacy cut never waits.
+    for (unsigned i = 0; i < 16; ++i) { f.now += 1000; f.c.observe(f.now, 18.125f, 18, true, true, Idle, false); }
+    assert(f.c.cutReached(f.now, 18.25f, 17.7f, 18.3f));    // Median under the cut.
+    Controller idle; // Not active: legacy limits on the reading.
+    assert(!idle.cutReached(f.now, 17.75f, 17.7f, 18.3f) && idle.cutReached(f.now, 17.7f, 17.7f, 18.3f));
+  }
+  for (float dither : {.08f, .14f, .2f}) {
+    // Closed loop at the ceiling (FMT1 30/11: plateau after the cut, heat
+    // 0.005 C/min; then fermentation 0.02): with the start two steps above the
+    // cut, flicker of the reading may not end pulses before the dead time.
+    for (float heat : {.005f, .02f}) {
+      Field f; f.dither = dither; f.heat = heat;
+      unsigned pulses = 0, brief = 0;
+      for (unsigned cycle = 0; cycle < 12; ++cycle) {
+        while (f.last <= f.on()) f.tick();
+        f.state = Cooling; const uint32_t start = f.now;
+        do f.tick(); while (!f.cut());
+        if (cycle >= 3) { ++pulses; if (f.now - start < 2 * Controller::Minute) ++brief; }
+        f.state = Idle; f.tick(); f.c.coolingStopped(f.now, false);
+        for (unsigned i = 0; i < 5 * 60; ++i) f.tick(); // Legacy rest.
+      }
+      assert(fabsf(f.off() - (f.on() - 2 * Controller::Quantum)) < 1e-4f);
+      // Beyond two steps of flicker the start itself (reading over 18.3) comes
+      // at a true temperature barely above the cut: some short pulses remain
+      // (on the reading: 34 of 38 in the exploration, and short ones from one step).
+      assert(pulses == 9 && brief <= (dither > .15f ? 5u : 0u));
+    }
+  }
+  {
+    // Checkpoints from the previous version stay valid; only drops between
+    // 0.6 and MaxDrop became valid.
+    Learned v; v.drop = .22f; v.rise = .08f; v.center = .03f; v.recoveryMs = 600000;
+    v.dropSamples = 4; v.riseSamples = 3; v.risePositive = 2; v.regulated = 1;
+    for (float drop : {0.f, .22f, .6f}) {
+      v.drop = drop; v.dropSamples = drop ? 4 : 0;
+      assert(validLearning(v));
+      Controller c; assert(c.restore(v, 1000, 18, 18, Idle) && c.drop() == drop);
+    }
+    v.drop = .9f; assert(validLearning(v));
+    v.drop = MaxDrop + .01f; assert(!validLearning(v));
+    // A reduced restore keeps one sample: the next one averages with it.
+    v.drop = .2f; v.dropSamples = 4;
+    Field f; assert(f.c.restore(v, f.now, 18.25f, 18, Idle, true) && f.c.dropSamples() == 1);
+    f.pulse(35 * 60);
+    assert(f.c.dropSamples() == 2 && f.c.drop() > .3f && f.c.drop() < .55f);
+  }
   {
     // Capture a timed stop even when cooling was already on at band entry.
     Rig r; r.state = Cooling; r.tick(16); r.ramp(120, 15.5f);
@@ -106,7 +269,8 @@ int main() {
   }
   {
     Rig r; r.cycle();
-    assert(r.c.active() && r.c.drop() > 0 && r.c.drop() <= .101f);
+    // The first complete sample is adopted: cut at 12.8, valley 12.45.
+    assert(r.c.active() && r.c.dropSamples() == 1 && fabsf(r.c.drop() - .35f) < .07f);
     assert(r.c.center() > 0); // Time spent below target shifts the center up.
     // This is the firmware's composition: lower cut is never moved down,
     // upper start is never postponed, and every legacy stop remains a stop.
