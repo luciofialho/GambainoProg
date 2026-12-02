@@ -225,7 +225,7 @@ void screenData() {
     "%d|%.1f|%.1f|%.1f|%.2f|%.2f|%s|%.0f|%.0f|%.3f|%.2f", (int)SetPointData.mode,
     ControlData.temperature, SetPointData.setPointTemp, SetPointData.setPointSlowTemp,
     FMTData.pressureSensorDisabled ? NAN : ControlData.pressure, SetPointData.setPointPressure, co2RateLabel,
-    CO2Mass(), noBatch ? FMTData.FMTVolume : beerVolume, beerSG, beerABV);
+    CO2Mass(), noBatch ? FMTData.FMTVolume : co2BeerVolume(), beerSG, beerABV);
   const bool drawDynamic = screenDataInvalidated ||
     strcmp(screenSignature, lastScreenDataSignature) != 0;
   if (!drawStatic && !drawDynamic) {
@@ -342,7 +342,7 @@ void screenData() {
   // VOLUME
   tft.setTextColor(TFT_WHITE,tft.color565(204,102,153));
   // Off and Manual control: no beer, so the fermenter's total volume.
-  textOut(CENTER,&Swiss_911_Extra_Compressed_Regular18pt7b,170,179, " %.0f ", noBatch ? FMTData.FMTVolume : beerVolume);
+  textOut(CENTER,&Swiss_911_Extra_Compressed_Regular18pt7b,170,179, " %.0f ", noBatch ? FMTData.FMTVolume : co2BeerVolume());
   textOut(CENTER,&Swiss_911_Extra_Compressed_Regular12pt7b,170,204, "liters");
 
   if (noBatch) {

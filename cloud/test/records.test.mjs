@@ -154,3 +154,35 @@ test('SG readings: graph correction (Povoto/docs/sg-readings.md, "Gráficos")', 
   assert.ok(csv[0].endsWith(';flags;SGStored;ABVStored'));
   assert.ok(csv[1].endsWith(';0;1,04000;2,00'));
 });
+
+test('volume rebase: last rebase in the state line (Povoto/docs/volume-rebase.md)', () => {
+  const [first, second] = parseBody(fixture('2026-12-volume-rebase.ndjson'), NOW).states;
+  assert.deepEqual([first.rebaseEpoch, first.rebaseAnchorEpoch, first.rebaseAnchorSG, first.rebaseSGBefore,
+    first.rebaseSGAfter], [1790001400, 0, 1.046, 1.0218, 1.0201]);
+  assert.equal(second.rebaseAnchorEpoch, 1790000150);
+  const older = parseBody(fixture('2026-11-sg-readings.ndjson'), NOW).states[0];
+  assert.deepEqual([older.rebaseEpoch, older.rebaseAnchorEpoch, older.rebaseSGAfter], [null, null, null]);
+});
+
+test('volume rebase: graph correction from the anchor, no step', async () => {
+  const { correctedSgAbv } = await import('../src/format.ts');
+  const og = 1.046;
+  const row = (epoch, sg) => ({ epoch, sg, abv: 3, flags: 0 });
+  // No reading: the drop from the OG scales by (OG - after) / (OG - before).
+  const rebases = [{ epoch: 5000, anchor_epoch: 0, anchor_sg: 1.046, sg_before: 1.0218, sg_after: 1.0201 }];
+  const f = (og - 1.0201) / (og - 1.0218);
+  const [sg, abv] = correctedSgAbv(row(4000, 1.0300), og, [], rebases);
+  assert.ok(Math.abs(sg - (og - 0.016 * f)) < 1e-12);
+  assert.ok(Math.abs(abv - 3 * f) < 1e-9);
+  // The last stored row before the rebase meets the SG right after it.
+  assert.ok(Math.abs(correctedSgAbv(row(4999, 1.0218), og, [], rebases)[0] - 1.0201) < 1e-12);
+  assert.deepEqual(correctedSgAbv(row(5000, 1.0200), og, [], rebases), [1.02, 3]); // after it
+  // With a reading: only the rows from its collection on, the drop from the measured SG.
+  const readings = [{ epoch: 2000, registered_epoch: 2600, sg: 1.030, sg_before: 1.030 }];
+  const anchored = [{ epoch: 5000, anchor_epoch: 2000, anchor_sg: 1.030, sg_before: 1.0218, sg_after: 1.0201 }];
+  assert.deepEqual(correctedSgAbv(row(1500, 1.0350), og, readings, anchored), [1.035, 3]); // pinned
+  const g = (1.030 - 1.0201) / (1.030 - 1.0218);
+  assert.ok(Math.abs(correctedSgAbv(row(4000, 1.0250), og, readings, anchored)[0] - (1.030 - 0.005 * g)) < 1e-12);
+  // Continuity at the anchor: a row at the collection keeps the measured SG.
+  assert.ok(Math.abs(correctedSgAbv(row(2000, 1.0300), og, readings, anchored)[0] - 1.030) < 1e-12);
+});

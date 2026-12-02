@@ -133,6 +133,7 @@ and an empty daily headspace. The filesystems are mounted before
 | Daily headspace (24 h) | `/store/dailyhs.bin` | `pvt_counters/dailyHs` |
 | Material additions | `/store/additions.bin` | `pvt_counters/additions` |
 | SG readings | `/store/sgreadings.bin` | `pvt_counters/sgReadings` |
+| Volume rebases (2026-12) | `/store/rebases.bin` | (new) |
 
 Schema 4 (2026-11-12): floats and doubles of the five data namespaces are stored
 as integers holding their bits (`putUInt` / `putULong64`, 1 entry) instead of
@@ -205,6 +206,14 @@ registered or undone and emptied at a new batch and at a factory reset. Until
 2026-11-12 it was the blob `additions` of pvt_counters (up to 44 NVS entries),
 erased at boot without migration. The former `addedPlato`
 key of pvt_batch is no longer read or written.
+
+Air and reference volume (docs/vent.md section 4, docs/volume-rebase.md, 2026-12-02) add to
+pvt_counters the floats `airRef` (partial pressure of the air of the filling at the batch's start
+temperature, bar abs; missing = 0, no air tracked) and `vRef` (reference beer volume, L; missing or not
+positive = NAN, fixed at the next vent). The volume rebases are the record file `/store/rebases.bin` (the
+whole `VolumeRebaseRecord_t`, up to 8 entries; another size or a count above 8 reads as empty), written at
+each rebase and emptied at a new batch. `co2MolsPerLiter` keeps its meaning for the fallback: the produced
+CO2 per liter, now of `vRef`.
 
 SG readings (docs/sg-readings.md) add to pvt_counters the doubles `co2AdjL`
 (CO2 adjustment, mol/L, either sign) and `ventFlowL` (flow-model CO2 vented,

@@ -283,6 +283,15 @@ struct CountersData_t {
   double co2AdjustPerLiter;
   double ventFlowPerLiter;
   float flowLevelCandidate;
+  // Air of the filling still in the headspace (docs/vent.md, section 4): its partial pressure
+  // at the batch's start temperature (bar abs). Every vent and dump takes the same fraction of
+  // every gas; 0 = no air (purged below 0.1%, or not tracked).
+  float airPartialRef;
+  // Reference beer volume (L, docs/extract.md): the divisor of the per-liter CO2 quantities
+  // and the volume of the dissolved CO2. Fixed at the first vent from the typed volume (or
+  // at the third from the headspace without one); then changed only by dumps, additions
+  // and rebases (docs/volume-rebase.md). NAN = not fixed yet (beerVolume is used).
+  float beerVolumeRef;
 } __attribute__((packed));
 
 #define TEMP_STATE_STABLE          0
@@ -365,6 +374,48 @@ struct SGReadingsRecord_t {
 extern SGReadingsRecord_t SGReadingsRecord;
 bool readSGReadingsRecordFromNIV();
 bool writeSGReadingsRecordToNIV();
+
+// Rebases of the reference beer volume (record file /store/rebases.bin, the whole struct;
+// docs/volume-rebase.md). Each one keeps its origin, so V_ref can be recomputed later
+// (Vh x F_new / F_old) without measuring again. The oldest is dropped when full.
+constexpr uint8_t VOLUME_REBASES_MAX = 8;
+enum : uint8_t {
+  VOLUME_REBASE_VENT = 0,  // FMTVolume - the mean apparent headspace of the vents (page button)
+  VOLUME_REBASE_TYPED = 1, // the initial beer volume edited on the batch page
+};
+struct VolumeRebaseEntry_t {
+  uint32_t epoch;          // local NTP epoch of the rebase (0 = no NTP)
+  uint8_t origin;          // VOLUME_REBASE_*
+  float volumeBefore;      // V_ref (L)
+  float volumeAfter;
+  // Origin of a vent rebase (NAN/0 for a typed one):
+  float headspaceMean;     // mean of the hourly means of the apparent headspace (L)
+  float headspaceSE;       // standard error of that mean, by hours (L)
+  float slope;             // least squares over the vents (L/h)
+  float slopeSE;
+  float pressure;          // mean gauge pressure of the vents (bar)
+  float setPoint;          // pressure set point (bar)
+  float airFraction;       // air in the headspace at the rebase
+  uint32_t windowStart;    // epoch of the first vent of the window
+  float windowHours;       // first to last vent
+  uint16_t vents;
+  uint8_t hours;           // hours with vents
+  float flowLevelFactor;   // in force: V_ref = FMTVolume - Vh x F_new / F_old
+  float fmtVolume;
+  // SG of the batch right before and after, and the anchor of the graph correction (the last
+  // registered SG reading before the rebase: SG measured and collection epoch; OG and 0 without).
+  float sgBefore;
+  float sgAfter;
+  float anchorSG;
+  uint32_t anchorEpoch;
+} __attribute__((packed));
+struct VolumeRebaseRecord_t {
+  uint8_t count;
+  VolumeRebaseEntry_t entries[VOLUME_REBASES_MAX];
+};
+extern VolumeRebaseRecord_t VolumeRebaseRecord;
+bool readVolumeRebaseRecordFromNIV();
+bool writeVolumeRebaseRecordToNIV();
 
 // Function prototypes
 void povotoDataInit();

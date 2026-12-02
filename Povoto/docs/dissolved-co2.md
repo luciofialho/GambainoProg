@@ -10,7 +10,7 @@ total = totalMolsEjected + CO2InSolution + headSpaceCO2Mols
 
 A fase gasosa medida é `G = totalMolsEjected + headSpaceCO2Mols` (`gasPhaseCO2Mols()`), que não depende do modelo de D. H é o equilíbrio de Henry de `CO2DissolvedMols(P, SG, T, volume)`.
 
-O Henry usa a **pressão parcial do CO2**, `P_abs·(1 − y)`, com P_abs = P + Patm e `y` a fração de vapor de água e etanol do gás saturado, pela mesma função do vent (`VentModel::ventVaporFraction`, `docs/vent.md` seção 4; T do líquido e `beerABV`). Isso reduz H em 1–2% (≈0,1–0,25 mol em 100 L, ~0,05–0,1 ponto de SG, quase constante no lote). O ar do headspace no início do lote continua sem correção (item cosmético do backlog). A troca de firmware deve ser feita entre lotes: no equilíbrio o dissolvido desce em 30 min, enquanto o buffer de Henry restaurado se renova.
+O Henry usa a **pressão parcial do CO2**, `P_abs·(1 − y)`, com P_abs = P + Patm e `y` a fração de vapor de água e etanol do gás saturado, pela mesma função do vent (`VentModel::ventVaporFraction`, `docs/vent.md` seção 4; T do líquido e `beerABV`). Isso reduz H em 1–2% (≈0,1–0,25 mol em 100 L, ~0,05–0,1 ponto de SG, quase constante no lote). Desde 02/12/2026 também se desconta o **ar do enchimento** ainda no headspace: `p_CO2 = P_abs·(1 − y) − P_ar` (docs/vent.md, seção 4). No lote de 29/11 o Henry com o headspace tomado como CO2 puro dava 1,462 mol na primeira linha, num mosto fervido sem CO2; esse valor entrou na linha de base do integral e a produção ficou ~1,46 mol abaixo (~1,5 ponto de SG). Agora o dissolvido começa perto de zero. O volume é o V_ref (docs/volume-rebase.md). A troca de firmware deve ser feita entre lotes: no equilíbrio o dissolvido desce em 30 min, enquanto o buffer de Henry restaurado se renova.
 
 ## 1. Estados
 
@@ -189,7 +189,7 @@ Nucleação mais longa que a janela: o que sai depois da janela, com D < H, cont
 - Purga no half-life com produção: a cerveja volta a Henry com CO2 produzido que o half-life não vê (ele só
   enxerga G). No bench, 0,8 mol a 0,3 g/L/d: −0,20 pt (antes −0,41). O mesmo vale para qualquer queda de
   pressão no half-life.
-- O erro do ar no headspace no início (sem correção) afeta o estado inicial e o equilíbrio como antes.
+- O ar do enchimento é acompanhado supondo o headspace bem misturado (cada vent tira a mesma fração de todo gás). Estratificação (CO2 mais denso perto do líquido) não é modelada; o teste é o Vh aparente corrigido ficar plano ao longo da purga (docs/vent.md, seção 5).
 - Os limiares do armado (0,3 por 1 h) não têm dados de calibração: nenhum lote registrou adição de fermentáveis. Com hop creep, 0,3 por 1 h pode ser atingido sem refermentação (no 159 houve sequências > 0,5 de até 73 min); o custo é voltar ao equilíbrio (Henry no limiar), que foi o comportamento de sempre durante a fermentação.
 
 ## 8. Estimativa da janela de nucleação

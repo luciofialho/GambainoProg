@@ -144,15 +144,39 @@ mols  = C_ar(P̄)·razão(P̄)/√Z(P̄)·nível · P̄/√T_gás · fator · t_
     água), x_etanol pela fração molar a partir do ABV que o firmware já estima
     (`beerABV`; etanol 0,789 g/mL, resto do volume como água): 4,7 mbar com 5% ABV a
     20 °C, ~0 no início do lote.
-  - Mols de CO2 = mols contados × (1 − y), tanto na contagem pela vazão quanto na do
-    lado do fermentador (aplicada ao valor escolhido). O Vh aparente e a razão entre
-    as duas contagens continuam com os mols totais (a queda inclui o vapor).
+  - Mols de CO2 = mols contados × (1 − y − x_ar), tanto na contagem pela vazão quanto na do
+    lado do fermentador (aplicada ao valor escolhido; x_ar: ar do enchimento, abaixo). O Vh
+    aparente e a razão entre as duas contagens continuam com os mols totais (a queda inclui o
+    vapor e o ar).
   - Exemplos: y = 2,0% (20 °C, 0,2 bar, sem ABV), 2,4% (5% ABV), 1,0% (5% ABV, 1,9 bar),
     0,75% (10 °C, 5% ABV, 1 bar). `python tests/vent_bench.py` confere as pressões de
     saturação e estes valores.
   - `/ventstatus` mostra a fração do último vent.
   - A mesma fração também é usada no Henry (`CO2DissolvedMols`): a lei vale para a pressão
     parcial do CO2, `P_abs·(1 − y)` (`docs/dissolved-co2.md`).
+- **Ar do enchimento no headspace** (02/12/2026; análise do lote de 29/11 em
+  `tests/air_vref_replay.py`): no início do lote o headspace é ar e vapor. A pressão parcial do
+  ar é acompanhada **sem volume** (`CountersData.airPartialRef`, bar abs na temperatura de
+  início do lote, chave `airRef`):
+  - lote novo: `P_ar = startPressure + Patm − p_vapor(startTemperature)`; segue a temperatura do
+    gás (mols e volume constantes);
+  - todo vent (contado ou não, inclusive o de segurança no Conditioning), o Dump/SG sample (P2
+    assentada / P1), a queda de pressão de uma task Gas e o Valve Open da página Control (leitura
+    2 s depois do fechamento, pelo expoente politrópico): `P_ar ×= P_depois/P_antes`
+    (absolutas, assentadas), porque a saída leva a mesma fração de todo gás; uma subida (CO2
+    injetado) não muda nada; a adição de líquido comprime o ar com o resto (`H/(H − Vₐ)`);
+  - abaixo de 0,1% da pressão o ar deixa de ser acompanhado (0). No lote de 29/11: < 1% a partir
+    do vent ~214, < 0,1% a partir do 325 (cada vent de 6% da pressão manométrica tira só ~2% da
+    absoluta);
+  - x_ar = P_ar / P_abs na abertura. A vazão é a da **mistura**: M e γ pela fração molar (cv
+    ponderado), Z só na parte de CO2 (`VentModel::gasAirRatio`, `gasZ`; fração 0 = o modelo do
+    CO2, idêntico). A 65% de ar a mistura sai ~13,5% mais rápido em mols. O vapor continua como
+    antes (com a vazão do CO2, fração y descontada); a conversão ar → CO2 e o expoente 1,29 não
+    mudam;
+  - o tempo do vent também usa a mistura; o Henry usa `p_CO2 = P_abs·(1 − y) − P_ar`
+    (docs/dissolved-co2.md), e o CO2 do headspace só a pressão parcial do CO2 (seção 5);
+  - Relief: `VentAirFraction`, `VentAirMols`; Cold: `AirPartialPressure`.
+  - Lote começado por um firmware anterior: sem a chave, nada é acompanhado (como antes).
 - Só em Fermenting; nos outros modos o vent controla a pressão sem contar
   (`VentCounted` = `none`).
 - **Duas contagens, sempre**: a do modelo de vazão (`VentFlowMols`) e a do lado
@@ -215,7 +239,15 @@ O erro do atraso vai com 1/t: ±0,8% numa abertura de 1 s. O erro do sensor: 0,2
 ## 5. Vh aparente e headspace
 
 `Vh_aparente = mols·R·T_gás / Δ(P/Z)`, com Δ entre `P_on` extrapolada (a
-subida pela fermentação durante a abertura, como antes) e a pressão assentada.
+subida pela fermentação durante a abertura, como antes) e a pressão assentada. Mols e Z são os
+da mistura com o ar do enchimento (seção 4): no lote de 29/11, os vents 1–6 (60–65% de ar) davam
+23,1–25,1 L como CO2 puro e dão 26,4–28,4 L com a mistura.
+
+**CO2 no headspace** (`headSpaceCO2Mols`): só o CO2, `V·p_CO2/(Z·R·T)`, com
+`p_CO2 = P_abs − p_vapor − P_ar` (antes: os mols acima da pressão de início do lote, com o ar
+contado como CO2 nos vents). Como os vents também contam só o CO2, o ar nunca entra no balanço; e
+uma mudança da Patm não vira gás. A soma "CO2 ventado + CO2 do headspace" é a mesma das duas formas
+(replay do lote de 29/11: 23,616 contra 23,613 mol), sem contar o ar duas vezes.
 
 - Alimenta a média de 24 h e a EMA com as regras de antes (janelas de task não
   medem; os 3 primeiros vents inicializam a EMA pela média geométrica).
@@ -278,7 +310,8 @@ O nome da planilha continua **Relief**. Colunas novas: `GasTemperature`,
 `VentMeanPressure`, `VentCoolingFactor`, `VentFlowConstant`,
 `FlowLevelFactor`, `VentFlowMols`, `VentFermenterSideMols`,
 `VentCounted`, `VentDropPercent`, `VentVaporFraction` (no lugar de `LiquidMassInGasVentingPercent`),
-`VentTargetDropPercent`, `HeadSpaceApparent`. `EjectedMolsWithVaporAtLog` são os mols contados
+`VentTargetDropPercent`, `HeadSpaceApparent`, `VentAirFraction` e `VentAirMols` (no fim; desde
+02/12/2026 `VentFlowMols` e `HeadSpaceApparent` são da mistura com o ar). `EjectedMolsWithVaporAtLog` são os mols contados
 do vent com o vapor (`EjectedMolsAtLog` é só o CO2). A coluna `VentOutOfRange` saiu em 27/10/2026.
 
 ## 10. Válvula: Valve da página Control e Relief once

@@ -30,9 +30,18 @@ struct GraphSGCorrection {
   uint8_t count;
   uint32_t epoch[SG_READINGS_MAX];   // a point up to this time takes the factor
   float factor[SG_READINGS_MAX];     // (OG - SG measured) / (OG - SG before)
+  // Volume rebases (docs/volume-rebase.md), in order: a point from the anchor up to the
+  // rebase takes SG' = A - (A - SG) x factor.
+  uint8_t rebaseCount;
+  uint32_t rebaseEpoch[VOLUME_REBASES_MAX];
+  uint32_t rebaseAnchorEpoch[VOLUME_REBASES_MAX]; // collection of the last reading before it (0 = none)
+  float rebaseAnchorSG[VOLUME_REBASES_MAX];       // its measured SG, or the OG
+  float rebaseFactor[VOLUME_REBASES_MAX];         // (A - SG after) / (A - SG before)
 };
 // Factor of one reading, or 1 when it cannot be computed.
 float sgReadingFactor(float og, float sgMeasured, float sgBefore);
+// Factor of one volume rebase from its anchor A (OG or the last reading), or 1.
+float volumeRebaseFactor(float anchor, float sgBefore, float sgAfter);
 GraphSGCorrection graphSGCorrection();
 // Corrected SG and ABV of a stored point (unchanged when not applicable).
 void graphApplySGCorrection(GraphHistoryPoint &point, const GraphSGCorrection &correction);

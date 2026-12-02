@@ -26,7 +26,7 @@ static constexpr float SG_MAX = 1.200f;
 static constexpr double CANDIDATE_MIN_VENT_FLOW_PER_LITER = 0.05;
 
 float sgAdjustmentMols() {
-  return float(CountersData.co2AdjustPerLiter * beerVolume);
+  return float(CountersData.co2AdjustPerLiter * co2BeerVolume());
 }
 
 // Fermenting and Conditioning: a batch with its CO2 balance.
@@ -94,6 +94,13 @@ float sgReadingFactor(float og, float sgMeasured, float sgBefore) {
   return factor >= 0.5f && factor <= 1.5f ? factor : 1.0f;
 }
 
+// Volume rebase (docs/volume-rebase.md): the drop from the anchor (the last SG reading before
+// it, or the OG) scales as the CO2 produced since then. Same limits as a reading, and the same
+// in the cloud (cloud/src/format.ts).
+float volumeRebaseFactor(float anchor, float sgBefore, float sgAfter) {
+  return sgReadingFactor(anchor, sgAfter, sgBefore);
+}
+
 GraphSGCorrection graphSGCorrection() {
   GraphSGCorrection c = {};
   c.og = BatchData.batchOG;
@@ -105,22 +112,42 @@ GraphSGCorrection graphSGCorrection() {
     c.factor[c.count] = sgReadingFactor(c.og, entry.sgMeasured, entry.sgBefore);
     ++c.count;
   }
+  for (uint8_t i = 0; i < VolumeRebaseRecord.count && i < VOLUME_REBASES_MAX; ++i) {
+    const VolumeRebaseEntry_t &entry = VolumeRebaseRecord.entries[i];
+    const float anchor = entry.anchorEpoch ? entry.anchorSG : c.og;
+    const float factor = volumeRebaseFactor(anchor, entry.sgBefore, entry.sgAfter);
+    if (!entry.epoch || factor == 1.0f) continue;
+    c.rebaseEpoch[c.rebaseCount] = entry.epoch;
+    c.rebaseAnchorEpoch[c.rebaseCount] = entry.anchorEpoch;
+    c.rebaseAnchorSG[c.rebaseCount] = anchor;
+    c.rebaseFactor[c.rebaseCount] = factor;
+    ++c.rebaseCount;
+  }
   return c;
 }
 
 // Each reading rescales the points stored before its SG was typed (they carry
 // the previous adjustment, also those between the collection and the typing):
 // the points before the first of two readings take both factors, so the line
-// has no step.
+// has no step. Then each rebase, in order, rescales the drop from its anchor of
+// the points between the anchor and the rebase (those before the anchor are
+// pinned by the reading).
 void graphApplySGCorrection(GraphHistoryPoint &point, const GraphSGCorrection &c) {
   if (point.flags & GRAPH_SYNTHETIC) return;
   float factor = 1.0f;
   for (uint8_t i = 0; i < c.count; ++i) {
     if (point.epoch < c.epoch[i]) factor *= c.factor[i];
   }
-  if (factor == 1.0f) return;
-  if (isfinite(point.sg)) point.sg = c.og - (c.og - point.sg) * factor;
-  if (isfinite(point.abv)) point.abv *= factor;
+  if (factor != 1.0f) {
+    if (isfinite(point.sg)) point.sg = c.og - (c.og - point.sg) * factor;
+    if (isfinite(point.abv)) point.abv *= factor;
+  }
+  for (uint8_t i = 0; i < c.rebaseCount; ++i) {
+    if (point.epoch >= c.rebaseEpoch[i] || point.epoch < c.rebaseAnchorEpoch[i] || !isfinite(point.sg)) continue;
+    const float before = point.sg;
+    point.sg = c.rebaseAnchorSG[i] - (c.rebaseAnchorSG[i] - before) * c.rebaseFactor[i];
+    if (isfinite(point.abv) && c.og - before > 0.002f) point.abv *= (c.og - point.sg) / (c.og - before);
+  }
 }
 
 // ===== Actions (loop) =====
@@ -158,7 +185,7 @@ static void sendReadingLog(const SGReadingEntry_t &entry, const char *outcome) {
   row.sgMeasured = entry.sgMeasured;
   row.sgBefore = entry.sgBefore;
   row.co2AdjustMols = registered ? entry.adjustPerLiter * entry.beerVolume : NAN;
-  row.co2AdjustPrevMols = entry.prevAdjustPerLiter * beerVolume;
+  row.co2AdjustPrevMols = entry.prevAdjustPerLiter * co2BeerVolume();
   row.flowLevelCandidate = entry.flowLevelCandidate;
   doTaskDataLog(row);
 }
@@ -183,7 +210,7 @@ static void startCollection() {
   entry.adjustPerLiter = NAN;
   entry.prevAdjustPerLiter = CountersData.co2AdjustPerLiter;
   entry.ventFlowPerLiter = CountersData.ventFlowPerLiter;
-  entry.beerVolume = beerVolume;
+  entry.beerVolume = co2BeerVolume();
   entry.flowLevelFactor = FMTData.flowLevelFactor;
   entry.flowLevelCandidate = NAN;
   entry.mode = SetPointData.mode;
@@ -273,7 +300,7 @@ static void registerReading(float sg) {
   CountersData.flowLevelCandidate = candidate > 0.0 ? float(candidate) : NAN;
   entry->sgMeasured = sg;
   entry->adjustPerLiter = CountersData.co2AdjustPerLiter;
-  entry->beerVolume = beerVolume;
+  entry->beerVolume = co2BeerVolume();
   entry->flowLevelCandidate = CountersData.flowLevelCandidate;
   entry->registeredEpoch = NTPEpoch();
   entry->state = SG_READING_REGISTERED;

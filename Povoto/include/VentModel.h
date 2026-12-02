@@ -131,45 +131,80 @@ inline double coolingFactor(double pOnAbs, double pMeanAbs, double exponent) {
   return pow(pOnAbs / pMeanAbs, (exponent - 1.0) / (2.0 * exponent));
 }
 
-// Effective CO2 flow constant: C_air * ratio / sqrt(Z) * level.
-inline double co2FlowConstant(const Curve &c, double level, double pGauge, double patm, double tKelvin) {
-  return flowConstantAir(c, pGauge, patm) * co2AirRatio((double)c.beta, pGauge, patm) /
-      sqrt(co2Z(pGauge + patm, tKelvin)) * level;
+// ----- Air in the headspace (docs/vent.md, section 4) -----
+// Early in a batch the headspace still holds the air of the filling: the vented gas is a mixture
+// of air (mole fraction airFraction) and CO2. Molar mass and gamma by mole fraction (cv weighted),
+// Z only on the CO2 part (B of air ~ -0.008 L/mol, cross virial ignored). The vapor stays as for
+// pure CO2 (counted with the CO2 flow, fraction y discounted afterwards). airFraction 0 gives
+// exactly the CO2 functions.
+inline double mixtureMolarMass(double airFraction) {
+  return airFraction * M_AIR + (1.0 - airFraction) * M_CO2;
+}
+
+inline double mixtureGamma(double airFraction) {
+  const double cv = airFraction / (GAMMA_AIR - 1.0) + (1.0 - airFraction) / (GAMMA_CO2 - 1.0);
+  return 1.0 + 1.0 / cv;
+}
+
+inline double gasZ(double pAbs, double tKelvin, double airFraction) {
+  const double z = co2Z(pAbs, tKelvin);
+  return airFraction > 0.0 ? 1.0 + (1.0 - fmin(airFraction, 1.0)) * (z - 1.0) : z;
+}
+
+// Mixture/air molar flow at the same pressures and temperature (co2AirRatio for airFraction 0).
+inline double gasAirRatio(double beta, double pGauge, double patm, double airFraction) {
+  if (!(airFraction > 0.0)) return co2AirRatio(beta, pGauge, patm);
+  const double x = fmin(airFraction, 1.0);
+  const double pUp = pGauge + patm;
+  const double scale = sqrt(M_AIR / mixtureMolarMass(x));
+  const double psiAir = seriesPsi(pUp, patm, beta, GAMMA_AIR);
+  if (!(psiAir > 0.0)) return scale;
+  return scale * seriesPsi(pUp, patm, beta, mixtureGamma(x)) / psiAir;
+}
+
+// Effective flow constant of the headspace gas: C_air * ratio / sqrt(Z) * level (CO2 with airFraction 0).
+inline double co2FlowConstant(const Curve &c, double level, double pGauge, double patm, double tKelvin,
+                              double airFraction = 0.0) {
+  return flowConstantAir(c, pGauge, patm) * gasAirRatio((double)c.beta, pGauge, patm, airFraction) /
+      sqrt(gasZ(pGauge + patm, tKelvin, airFraction)) * level;
 }
 
 struct VentCount {
-  double moles;      // total moles out of the fermenter (CO2 + vapor)
+  double moles;      // total moles out of the fermenter (CO2 + air + vapor)
   double pMeanGauge; // log mean of the absolute pressures at opening and closing
   double cooling;    // sqrt(T0 / T) at the mean pressure
   double flowConstant;
 };
 
-// CO2 moles out of one vent: C(P_mean) * P_mean / sqrt(T) * cooling * t.
-// pCloseGauge is the pressure read right after closing (gas still cold).
+// Moles out of one vent: C(P_mean) * P_mean / sqrt(T) * cooling * t, C of the headspace gas
+// (airFraction of air, the rest CO2). pCloseGauge is the pressure read right after closing (gas
+// still cold).
 inline VentCount ventMoles(const Curve &c, double level, double openSeconds, double pOnGauge,
-                           double pCloseGauge, double patm, double tGasKelvin, double exponent) {
+                           double pCloseGauge, double patm, double tGasKelvin, double exponent,
+                           double airFraction = 0.0) {
   VentCount out = {0.0, NAN, NAN, NAN};
   const double pOn = pOnGauge + patm, pClose = pCloseGauge + patm;
   const double pMean = logMean(pOn, pClose);
   if (!(pMean > patm) || !(tGasKelvin > 0.0)) return out;
   out.pMeanGauge = pMean - patm;
   out.cooling = coolingFactor(pOn, pMean, exponent);
-  out.flowConstant = co2FlowConstant(c, level, out.pMeanGauge, patm, tGasKelvin);
+  out.flowConstant = co2FlowConstant(c, level, out.pMeanGauge, patm, tGasKelvin, airFraction);
   const double seconds = fmax(0.0, openSeconds);
   out.moles = out.flowConstant * pMean / sqrt(tGasKelvin) * out.cooling * seconds;
   if (!isfinite(out.moles) || out.moles < 0.0) out.moles = 0.0;
   return out;
 }
 
-// Opening time for a CO2 headspace to settle from pOn to pTarget (gauge).
+// Opening time for the headspace gas to settle from pOn to pTarget (gauge).
 inline double ventSeconds(const Curve &c, double level, double headspace, double pOnGauge,
-                          double pTargetGauge, double patm, double tGasKelvin, double exponent) {
+                          double pTargetGauge, double patm, double tGasKelvin, double exponent,
+                          double airFraction = 0.0) {
   const double pOn = pOnGauge + patm, pTarget = pTargetGauge + patm;
   if (!(headspace > 0.0) || !(pTarget < pOn) || !(pTarget > 0.5 * patm) || !(tGasKelvin > 0.0)) return NAN;
   const double moles = headspace / (R * tGasKelvin) *
-      (pOn / co2Z(pOn, tGasKelvin) - pTarget / co2Z(pTarget, tGasKelvin));
+      (pOn / gasZ(pOn, tGasKelvin, airFraction) - pTarget / gasZ(pTarget, tGasKelvin, airFraction));
   const double pMean = logMean(pOn, pTarget);
-  const double rate = co2FlowConstant(c, level, pMean - patm, patm, tGasKelvin) * pMean /
+  const double rate = co2FlowConstant(c, level, pMean - patm, patm, tGasKelvin, airFraction) * pMean /
       sqrt(tGasKelvin) * coolingFactor(pOn, pMean, exponent);
   return rate > 0.0 ? moles / rate : NAN;
 }
@@ -180,11 +215,11 @@ inline double isothermalAfter(double pOnGauge, double pReadGauge, double patm, d
   return pOn * pow(pRead / pOn, 1.0 / exponent) - patm;
 }
 
-// Headspace that loses `moles` of CO2 between two settled pressures.
+// Headspace that loses `moles` of its gas between two settled pressures.
 inline double apparentHeadspace(double moles, double pOnGauge, double pAfterIsoGauge, double patm,
-                                double tGasKelvin) {
+                                double tGasKelvin, double airFraction = 0.0) {
   const double pOn = pOnGauge + patm, pAfter = pAfterIsoGauge + patm;
-  const double delta = pOn / co2Z(pOn, tGasKelvin) - pAfter / co2Z(pAfter, tGasKelvin);
+  const double delta = pOn / gasZ(pOn, tGasKelvin, airFraction) - pAfter / gasZ(pAfter, tGasKelvin, airFraction);
   return delta > 0.0 ? moles * R * tGasKelvin / delta : NAN;
 }
 

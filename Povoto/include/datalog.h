@@ -76,6 +76,8 @@ struct ReliefLogData {
   const char *dailyState;    // "valid", "hold" or "ema"
   float reliefDropRatio;     // fermenter side / flow model = measured / expected drop (docs/alarms.md)
   const char *reliefCheck;   // "ok", "partial", "no-effect" or "" (not checked)
+  float ventAirFraction;     // air of the filling in the vented gas (docs/vent.md, section 4)
+  float ventAirMols;         // counted moles x ventAirFraction
 };
 
 // One row of the Task log per finished or cancelled task, sent after the
@@ -127,6 +129,15 @@ struct TaskLogData {
   float co2AdjustMols;     // new adjustment x beer volume
   float co2AdjustPrevMols; // previous adjustment x beer volume
   float flowLevelCandidate; // NAN = none
+  // Volume rebase (docs/volume-rebase.md): only in the "Volume rebase" rows; NAN / -1 in the others.
+  float volumeRefBefore;   // V_ref (L)
+  float volumeRefAfter;
+  float rebaseHeadspace;   // mean apparent headspace of the window (L)
+  float rebaseHeadspaceSE;
+  float rebaseSlope;       // L/h
+  float rebaseSlopeSE;
+  int rebaseVents;
+  float rebaseSGAfter;     // SG right after (SGBefore: right before)
 };
 
 // [ADDITIONS] Empty addition columns of a task row (and the SG reading ones).
@@ -138,6 +149,9 @@ inline void clearTaskLogAdditionFields(TaskLogData &data) {
   data.addHeadspaceShift = -1;
   data.sgMeasured = data.sgBefore = data.co2AdjustMols = data.co2AdjustPrevMols = NAN;
   data.flowLevelCandidate = NAN;
+  data.volumeRefBefore = data.volumeRefAfter = data.rebaseHeadspace = data.rebaseHeadspaceSE = NAN;
+  data.rebaseSlope = data.rebaseSlopeSE = data.rebaseSGAfter = NAN;
+  data.rebaseVents = -1;
 }
 
 void doDataLog();

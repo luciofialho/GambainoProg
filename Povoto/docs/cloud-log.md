@@ -69,6 +69,7 @@ curta):
 | `av`, `dc`, `ac`, `ab`, `aa` | volume adicionado (L), dumps (`dumpCount`), adições registradas, ABV total e ABV adicionado (%), para as duas páginas de estatísticas (desde 11/2026, migração 0007; ausentes = firmware anterior) |
 | `ma` | ajuste de CO2 das leituras de SG (mol), linha "CO2 adjustment" das estatísticas (desde 11/2026, migração 0008) |
 | `gu`, `gr`, `gm`, `gb` | última leitura de SG registrada: hora da coleta e do registro, SG medida e SG calculada na coleta (ausentes sem leitura; fora do estado se ele passar de 399 bytes). A nuvem guarda cada leitura que vê (`sg_readings`) e corrige com elas o SG e o ABV dos gráficos e do CSV como a placa (`docs/sg-readings.md`); duas leituras na mesma janela deixam só a última |
+| `xu`, `xa`, `xs`, `xb`, `xf` | último rebase do volume de referência: hora, âncora (coleta da última leitura de SG antes dele, 0 = nenhuma: a OG), SG da âncora, SG antes e depois (desde 12/2026, migração 0009). Revezam com `gu`…`gb`: um estado leva a leitura, o seguinte o rebase (limite de 400 bytes do SideKick). A nuvem guarda cada rebase que vê (`volume_rebases`) e corrige os gráficos e o CSV como a placa (`docs/volume-rebase.md`) |
 | `hs`, `hr`, `ae` | fase 2: versões dos snapshots de set points e regras, edições aceitas |
 
 ## Log sintético (modo debug)

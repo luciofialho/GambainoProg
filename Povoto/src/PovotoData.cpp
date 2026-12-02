@@ -198,11 +198,14 @@ CountersData_t CountersData = {
   .addCO2ExcessGL = 0.0,
   .co2AdjustPerLiter = 0.0, // SG readings: none
   .ventFlowPerLiter = 0.0,
-  .flowLevelCandidate = NAN
+  .flowLevelCandidate = NAN,
+  .airPartialRef = 0.0f,  // no air tracked
+  .beerVolumeRef = NAN    // not fixed
 };
 
 AdditionsRecord_t AdditionsRecord = {}; // [ADDITIONS]
 SGReadingsRecord_t SGReadingsRecord = {};
+VolumeRebaseRecord_t VolumeRebaseRecord = {};
 
 // =============
 
@@ -575,6 +578,14 @@ bool readCountersDataFromEEPROM() {
   if (!isfinite(CountersData.ventFlowPerLiter) || CountersData.ventFlowPerLiter < 0.0)
     CountersData.ventFlowPerLiter = 0.0;
   CountersData.flowLevelCandidate = store.getFloat("flowCand", defaultCountersData.flowLevelCandidate);
+  // Air and reference volume: without the keys (a batch started by an older firmware) no air
+  // is tracked and V_ref is fixed from the headspace at the next vent.
+  CountersData.airPartialRef = store.getFloat("airRef", defaultCountersData.airPartialRef);
+  if (!isfinite(CountersData.airPartialRef) || CountersData.airPartialRef < 0.0f || CountersData.airPartialRef > 3.0f)
+    CountersData.airPartialRef = 0.0f;
+  CountersData.beerVolumeRef = store.getFloat("vRef", defaultCountersData.beerVolumeRef);
+  if (!isfinite(CountersData.beerVolumeRef) || CountersData.beerVolumeRef <= 0.0f)
+    CountersData.beerVolumeRef = NAN;
   store.end();
   return true;
 }
@@ -622,6 +633,8 @@ bool writeCountersDataToNIV() {
   saved = (store.putDouble("co2AdjL", CountersData.co2AdjustPerLiter) == sizeof(CountersData.co2AdjustPerLiter)) && saved;
   saved = (store.putDouble("ventFlowL", CountersData.ventFlowPerLiter) == sizeof(CountersData.ventFlowPerLiter)) && saved;
   saved = (store.putFloat("flowCand", CountersData.flowLevelCandidate) == sizeof(CountersData.flowLevelCandidate)) && saved;
+  saved = (store.putFloat("airRef", CountersData.airPartialRef) == sizeof(CountersData.airPartialRef)) && saved;
+  saved = (store.putFloat("vRef", CountersData.beerVolumeRef) == sizeof(CountersData.beerVolumeRef)) && saved;
   store.end();
   if (!saved) Serial.println("NVS: CountersData save incomplete");
   return noteStorageWrite(saved, "counters");
@@ -667,6 +680,24 @@ bool writeSGReadingsRecordToNIV() {
   const bool saved = writeDataRecord(SG_READINGS_RECORD, &SGReadingsRecord, sizeof(SGReadingsRecord));
   if (!saved) Serial.println("SG readings: save to the record file failed");
   return noteStorageWrite(saved, "SG readings");
+}
+
+// Volume rebases (docs/volume-rebase.md): record file /store/rebases.bin; another size or an
+// impossible count starts empty. Cleared at a new batch.
+static const char VOLUME_REBASES_RECORD[] = "rebases.bin";
+
+bool readVolumeRebaseRecordFromNIV() {
+  VolumeRebaseRecord = {};
+  if (!readDataRecord(VOLUME_REBASES_RECORD, &VolumeRebaseRecord, sizeof(VolumeRebaseRecord)) ||
+      VolumeRebaseRecord.count > VOLUME_REBASES_MAX)
+    VolumeRebaseRecord = {};
+  return true;
+}
+
+bool writeVolumeRebaseRecordToNIV() {
+  const bool saved = writeDataRecord(VOLUME_REBASES_RECORD, &VolumeRebaseRecord, sizeof(VolumeRebaseRecord));
+  if (!saved) Serial.println("Volume rebases: save to the record file failed");
+  return noteStorageWrite(saved, "volume rebases");
 }
 
 // Only the stability fields, written on state transitions.
@@ -867,6 +898,8 @@ void povotoDataInit() {
     Serial.println("Additions record load failed, using an empty record");
   if (!readSGReadingsRecordFromNIV())
     Serial.println("SG readings record load failed, using an empty record");
+  if (!readVolumeRebaseRecordFromNIV())
+    Serial.println("Volume rebases record load failed, using an empty record");
   if (!readFeedbackFromNIV())
     Serial.println("Feedback data load failed, using defaults");
 
@@ -916,6 +949,10 @@ void resetCountersForNewBatch() {
   CountersData.flowLevelCandidate = NAN;
   SGReadingsRecord = {};
   writeSGReadingsRecordToNIV();
+  // Air of the filling and reference volume (docs/vent.md section 4, docs/volume-rebase.md).
+  VolumeRebaseRecord = {};
+  writeVolumeRebaseRecordToNIV();
+  resetAirAndVolumeForNewBatch();
 
   resetHeadspaceFilterTracking();
   resetCO2MolsProducedPerLiterTracking();

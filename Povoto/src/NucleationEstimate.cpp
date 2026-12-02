@@ -86,8 +86,8 @@ static String molText(float mol, int decimals) {
 
 static void emit(const Nucleation::Result &r, byte taskType) {
   // The reference rate in g/L/d, the unit of GasCO2Rate.
-  const String baseline = (isfinite(r.baselineSlope) && beerVolume > 0.0f)
-      ? String(r.baselineSlope * 86400.0f * 44.01f / beerVolume, 2) : String("n/a");
+  const String baseline = (isfinite(r.baselineSlope) && co2BeerVolume() > 0.0f)
+      ? String(r.baselineSlope * 86400.0f * 44.01f / co2BeerVolume(), 2) : String("n/a");
   String details = String("TaskType=") + taskTypeName(taskType) +
     ", TaskDurationMin=" + String(r.taskMinutes, 1) +
     ", DissolvedCO2Mode=" + taskMode +
@@ -101,8 +101,8 @@ static void emit(const Nucleation::Result &r, byte taskType) {
     ", BlockSigma=" + molText(r.blockSigma, 4) +
     ", PeakBlockExcess=" + molText(r.peakBlockExcess, 3) +
     ", SettledOn=" + Nucleation::settledOnLabel(r.settledOn) +
-    ", PostTaskRate=" + ((isfinite(r.postSlope) && beerVolume > 0.0f)
-        ? String(r.postSlope * 86400.0f * 44.01f / beerVolume, 2) : String("n/a")) +
+    ", PostTaskRate=" + ((isfinite(r.postSlope) && co2BeerVolume() > 0.0f)
+        ? String(r.postSlope * 86400.0f * 44.01f / co2BeerVolume(), 2) : String("n/a")) +
     ", Quality=" + Nucleation::qualityLabel(r.quality);
   if (r.reason[0]) details += String(" (") + r.reason + ")";
   details += String(", ObservedMin=") + String(r.observedMinutes, 0) + ", ResolutionMin=10";

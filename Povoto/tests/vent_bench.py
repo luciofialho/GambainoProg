@@ -155,6 +155,34 @@ def extrapolation_checks():
     return ok
 
 
+def air_checks():
+    """Air of the filling in the headspace (docs/vent.md, section 4): fraction 0 is the CO2 model exactly,
+    fraction 1 the air curve of the venting test, and in between the mixture flows faster in moles
+    (batch of 29/11/2026: 1.137 at 65% of air and 0.5 bar)."""
+    print("\nAir in the vented gas (mixture flow, Z on the CO2 part):")
+    ok = True
+    for p in (0.5, 1.0, 1.9):
+        co2 = vm.co2_flow_constant(CURVE, 1.0, p, PATM, T0)
+        same = vm.co2_flow_constant(CURVE, 1.0, p, PATM, T0, 0.0) == co2
+        air = vm.co2_flow_constant(CURVE, 1.0, p, PATM, T0, 1.0) / vm.flow_constant_air(CURVE, p, PATM)
+        mix = vm.co2_flow_constant(CURVE, 1.0, p, PATM, T0, 0.65) / co2
+        good = same and abs(air - 1.0) < 1e-12 and 1.10 < mix < 1.17
+        ok = ok and good
+        print(f"  {p:.1f} bar: x 0 identical {same}, x 1 / air curve {air:.6f}, x 0.65 / CO2 {mix:.4f} "
+              f"{'ok' if good else 'FAIL'}")
+    vh = 30.0
+    p_on, p_target = 0.53, 0.50
+    t = vm.vent_seconds(CURVE, 1.0, vh, p_on, p_target, PATM, T0, 1.29, 0.6)
+    moles = vh / (vm.R * T0) * ((p_on + PATM) / vm.gas_z(p_on + PATM, T0, 0.6)
+                                - (p_target + PATM) / vm.gas_z(p_target + PATM, T0, 0.6))
+    back = vm.apparent_headspace(moles, p_on, p_target, PATM, T0, 0.6)
+    good = abs(back - vh) < 1e-9 and t < vm.vent_seconds(CURVE, 1.0, vh, p_on, p_target, PATM, T0, 1.29)
+    ok = ok and good
+    print(f"  60% air, 30 L, 0.53 -> 0.50 bar: t {t:.3f} s (shorter than for CO2), Vh back {back:.6f} L "
+          f"{'ok' if good else 'FAIL'}")
+    return ok
+
+
 def main():
     global CURVE
     ok = True
@@ -190,6 +218,7 @@ def main():
         print(f"  {sp} bar, gas 6 K warmer, liquid T used   count {r['err_n']:+.3f}%  Vh {r['err_vh']:+.3f}%")
     ok = extrapolation_checks() and ok
     ok = vapor_checks() and ok
+    ok = air_checks() and ok
     print("\nRESULT:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

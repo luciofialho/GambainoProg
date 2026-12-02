@@ -167,8 +167,9 @@ static float liquidStartBeerVolumeL = NAN;
 static unsigned long liquidStartMillis = 0;
 static uint32_t liquidStartReliefCount = 0;
 
+// The beer volume of the CO2 accounting: V_ref once fixed (docs/volume-rebase.md).
 void additionsLiquidTaskStarted() {
-  liquidStartBeerVolumeL = beerVolume;
+  liquidStartBeerVolumeL = co2BeerVolume();
   liquidStartMillis = millis();
   liquidStartReliefCount = CountersData.totalReliefCount;
 }
@@ -179,7 +180,7 @@ static bool liquidTaskRecent() {
 }
 
 static float volumeBeforeAddition() {
-  return liquidTaskRecent() ? liquidStartBeerVolumeL : beerVolume;
+  return liquidTaskRecent() ? liquidStartBeerVolumeL : co2BeerVolume();
 }
 
 // ===== What the operator typed, and what it adds =====
@@ -469,6 +470,7 @@ static void applyAddition(const AdditionPlan &plan) {
     clearDailyHeadspace("addition"); // the EMA reconverges, as after a Liquid task
   }
   if (extractG > 0.0f) notifyFermentablesAdded();
+  beerVolumeRefAdd(volumeAdded); // docs/volume-rebase.md
   calculateFermentationState();
 
   AdditionEntry_t &entry = AdditionsRecord.entries[AdditionsRecord.count];
@@ -550,6 +552,7 @@ static void undoLastAddition() {
   bool headspaceRestored = false;
   if (entry.headspaceShifted && CountersData.totalReliefCount == entry.reliefCount)
     headspaceRestored = shiftHeadspaceForAddition(entry.volumeAdded);
+  beerVolumeRefAdd(-entry.volumeAdded);
   calculateFermentationState();
   writeCountersDataToNIV();
   writeAdditionsRecordToNIV();

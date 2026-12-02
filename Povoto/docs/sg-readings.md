@@ -16,7 +16,10 @@ constante.
   no início da coleta e P_m o CO2 que dá a SG medida. Uma leitura errada se corrige com outra leitura; para remover o ajuste,
   campo "CO2 Adjustment Per Liter" da página Counters = 0.
 - O ajuste é por litro da mistura (`co2AdjustPerLiter`, mol/L) e é diluído pelas adições como o
-  integral. Em mol, nos logs e nas estatísticas: `a × beerVolume`.
+  integral. Em mol, nos logs e nas estatísticas: `a × V_ref` (docs/volume-rebase.md).
+- **Rebase do volume** (docs/volume-rebase.md): a última leitura registrada continua exata. O CO2 da
+  coleta é refeito com o volume novo e o ajuste fica com a diferença; um erro do volume ou do nível de
+  vazão só pesa depois da última leitura.
 - Não mexe no `flowLevelFactor` nem no pool de açúcar das adições (Q): o ajuste não muda o excesso de CO2
   já realizado dos açúcares adicionados (aproximação).
 
@@ -66,6 +69,12 @@ F é o fator configurado na coleta e e_L o da coleta. Vazio (NAN) com e_L < 0,05
 é amplificado) ou F_cand ≤ 0. Fica em `CountersData.flowLevelCandidate` e no registro da leitura; nunca é
 aplicado (nem nos gráficos). Aproximações: a dívida do integral, os vents "fermenter-side" e um fator
 alterado no meio do lote não entram.
+
+**Com o rebase do volume a fórmula precisa mudar** (não implementado): ela supõe que só o CO2 ventado
+escala com o fator. Com V_ref vindo do vent (V_ref = FMTVolume − Vh, e o Vh aparente também escala com
+o fator), o CO2 por litro varia ≈ (1 + Vh/V) vezes mais, e F_cand sairia exagerado. Se um dia o fator for
+calibrado pela SG, o candidato deve ser resolvido junto com V_ref (busca numérica: o CO2 por litro na
+coleta, com o ventado, o Vh e V_ref refeitos para F, igual a P_m).
 
 ## Gráficos
 

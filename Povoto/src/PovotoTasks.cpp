@@ -9,6 +9,7 @@
 #include "NucleationRecord.h"
 #include "Additions.h"
 #include "SGReadings.h"
+#include "VolumeRebase.h"
 #include "IOTK.h"
 #include <IOTK_NTP.h>
 
@@ -115,6 +116,7 @@ static void endSGSample(bool collected) {
 
 static void startTask(byte type) {
   if (!tasksAllowed()) return;
+  volumeSuggestionClear("task"); // docs/volume-rebase.md: no task in the window
   endSGSample(false);
   nucleationTaskStarted(type); // reference of the nucleation estimate (hopping) or a disturbance
   openTaskLog(type);
@@ -140,7 +142,18 @@ static void endTask(unsigned long restWindowMinutes) {
 }
 
 
+// Gas (docs/vent.md, section 4): a fall of the pressure is a purge and takes the same fraction of
+// the air; a rise is CO2 injected.
+static float gasTaskStartPressure = NAN;
+
+static void gasTaskAir() {
+  if (taskWindowType != 2 || taskRestWindowActive) return;
+  headspaceAirPressureChange(gasTaskStartPressure, ControlData.pressure, "gas task");
+  gasTaskStartPressure = NAN;
+}
+
 void cancelActiveTask() {
+  gasTaskAir();
   endSGSample(false);
   nucleationTaskCancelled();
   closeTaskLog("cancelled", nullptr);
@@ -154,7 +167,11 @@ void startDumpTask() {
   dumpStartBeerVolumeL = beerVolume;
   startTask(1);
 }
-void startGasTask()            { startTask(2); }
+void startGasTask() {
+  if (!tasksAllowed()) return;
+  gasTaskStartPressure = ControlData.pressure;
+  startTask(2);
+}
 void startLiquidTask() {
   if (!tasksAllowed()) return;
   additionsLiquidTaskStarted(); // [ADDITIONS] V of the addition registered after it
@@ -181,7 +198,7 @@ void endDumpTask() {
   // The headspace recalculation treats the pressure loss during a dump as
   // liquid removal. Accumulate only a validated, positive inferred loss.
   const float dumpedThisTask = dumpStartBeerVolumeL - beerVolume;
-  scaleDissolvedCO2ForBeerVolume(dumpStartBeerVolumeL, beerVolume);
+  applyDumpToBeerVolume(dumpStartBeerVolumeL, beerVolume); // V_ref and the dissolved CO2 (docs/volume-rebase.md)
   if (isfinite(dumpedThisTask) && dumpedThisTask > 0.0f) {
     CountersData.dumpedVolume += dumpedThisTask;
     ++CountersData.dumpCount;
@@ -193,6 +210,7 @@ void endDumpTask() {
 }
 
 void endGasTask() {
+  gasTaskAir();
   closeTaskLog(taskEndOutcome, nullptr);
   endTask(FMTData.nucleationWindow);
 }

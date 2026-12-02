@@ -36,7 +36,8 @@ Consulta: página `/additions`, página Batch, dashboard (estatísticas), `/gets
 
 ## O que o Povoto calcula
 
-Com `V` (volume antes), `Vₐ`, extrato `S` (g) e etanol `m_eth` (g), `f = V/(V + Vₐ)` dilui tudo o que é
+Com `V` (volume antes: o V_ref, docs/volume-rebase.md, que passa a `V + Vₐ` no registro e volta no
+undo), `Vₐ`, extrato `S` (g) e etanol `m_eth` (g), `f = V/(V + Vₐ)` dilui tudo o que é
 "por litro": a diluição do mosto original `D`, o extrato adicionado `A`, o etanol adicionado `X`, o CO₂
 produzido `c` e o pool de açúcar. O extrato original equivalente é `E = E₀(OG)·D + A`, invertido em °P
 (`OE_eq`), e substitui o OE em todo o cálculo de SG e ABV.

@@ -1,6 +1,6 @@
 // Responses in the same formats as the Povoto's own endpoints, so its
 // /dashboard and /graphs pages run unchanged (Povoto/src/PovotoPages.cpp).
-import type { BatchRow, LogRow, SGReadingRow } from './db';
+import type { BatchRow, LogRow, SGReadingRow, VolumeRebaseRow } from './db';
 
 const MODE_OFF = 0;
 const MODE_FERMENTING = 2;
@@ -132,24 +132,38 @@ export function sgReadingFactor(og: number | null, measured: number, before: num
 
 // SG and ABV corrected by the readings (graphApplySGCorrection on the
 // device): a row from before a reading's SG was typed takes its factor;
-// synthetic points stay.
-export function correctedSgAbv(row: LogRow, og: number | null, readings: SGReadingRow[]): [number | null, number | null] {
+// synthetic points stay. Then each volume rebase, in order, rescales the drop
+// from its anchor A (the last reading before it, or the OG) of the rows from
+// the anchor to the rebase: SG' = A - (A - SG) x factor (Povoto/docs/volume-rebase.md).
+export function correctedSgAbv(row: LogRow, og: number | null, readings: SGReadingRow[],
+                               rebases: VolumeRebaseRow[] = []): [number | null, number | null] {
   if (og === null || (row.flags & 4)) return [row.sg, row.abv];
   let factor = 1;
   for (const r of readings) {
     if (row.epoch < r.registered_epoch) factor *= sgReadingFactor(og, r.sg, r.sg_before);
   }
-  if (factor === 1) return [row.sg, row.abv];
-  return [row.sg === null ? null : og - (og - row.sg) * factor, row.abv === null ? null : row.abv * factor];
+  let sg = row.sg === null ? null : og - (og - row.sg) * factor;
+  let abv = row.abv === null ? null : row.abv * factor;
+  for (const r of rebases) {
+    if (sg === null || row.epoch >= r.epoch || row.epoch < r.anchor_epoch) continue;
+    const anchor = r.anchor_epoch ? r.anchor_sg : og;
+    const f = sgReadingFactor(anchor, r.sg_after, r.sg_before);
+    if (f === 1) continue;
+    const before = sg;
+    sg = anchor - (anchor - before) * f;
+    if (abv !== null && og - before > 0.002) abv *= (og - sg) / (og - before);
+  }
+  return [sg, abv];
 }
 
 // handleGraphsCSV(): semicolons, decimal commas, blank for missing values.
 // SG and ABV_percent corrected by the SG readings; the stored values close the row.
-export function graphCsv(rows: LogRow[], og: number | null = null, readings: SGReadingRow[] = []): string {
+export function graphCsv(rows: LogRow[], og: number | null = null, readings: SGReadingRow[] = [],
+                         rebases: VolumeRebaseRow[] = []): string {
   const lines = ['epoch_local;datetime_local;SG;TempC;TempSetpointC;PressureBar;' +
     'PressureSetpointBar;gCO2_L_d;ABV_percent;flags;SGStored;ABVStored'];
   for (const row of rows) {
-    const [sg, abv] = correctedSgAbv(row, og, readings);
+    const [sg, abv] = correctedSgAbv(row, og, readings, rebases);
     lines.push([row.epoch, localIso(row.epoch), csvNumber(sg, 5), csvNumber(row.temp, 2),
       csvNumber(row.temp_sp, 2), csvNumber(row.press, 3), csvNumber(row.press_sp, 3),
       csvNumber(row.rate, 3), csvNumber(abv, 2), row.flags, csvNumber(row.sg, 5),

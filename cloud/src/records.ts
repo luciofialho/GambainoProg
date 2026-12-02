@@ -58,6 +58,13 @@ export interface StateRecord {
   readingRegistered: number | null;
   readingSG: number | null;
   readingSGBefore: number | null;
+  // Volume rebase (Povoto/docs/volume-rebase.md): the last one, in turn with
+  // the SG reading; null: none in this state, or older firmware.
+  rebaseEpoch: number | null;
+  rebaseAnchorEpoch: number | null; // 0 = no SG reading before it (anchor: the OG)
+  rebaseAnchorSG: number | null;
+  rebaseSGBefore: number | null;
+  rebaseSGAfter: number | null;
   // Phase 2: versions of the set point and rule snapshots, edits accepted.
   // null: firmware without phase 2.
   setpointHash: string | null;
@@ -181,6 +188,11 @@ function stateFrom(raw: Record<string, unknown>, nowUtc: number): StateRecord | 
     readingRegistered: raw.gr === undefined || raw.gr === null ? null : int(raw.gr, MIN_EPOCH, nowUtc + 86400),
     readingSG: num(raw.gm),
     readingSGBefore: num(raw.gb),
+    rebaseEpoch: raw.xu === undefined || raw.xu === null ? null : int(raw.xu, MIN_EPOCH, nowUtc + 86400),
+    rebaseAnchorEpoch: optionalInt(raw.xa, 0, nowUtc + 86400),
+    rebaseAnchorSG: num(raw.xs),
+    rebaseSGBefore: num(raw.xb),
+    rebaseSGAfter: num(raw.xf),
     setpointHash: hash(raw.hs),
     rulesHash: hash(raw.hr),
     editsAccepted: raw.ae === undefined ? null : raw.ae === 1,

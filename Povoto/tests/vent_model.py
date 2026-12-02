@@ -133,15 +133,47 @@ def cooling_factor(p_on_abs, p_mean_abs, exponent):
     return (p_on_abs / p_mean_abs) ** ((exponent - 1.0) / (2.0 * exponent))
 
 
-def co2_flow_constant(curve, level, p_gauge, patm, t_kelvin):
-    """Effective CO2 flow constant: C_air * ratio / sqrt(Z) * level."""
+# ----- Air in the headspace (VentModel.h, docs/vent.md section 4) -----
+# The vented gas is air (mole fraction air_fraction) and CO2: M and gamma by mole fraction
+# (cv weighted), Z only on the CO2 part; the vapor stays as for pure CO2. 0 = the CO2 functions.
+
+def mixture_molar_mass(air_fraction):
+    return air_fraction * M_AIR + (1.0 - air_fraction) * M_CO2
+
+
+def mixture_gamma(air_fraction):
+    cv = air_fraction / (GAMMA_AIR - 1.0) + (1.0 - air_fraction) / (GAMMA_CO2 - 1.0)
+    return 1.0 + 1.0 / cv
+
+
+def gas_z(p_abs, t_kelvin, air_fraction):
+    z = co2_z(p_abs, t_kelvin)
+    return 1.0 + (1.0 - min(air_fraction, 1.0)) * (z - 1.0) if air_fraction > 0 else z
+
+
+def gas_air_ratio(beta, p_gauge, patm, air_fraction):
+    """Mixture/air molar flow at the same pressures and temperature (co2_air_ratio for 0)."""
+    if not air_fraction > 0:
+        return co2_air_ratio(beta, p_gauge, patm)
+    x = min(air_fraction, 1.0)
+    p_up = p_gauge + patm
+    scale = math.sqrt(M_AIR / mixture_molar_mass(x))
+    psi_air = series_psi(p_up, patm, beta, GAMMA_AIR)
+    if not psi_air > 0:
+        return scale
+    return scale * series_psi(p_up, patm, beta, mixture_gamma(x)) / psi_air
+
+
+def co2_flow_constant(curve, level, p_gauge, patm, t_kelvin, air_fraction=0.0):
+    """Effective flow constant of the headspace gas: C_air * ratio / sqrt(Z) * level."""
     p_abs = p_gauge + patm
-    return (flow_constant_air(curve, p_gauge, patm) * co2_air_ratio(curve["beta"], p_gauge, patm)
-            / math.sqrt(co2_z(p_abs, t_kelvin)) * level)
+    return (flow_constant_air(curve, p_gauge, patm) * gas_air_ratio(curve["beta"], p_gauge, patm, air_fraction)
+            / math.sqrt(gas_z(p_abs, t_kelvin, air_fraction)) * level)
 
 
-def vent_moles(curve, level, open_seconds, p_on_gauge, p_close_gauge, patm, t_gas_kelvin, exponent):
-    """CO2 moles out of one vent: C(P_mean) P_mean / sqrt(T) * cooling * t.
+def vent_moles(curve, level, open_seconds, p_on_gauge, p_close_gauge, patm, t_gas_kelvin, exponent,
+               air_fraction=0.0):
+    """Moles out of one vent (CO2 + air + vapor): C(P_mean) P_mean / sqrt(T) * cooling * t.
 
     p_close_gauge is the pressure read right after closing (gas still cold);
     P_mean is the log mean of the absolute pressures at opening and closing.
@@ -152,21 +184,22 @@ def vent_moles(curve, level, open_seconds, p_on_gauge, p_close_gauge, patm, t_ga
     if not (p_mean > patm) or t_gas_kelvin <= 0:
         return 0.0, float("nan"), float("nan")
     cooling = cooling_factor(p_on, p_mean, exponent)
-    c = co2_flow_constant(curve, level, p_mean - patm, patm, t_gas_kelvin)
+    c = co2_flow_constant(curve, level, p_mean - patm, patm, t_gas_kelvin, air_fraction)
     seconds = max(0.0, open_seconds)
     return c * p_mean / math.sqrt(t_gas_kelvin) * cooling * seconds, p_mean - patm, cooling
 
 
-def vent_seconds(curve, level, headspace, p_on_gauge, p_target_gauge, patm, t_gas_kelvin, exponent):
-    """Opening time for the CO2 headspace to go from p_on to p_target (gauge, settled)."""
+def vent_seconds(curve, level, headspace, p_on_gauge, p_target_gauge, patm, t_gas_kelvin, exponent,
+                 air_fraction=0.0):
+    """Opening time for the headspace gas to go from p_on to p_target (gauge, settled)."""
     p_on = p_on_gauge + patm
     p_target = p_target_gauge + patm
     if not (headspace > 0 and p_target < p_on and p_target > patm * 0.5 and t_gas_kelvin > 0):
         return float("nan")
-    moles = headspace / (R * t_gas_kelvin) * (p_on / co2_z(p_on, t_gas_kelvin)
-                                              - p_target / co2_z(p_target, t_gas_kelvin))
+    moles = headspace / (R * t_gas_kelvin) * (p_on / gas_z(p_on, t_gas_kelvin, air_fraction)
+                                              - p_target / gas_z(p_target, t_gas_kelvin, air_fraction))
     p_mean = log_mean(p_on, p_target)
-    rate = (co2_flow_constant(curve, level, p_mean - patm, patm, t_gas_kelvin) * p_mean
+    rate = (co2_flow_constant(curve, level, p_mean - patm, patm, t_gas_kelvin, air_fraction) * p_mean
             / math.sqrt(t_gas_kelvin) * cooling_factor(p_on, p_mean, exponent))
     return moles / rate if rate > 0 else float("nan")
 
@@ -178,11 +211,12 @@ def isothermal_after(p_on_gauge, p_read_gauge, patm, exponent):
     return p_on * (p_read / p_on) ** (1.0 / exponent) - patm
 
 
-def apparent_headspace(moles, p_on_gauge, p_after_iso_gauge, patm, t_gas_kelvin):
-    """Vh = moles / delta(P / Z) * R T (CO2)."""
+def apparent_headspace(moles, p_on_gauge, p_after_iso_gauge, patm, t_gas_kelvin, air_fraction=0.0):
+    """Vh = moles / delta(P / Z) * R T (headspace gas)."""
     p_on = p_on_gauge + patm
     p_after = p_after_iso_gauge + patm
-    delta = p_on / co2_z(p_on, t_gas_kelvin) - p_after / co2_z(p_after, t_gas_kelvin)
+    delta = (p_on / gas_z(p_on, t_gas_kelvin, air_fraction)
+             - p_after / gas_z(p_after, t_gas_kelvin, air_fraction))
     return moles * R * t_gas_kelvin / delta if delta > 0 else float("nan")
 
 

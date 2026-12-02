@@ -41,7 +41,7 @@ Uma projeção do saldo foi testada no 160 e descartada. O ajuste exponencial (a
 
 Com o CO2 dissolvido em **equilíbrio** (geração confirmada, docs/dissolved-co2.md), a produção fica entre duas taxas da mesma janela:
 - **gás**: o saldo liberado (ejetado + headspace), a taxa acima;
-- **gás+dis**: gás mais a variação do dissolvido. O dissolvido entra **por litro** (`CO2InSolution / beerVolume` em cada amostra), para que uma mudança do volume de cerveja não vire degrau.
+- **gás+dis**: gás mais a variação do dissolvido. O dissolvido entra **por litro** (`CO2InSolution / V_ref` em cada amostra), para que uma mudança do volume de cerveja não vire degrau.
 
 Absorvendo, o gás é piso e o gás+dis fica perto do teto (a cerveja atrasa em relação ao equilíbrio). Liberando, é o contrário. O valor mostrado é o **ponto médio** (gás + dis/2). A **largura** é |dis| / ponto médio.
 
@@ -81,6 +81,9 @@ A estimativa é **só para leitura**: página inicial, rótulo `gCO2 [~x.x/L/d]`
 ```
 taxa [g/L/d] = ΔCO2 [mol] × 44,01 [g/mol] × 86 400 000 [ms/d] / (volume de cerveja [L] × Δt [ms])
 ```
+
+O volume de cerveja é o V_ref (docs/volume-rebase.md) desde 02/12/2026; antes, FMTVolume − headspace
+aplicado.
 
 - A taxa é **com sinal** (`beerCO2EvolutionGramsPerLiterPerDay`). A exibição corta valores negativos em 0.
 - Volume de cerveja inválido, CO2 total não finito ou Δt ≤ 0: taxa = 0.

@@ -19,6 +19,7 @@
 #include "PovotoAlarms.h"
 #include "VentingTest.h"
 #include "ValveCleaning.h"
+#include "VolumeRebase.h"
 #include "ExpansionTank.h"
 #include "LeakHold.h"
 #include "HoldTest.h"
@@ -172,6 +173,10 @@ static unsigned long reliefValveOpenedMillis = 0;
 // Valve held open by the Control page override (applyValveOverride()).
 static bool valveOverrideOpen = false;
 static unsigned long valveOverrideOpenSince = 0;
+// The air that left while the valve was held open (applyValveOverrideAir()).
+static float valveOverrideStartPressure = NAN;
+static bool valveOverrideAirPending = false;
+static unsigned long valveOverrideClosedMillis = 0;
 static constexpr unsigned long VALVE_OVERRIDE_OPEN_MAX_MS = 600000UL; // then back to Auto
 // A relief opened during a task (or its nucleation window) does not measure the
 // headspace: gas and volume are changing by unknown amounts.
@@ -311,6 +316,8 @@ static void updateBeerVolumeFromHeadspace() {
 
 
 
+static float airPartialPressure();
+
 float CO2DissolvedMols(float pressureBar, float sg, float temperatureC, float volumeL) {
   if (pressureBar <= 0.0f || volumeL <= 0.0f) {
     return 0.0f;
@@ -322,7 +329,10 @@ float CO2DissolvedMols(float pressureBar, float sg, float temperatureC, float vo
   // ethanol vapor, the same fraction the vent discounts (docs/vent.md, section 4).
   const float pAbs = pressureBar + Patm;
   const float vaporFraction = float(VentModel::ventVaporFraction(temperatureC, beerABV, pAbs));
-  const float pressureAtm = pAbs * (1.0f - vaporFraction) * 0.986923f; // constant is bar --> atm conversion
+  // Early in the batch the headspace still holds the air of the filling (docs/vent.md, section 4):
+  // only the rest is CO2.
+  const float pCO2 = fmaxf(0.0f, pAbs * (1.0f - vaporFraction) - airPartialPressure());
+  const float pressureAtm = pCO2 * 0.986923f; // constant is bar --> atm conversion
 
   float kH = kH_298 * expf(2400.0f * (1.0f / tempK - 1.0f / 298.15f));
 
@@ -386,13 +396,118 @@ struct VentResult {
   float apparentHeadspace; // flow moles / isothermal drop (NAN = not available)
   float dropPercent;       // isothermal drop / P_on extrapolated
   float vaporFraction;     // y: vapor of the liquid in the vented gas
+  float airFraction;       // air of the filling in the vented gas (docs/vent.md, section 4)
+  float airMoles;          // counted moles x airFraction
 };
-static VentResult ventResult = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, "none", NAN, NAN, 0.0f};
+static VentResult ventResult = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, "none", NAN, NAN, 0.0f, 0.0f, 0.0f};
 
 static float ventGasKelvin() {
   float t = gasTemperature();
   if (!isfinite(t) || t == NOTaTEMP || t < -20.0f || t > 60.0f) t = VENT_DEFAULT_GAS_C;
   return kelvin(t);
+}
+
+// ===== Air of the filling in the headspace (docs/vent.md, section 4) =====
+// Its partial pressure, without any volume: the headspace at the batch start is air and vapor;
+// the air follows the gas temperature (constant moles in a constant volume), and a vent, a dump
+// or a purge takes the same fraction of every gas, P_air x P_after / P_before (absolute,
+// settled). Below AIR_STOP_FRACTION of the pressure it is dropped (airPartialRef 0 = none).
+static constexpr float AIR_STOP_FRACTION = 0.001f;
+
+static double airReferenceKelvin() {
+  const float t = BatchData.startTemperature;
+  return kelvin((isfinite(t) && t > -5.0f && t < 60.0f) ? t : VENT_DEFAULT_GAS_C);
+}
+
+static float airPartialPressure() {
+  if (!(CountersData.airPartialRef > 0.0f)) return 0.0f;
+  return float(CountersData.airPartialRef * ventGasKelvin() / airReferenceKelvin());
+}
+
+float headspaceAirPartialPressure() {
+  return airPartialPressure();
+}
+
+float headspaceAirFraction(float pressureGauge) {
+  const float pAbs = pressureGauge + Patm;
+  const float air = airPartialPressure();
+  return (air > 0.0f && pAbs > 0.0f) ? fminf(1.0f, air / pAbs) : 0.0f;
+}
+
+// ratio = P_after / P_before of the whole headspace gas (absolute). Only falls take air out;
+// compression (an addition) is the only rise allowed (allowRise).
+static void scaleHeadspaceAir(double ratio, const char *reason, bool allowRise = false) {
+  if (!(CountersData.airPartialRef > 0.0f) || !isfinite(ratio) || !(ratio > 0.0)) return;
+  if (ratio >= 1.0 && !allowRise) return;
+  CountersData.airPartialRef = float(CountersData.airPartialRef * ratio);
+  if (headspaceAirFraction(ControlData.pressure) < AIR_STOP_FRACTION) {
+    CountersData.airPartialRef = 0.0f;
+    Serial.printf("[AIR] %s: air below %.1f%% of the pressure, no longer tracked\n", reason,
+                  AIR_STOP_FRACTION * 100.0f);
+  }
+}
+
+// A pressure change of the whole headspace gas (gauge, before and after; a rise is gas added,
+// which is CO2: nothing changes). Gas task, Valve Open of the Control page.
+void headspaceAirPressureChange(float beforeGauge, float afterGauge, const char *reason) {
+  if (!isfinite(beforeGauge) || !isfinite(afterGauge)) return;
+  scaleHeadspaceAir((afterGauge + Patm) / (beforeGauge + Patm), reason);
+}
+
+// ===== Reference beer volume (docs/volume-rebase.md) =====
+static bool beerVolumeRefFixed() {
+  const float v = CountersData.beerVolumeRef;
+  return isfinite(v) && v > 0.0f && isfinite(FMTData.FMTVolume) && v < FMTData.FMTVolume;
+}
+
+bool beerVolumeRefIsFixed() {
+  return beerVolumeRefFixed();
+}
+
+float co2BeerVolume() {
+  return beerVolumeRefFixed() ? CountersData.beerVolumeRef : beerVolume;
+}
+
+// New batch: the headspace is all air and vapor at the start pressure and temperature;
+// V_ref is fixed at the first vent.
+void resetAirAndVolumeForNewBatch() {
+  const float t = BatchData.startTemperature;
+  const double tC = (isfinite(t) && t > -5.0f && t < 60.0f) ? t : VENT_DEFAULT_GAS_C;
+  const double pAbs = (isfinite(BatchData.startPressure) ? BatchData.startPressure : 0.0f) + Patm;
+  const double air = pAbs - VentModel::ventVaporFraction(tC, 0.0, pAbs) * pAbs;
+  CountersData.airPartialRef = air > 0.0 ? float(air) : 0.0f;
+  CountersData.beerVolumeRef = NAN;
+  volumeSuggestionClear("new batch");
+  Serial.printf("[AIR] new batch: air %.4f bar at %.2f C\n", CountersData.airPartialRef, tC);
+}
+
+// V_ref is fixed once: at the first vent from the typed volume (less dumps, plus additions),
+// or without one at the third vent from the headspace (FMTVolume - applied headspace). Until
+// then the CO2 uses beerVolume, which is the same value, so nothing steps.
+static void fixBeerVolumeRefIfNeeded() {
+  if (beerVolumeRefFixed() || SetPointData.mode != MODE_FERMENTING) return;
+  const float typed = BatchData.initialBeerVolume - CountersData.dumpedVolume + additionsVolumeL();
+  float v = NAN;
+  const char *source = "";
+  if (CountersData.totalReliefCount >= 1 && isfinite(BatchData.initialBeerVolume) &&
+      BatchData.initialBeerVolume > 0.0f && typed > 0.0f && typed < FMTData.FMTVolume) {
+    v = typed;
+    source = "typed volume";
+  } else if (CountersData.totalReliefCount >= 3 && beerVolume > 0.0f && beerVolume < FMTData.FMTVolume) {
+    v = beerVolume;
+    source = "headspace";
+  }
+  if (!isfinite(v)) return;
+  CountersData.beerVolumeRef = v;
+  writeCountersDataToNIV();
+  Serial.printf("[VREF] fixed at %.3f L (%s)\n", v, source);
+}
+
+// [ADDITIONS] A registered addition adds its volume to V_ref (an undo takes it back).
+void beerVolumeRefAdd(float deltaL) {
+  if (!beerVolumeRefFixed() || !isfinite(deltaL)) return;
+  const float v = CountersData.beerVolumeRef + deltaL;
+  if (v > 0.0f && v < FMTData.FMTVolume) CountersData.beerVolumeRef = v;
 }
 
 // Headspace for the opening time: the applied value; before any, the
@@ -430,10 +545,11 @@ static void planVent(float pOnGauge) {
   ventPlan.gasTemperatureC = tK - 273.15;
   const double exponent = FMTData.FMTEffectiveVentingExponent;
   const VentModel::Curve &curve = FMTData.ventCurve;
+  const double air = headspaceAirFraction(pOnGauge);
   ventPlan.estimatedSeconds = VentModel::ventSeconds(curve, FMTData.flowLevelFactor, ventPlan.headspace, pOnGauge,
-      pOnGauge * (1.0 - FMTData.ventTargetDropPercent / 100.0), Patm, tK, exponent);
+      pOnGauge * (1.0 - FMTData.ventTargetDropPercent / 100.0), Patm, tK, exponent, air);
   ventPlan.safetySeconds = VentModel::ventSeconds(curve, FMTData.flowLevelFactor, ventPlan.smallestHeadspace, pOnGauge,
-      pOnGauge * (1.0 - VENT_SAFETY_DROP_FACTOR * FMTData.ventTargetDropPercent / 100.0), Patm, tK, exponent);
+      pOnGauge * (1.0 - VENT_SAFETY_DROP_FACTOR * FMTData.ventTargetDropPercent / 100.0), Patm, tK, exponent, air);
   float seconds = ventPlan.estimatedSeconds;
   ventPlan.limit = "estimate";
   if (isfinite(ventPlan.safetySeconds) && (!isfinite(seconds) || seconds > ventPlan.safetySeconds)) {
@@ -546,7 +662,7 @@ void co2ProducedTaskChange(byte nextType) {
   }
   const bool closing = co2WindowTask(taskWindowType);
   if (!closing && !co2WindowTask(nextType)) return;
-  sampleCO2MolsProduced(beerVolume, closing);
+  sampleCO2MolsProduced(co2BeerVolume(), closing);
   lastCO2ProducedPerLiterUpdateMillis = millis();
   if (closing)
     Serial.printf("[CO2 TASK] %s window: %+.3f mol not counted\n",
@@ -750,7 +866,7 @@ DissolvedCO2LogData getDissolvedCO2LogData() {
   data.calculationPressure = dissolvedCO2CalculationPressure();
   data.equilibriumMols = (!co2StateIsHalfLife(co2DissolvedState) && isfinite(henryMeanMols))
       ? henryMeanMols
-      : CO2DissolvedMols(data.calculationPressure, beerSG, ControlData.temperature, beerVolume);
+      : CO2DissolvedMols(data.calculationPressure, beerSG, ControlData.temperature, co2BeerVolume());
   data.gasRate = co2GasRate;
   return data;
 }
@@ -802,7 +918,7 @@ static void addHenrySample(unsigned long now) {
   }
   HenrySample &s = henryBuffer[(henryStart + henryCount) % HENRY_MEAN_SAMPLES];
   s.millisStamp = now;
-  s.henryMols = CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, beerVolume);
+  s.henryMols = CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, co2BeerVolume());
   s.pressure = ControlData.pressure;
   ++henryCount;
   updateHenryMeans();
@@ -832,6 +948,37 @@ void scaleDissolvedCO2ForBeerVolume(float volumeBefore, float volumeAfter) {
                 volumeAfter, co2DissolvedEstimationModeLabel());
 }
 
+// A dump removes beer of the same composition: the per-liter quantities stay, V_ref falls by the
+// volume the headspace recalculation found, and the dissolved CO2 follows (docs/volume-rebase.md).
+void applyDumpToBeerVolume(float beerBefore, float beerAfter) {
+  const float dumped = beerBefore - beerAfter;
+  if (beerVolumeRefFixed() && isfinite(dumped) && dumped > 0.0f) {
+    const float before = CountersData.beerVolumeRef, after = before - dumped;
+    if (after > 0.0f) {
+      CountersData.beerVolumeRef = after;
+      Serial.printf("[VREF] dump: %.3f -> %.3f L\n", before, after);
+      scaleDissolvedCO2ForBeerVolume(before, after);
+      return;
+    }
+  }
+  scaleDissolvedCO2ForBeerVolume(beerBefore, beerAfter);
+}
+
+// Rebase of V_ref: the dissolved CO2 is Henry per liter x V_ref, so it follows the volume; the
+// Henry samples, the integral's baseline and the transition reference too, so that nothing is
+// counted as production (docs/volume-rebase.md).
+void scaleDissolvedCO2ForReferenceVolume(double ratio) {
+  if (!isfinite(ratio) || !(ratio > 0.0)) return;
+  for (uint16_t i = 0; i < henryCount; ++i)
+    henryBuffer[(henryStart + i) % HENRY_MEAN_SAMPLES].henryMols *= ratio;
+  updateHenryMeans();
+  const double before = CountersData.CO2InSolution;
+  CountersData.CO2InSolution *= ratio;
+  if (co2ProducedTotalInitialized) lastCO2ProducedDissolvedMols += CountersData.CO2InSolution - before;
+  if (isfinite(CountersData.co2TransHenryRef)) CountersData.co2TransHenryRef *= float(ratio);
+  co2GasBaselineValid = false;
+}
+
 static void recomputeDissolvedCO2MolsFromCurrentState() {
   static unsigned long lastUpdateMillis = 0;
   static bool startGuardActive = false;
@@ -845,8 +992,8 @@ static void recomputeDissolvedCO2MolsFromCurrentState() {
   lastUpdateMillis = now;
 
   // Batch start: no dissolved CO2 until the pressure rises above the start
-  // pressure; the equilibrium amount then counts as produced (it is the air in
-  // the headspace that makes it an overestimate, until the reliefs purge it).
+  // pressure; then Henry on the CO2 partial pressure (the air of the filling
+  // is not CO2, docs/vent.md section 4), which starts near zero.
   if (CountersData.totalReliefCount == 0 &&
       ControlData.pressure <= BatchData.startPressure) {
     CountersData.CO2InSolution = 0.0;
@@ -861,7 +1008,7 @@ static void recomputeDissolvedCO2MolsFromCurrentState() {
   if (!co2StateIsHalfLife(co2DissolvedState)) {
     // 30-min mean of Henry (current pressure until the first sample).
     CountersData.CO2InSolution = isfinite(henryMeanMols) ? double(henryMeanMols)
-        : CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, beerVolume);
+        : CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, co2BeerVolume());
     (void)leavingStartGuard;
     co2PreviousDissolvedState = co2DissolvedState;
     co2GasBaselineValid = false;
@@ -888,7 +1035,7 @@ static void recomputeDissolvedCO2MolsFromCurrentState() {
     return;
   }
   const double gas = gasPhaseCO2Mols();
-  const double equilibrium = CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, beerVolume);
+  const double equilibrium = CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, co2BeerVolume());
   if (!isfinite(gas) || !isfinite(equilibrium)) {
     co2GasBaselineValid = false;
     return;
@@ -924,28 +1071,27 @@ Nucleation::Reference nucleationFitReference(uint32_t nowMs, bool taskSeen, uint
   }, nowMs, taskSeen, lastTaskMs);
 }
 
-// CO2 in the headspace above the start: real gas (Z of CO2) at the gas
-// temperature now and at the batch start (docs/vent.md). The atmospheric part
-// is subtracted at both ends, as with the gauge pressures before.
-static double headspaceMolesAboveAtmosphere(double gauge, double tKelvin, double volume) {
+// CO2 in the headspace (docs/vent.md, section 5): the partial pressure of the CO2 (absolute, less the
+// vapor of the liquid and the air of the filling) in the applied headspace, real gas (Z of CO2) at the
+// gas temperature. Only the CO2, as the vents count only the CO2: the air never enters the balance,
+// and a change of Patm is not gas.
+static double headspaceCO2Moles(double gauge, double tKelvin, double volume) {
   const double pAbs = gauge + Patm;
-  return volume / (CONST_R * tKelvin) *
-      (pAbs / VentModel::co2Z(pAbs, tKelvin) - Patm / VentModel::co2Z(Patm, tKelvin));
+  const double vapor = VentModel::ventVaporFraction(ControlData.temperature, beerABV, pAbs) * pAbs;
+  const double pCO2 = pAbs - vapor - airPartialPressure();
+  if (!(pCO2 > 0.0)) return 0.0;
+  return volume * pCO2 / (VentModel::co2Z(pCO2, tKelvin) * CONST_R * tKelvin);
 }
 
 static void recomputeHeadspaceCO2MolsFromCurrentState() {
   const float currentTemperatureK = ventGasKelvin();
-  const float initialTemperatureK = kelvin(BatchData.startTemperature);
   if (!isfinite(CountersData.headSpaceVolume) || CountersData.headSpaceVolume <= 0.0f ||
-      !isfinite(currentTemperatureK) || currentTemperatureK <= 0.0f ||
-      !isfinite(initialTemperatureK) || initialTemperatureK <= 0.0f ||
-      !isfinite(ControlData.pressure) || !isfinite(BatchData.startPressure)) {
+      !isfinite(currentTemperatureK) || currentTemperatureK <= 0.0f || !isfinite(ControlData.pressure)) {
     headSpaceCO2Mols = 0.0f;
     return;
   }
 
-  headSpaceCO2Mols = headspaceMolesAboveAtmosphere(ControlData.pressure, currentTemperatureK, CountersData.headSpaceVolume)
-                   - headspaceMolesAboveAtmosphere(BatchData.startPressure, initialTemperatureK, CountersData.headSpaceVolume);
+  headSpaceCO2Mols = headspaceCO2Moles(ControlData.pressure, currentTemperatureK, CountersData.headSpaceVolume);
   if (!isfinite(headSpaceCO2Mols) || headSpaceCO2Mols < 0.0f) {
     headSpaceCO2Mols = 0.0f;
   }
@@ -989,6 +1135,8 @@ bool shiftHeadspaceForAddition(float deltaL) {
   const double headspaceCO2Before = headSpaceCO2Mols;
   if (!isfinite(deltaL) || !isfinite(before) || before <= 0.0f ||
       !applyFilteredHeadspace(before + deltaL)) return false;
+  // The air is compressed (or expanded back by an undo) with the rest of the gas.
+  scaleHeadspaceAir(double(before) / CountersData.headSpaceVolume, "addition", true);
   recomputeHeadspaceCO2MolsFromCurrentState();
   const double jump = double(headSpaceCO2Mols) - headspaceCO2Before;
   double toDissolved = 0.0;
@@ -1116,6 +1264,7 @@ void resetDailyHeadspaceTracking() {
 void clearDailyHeadspace(const char *reason) {
   const float before = dailyHsState == DAILY_HS_VALID ? dailyHsValue : CountersData.dailyHs.heldValue;
   resetDailyHeadspaceTracking();
+  volumeSuggestionClear(reason); // the volume changed: the window of the suggested volume restarts
   // The volume changed by an unknown amount: let the EMA reconverge quickly
   // (it decays back to 0.05 by itself).
   headspaceFilterAlpha = 0.5f;
@@ -1151,7 +1300,7 @@ static void resetBeerCO2Evolution() {
 static float gasPhaseCO2Rate(unsigned long now) {
   if (co2EvolutionCount < CO2_GAS_RATE_MIN_SAMPLES || taskWindowType != 0 ||
       (lastTaskMillis != 0 && now - lastTaskMillis < CO2_TASK_QUIET_MS) ||
-      !isfinite(beerVolume) || beerVolume <= 0.0f)
+      !isfinite(co2BeerVolume()) || co2BeerVolume() <= 0.0f)
     return NAN;
   for (uint16_t i = 0; i < co2EvolutionCount; ++i) {
     const CO2EvolutionSample &s = co2EvolutionHistory[(co2EvolutionStart + i) % CO2_EVOLUTION_HISTORY_SIZE];
@@ -1171,7 +1320,7 @@ static float gasPhaseCO2Rate(unsigned long now) {
   const double elapsedMs = (lastTime - firstTime) / avgWindow;
   if (elapsedMs <= 0.0) return NAN;
   return (lastMols - firstMols) / avgWindow * CO2MOLAR_MASS * 86400000.0
-      / (double(beerVolume) * elapsedMs);
+      / (double(co2BeerVolume()) * elapsedMs);
 }
 
 // ===== CO2 buffers across a reboot (docs/gco2-rate.md) =====
@@ -1380,7 +1529,8 @@ static void recomputeBeerCO2EvolutionFromCurrentState() {
   // gCO2/L/d is the net CO2 released by the beer: ejected + headspace
   // (docs/gco2-rate.md). The dissolved CO2 is not in the rate.
   const double gasMols = gasPhaseCO2Mols();
-  if (!isfinite(beerVolume) || beerVolume <= 0.0f || !isfinite(gasMols)) {
+  const float volume = co2BeerVolume();
+  if (!isfinite(volume) || volume <= 0.0f || !isfinite(gasMols)) {
     beerCO2EvolutionGramsPerLiterPerDay = 0.0f;
     return;
   }
@@ -1404,13 +1554,13 @@ static void recomputeBeerCO2EvolutionFromCurrentState() {
         co2EvolutionHistory[(co2EvolutionStart + co2EvolutionCount - 1) % CO2_EVOLUTION_HISTORY_SIZE];
     const double stepMs = double(now - previous.millisStamp);
     externalStep = stepMs > 0.0 && (gasMols - previous.gasMols) * CO2MOLAR_MASS * 86400000.0
-        / (double(beerVolume) * stepMs) > CO2_EXTERNAL_STEP_GPLD;
+        / (double(volume) * stepMs) > CO2_EXTERNAL_STEP_GPLD;
   }
   co2EvolutionLastReliefCount = CountersData.totalReliefCount;
 
   // Per litre, so a change of the beer volume is not a step of the dissolved CO2.
   const float dissolvedPerL = co2DissolvedState == CO2_STATE_EQUILIBRIUM && isfinite(CountersData.CO2InSolution)
-      ? float(CountersData.CO2InSolution / double(beerVolume)) : NAN;
+      ? float(CountersData.CO2InSolution / double(volume)) : NAN;
   const uint16_t index = (co2EvolutionStart + co2EvolutionCount) % CO2_EVOLUTION_HISTORY_SIZE;
   co2EvolutionHistory[index] = {now, ControlData.pressure, gasMols, externalStep, dissolvedPerL};
   ++co2EvolutionCount;
@@ -1453,7 +1603,7 @@ static void recomputeBeerCO2EvolutionFromCurrentState() {
   // Preserve the signed net change; clamp only when presenting the result.
   beerCO2EvolutionGramsPerLiterPerDay = deltaMols
       * CO2MOLAR_MASS * 86400000.0
-      / (double(beerVolume) * elapsedMs);
+      / (double(volume) * elapsedMs);
 
   // Keep the last rate from a mature window, with its time, so that after a
   // reboot it can be reported while the new window is still short. Persisted
@@ -1591,7 +1741,7 @@ static float co2TransitionTargetHenry() {
   const float pressure = SetPointData.setPointPressure > 0.0f ? SetPointData.setPointPressure : ControlData.pressure;
   const float temperature = (SetPointData.setPointTemp > -50.0f && SetPointData.setPointTemp < 100.0f)
       ? SetPointData.setPointTemp : ControlData.temperature;
-  return CO2DissolvedMols(pressure, beerSG, temperature, beerVolume);
+  return CO2DissolvedMols(pressure, beerSG, temperature, co2BeerVolume());
 }
 
 // Relative trend (1/h) of gCO2/L/d: least-squares slope over the last hour
@@ -1622,7 +1772,7 @@ static void startCO2Transition(unsigned long now, bool rateIsStable) {
   CountersData.co2TransStart = now;
   CountersData.co2TransDir = CO2_TRANS_UNKNOWN;
   CountersData.co2TransHenryRef = isfinite(henryMeanMols)
-      ? henryMeanMols : CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, beerVolume);
+      ? henryMeanMols : CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, co2BeerVolume());
   const float rate = getReportedCO2EvolutionGramsPerLiterPerDay();
   if (rateIsStable && co2EvolutionCount >= CO2_RULE_MIN_SAMPLES && isfinite(rate)) {
     CountersData.co2TransRate = fmaxf(0.0f, rate);
@@ -1953,6 +2103,8 @@ DumpRecalcResult applyDumpWindowHeadspaceRecalc(float headspaceBeforeL, float pr
   const float p2Abs = (isfinite(exponent) && exponent > 0.0f)
       ? p1Abs * powf(p2ReadAbs / p1Abs, 1.0f / exponent) : p2ReadAbs;
   result.pressureAfterIsoBar = p2Abs - Patm;
+  scaleHeadspaceAir(double(p2Abs) / p1Abs, "dump"); // docs/vent.md, section 4
+  volumeSuggestionClear("dump");
 
   float headAfter = headspaceBeforeL * (p1Abs / p2Abs);
   if (headAfter < 0.0f) {
@@ -2343,12 +2495,12 @@ static const char *reliefCheckLabel(uint8_t check) {
 
 // Fermenter-side moles of the vent: settled drop of P/Z over the reference
 // headspace (NAN without the pressures or the headspace).
-static double fermenterSideMoles(double tKelvin) {
+static double fermenterSideMoles(double tKelvin, double airFraction) {
   const float reference = CountersData.headSpaceVolume;
   if (!isfinite(pressureOnReliefExtrap) || !isfinite(adjustedPressureAfterRelief) ||
       !isfinite(reference) || !(reference > 0.0f)) return NAN;
   const double pOn = pressureOnReliefExtrap + Patm, pAfter = adjustedPressureAfterRelief + Patm;
-  return (pOn / VentModel::co2Z(pOn, tKelvin) - pAfter / VentModel::co2Z(pAfter, tKelvin)) *
+  return (pOn / VentModel::gasZ(pOn, tKelvin, airFraction) - pAfter / VentModel::gasZ(pAfter, tKelvin, airFraction)) *
          reference / (CONST_R * tKelvin);
 }
 
@@ -2685,8 +2837,9 @@ static void estimatePreviousReliefPolytropicExponent() {
 }
 
 void processPressure(bool afterRelief) {
-  // Capture the old volume before a vent can update the headspace below.
-  const float beerVolumeBeforeEvent = beerVolume;
+  // The divisor of the produced CO2 (V_ref, docs/volume-rebase.md); before it is fixed, the
+  // old beer volume, captured before a vent can update the headspace below.
+  const float beerVolumeBeforeEvent = co2BeerVolume();
   updateBeerVolumeFromHeadspace();
   const float reliefPressureReachedTarget = pressureReachedTarget;
   const unsigned long reliefPressureReachedTargetMillis = pressureReachedTargetMillis;
@@ -2708,6 +2861,10 @@ void processPressure(bool afterRelief) {
     if (afterRelief) { // safety vent: close the cycle without accounting
       pressureAfterRelief = ControlData.pressure;
       pressureAfterReliefMillis = pressureAcquiredMillis;
+      // The air leaves with the rest of the gas (docs/vent.md, section 4).
+      const float settled = adjustedPressureForPostRelief(pressureAfterRelief, pressureAfterReliefMillis);
+      if (isfinite(pressureOnReliefMeas) && isfinite(settled))
+        scaleHeadspaceAir((settled + Patm) / (pressureOnReliefMeas + Patm), "vent");
       pressureReachedTarget = 0;
       pressureReachedTargetMillis = 0;
     }
@@ -2741,21 +2898,26 @@ void processPressure(bool afterRelief) {
     // log mean of the pressures at opening and right after closing, and the
     // gas temperature. No headspace and no reading during the transient.
     ventGasK = ventGasKelvin();
+    // Air of the filling in the vented gas (docs/vent.md, section 4): the flow and Z of the
+    // mixture; only the CO2 is counted.
+    const double airFraction = headspaceAirFraction(pressureOnReliefMeas);
+    ventResult.airFraction = float(airFraction);
     const VentModel::VentCount count = VentModel::ventMoles(FMTData.ventCurve, FMTData.flowLevelFactor,
         ventRealSeconds, pressureOnReliefMeas, pressureAfterRelief, Patm, ventGasK,
-        FMTData.FMTEffectiveVentingExponent);
+        FMTData.FMTEffectiveVentingExponent, airFraction);
     ventResult.pMeanGauge = count.pMeanGauge;
     ventResult.cooling = count.cooling;
     ventResult.flowConstant = count.flowConstant;
     ventResult.flowMoles = count.moles;
     ventResult.apparentHeadspace = (isfinite(pressureOnReliefExtrap) && isfinite(adjustedPressureAfterRelief))
-        ? VentModel::apparentHeadspace(count.moles, pressureOnReliefExtrap, adjustedPressureAfterRelief, Patm, ventGasK)
+        ? VentModel::apparentHeadspace(count.moles, pressureOnReliefExtrap, adjustedPressureAfterRelief, Patm, ventGasK,
+                                       airFraction)
         : NAN;
     ventResult.dropPercent = isfinite(instantPressureDropFactor) ? 100.0f * (1.0f - instantPressureDropFactor) : NAN;
 
     // Both counts, always; the fermenter side replaces the flow model when
     // their ratio is below 0.8 (docs/vent.md).
-    const double fermenterSide = fermenterSideMoles(ventGasK);
+    const double fermenterSide = fermenterSideMoles(ventGasK, airFraction);
     ventResult.fermenterSideMoles = fermenterSide;
     ventResult.ratio = (isfinite(fermenterSide) && count.moles > 0.0) ? float(fermenterSide / count.moles) : NAN;
     const bool skipTaskWindow = reliefOpenedDuringTask || taskWindowType != 0;
@@ -2777,8 +2939,9 @@ void processPressure(bool afterRelief) {
     // counted moles is CO2, on the flow side and on the fermenter side alike.
     ventResult.vaporFraction = float(VentModel::ventVaporFraction(ControlData.temperature, beerABV,
                                                                   count.pMeanGauge + Patm));
-    ejectedMolsWithVapor = moles; // total moles, with the vapor
-    ejectedMols = moles * (1.0f - ventResult.vaporFraction);
+    ejectedMolsWithVapor = moles; // total moles, with the vapor and the air
+    ventResult.airMoles = float(moles * airFraction);
+    ejectedMols = float(moles * fmax(0.0, 1.0 - ventResult.vaporFraction - airFraction));
     CountersData.totalMolsEjected += ejectedMols;
     // SG readings: the CO2 of the flow model that enters the produced-CO2
     // integral, the part a different flowLevelFactor would scale (docs/sg-readings.md).
@@ -2797,6 +2960,9 @@ void processPressure(bool afterRelief) {
       if (validHeadspaceMeasured) {
         headspaceMeasuredForLog = headspaceMeasured;
         dailyHsAccumulate(headspaceMeasured);
+        volumeSuggestionAddVent(headspaceMeasured, isfinite(pressureOnReliefExtrap) ? pressureOnReliefExtrap
+                                                                                    : pressureOnReliefMeas,
+                                ventResult.airFraction);
       }
       if (validHeadspaceMeasured && CountersData.totalReliefCount < 3 &&
           !isfinite(headspaceFiltered)) {
@@ -2839,6 +3005,12 @@ void processPressure(bool afterRelief) {
     }
 
     CountersData.totalReliefCount += 1;
+    // The vent took the same fraction of every gas (settled pressures, docs/vent.md section 4).
+    if (isfinite(adjustedPressureAfterRelief))
+      scaleHeadspaceAir((adjustedPressureAfterRelief + Patm) /
+                        ((isfinite(pressureOnReliefExtrap) ? pressureOnReliefExtrap : pressureOnReliefMeas) + Patm),
+                        "vent");
+    if (ventCountsCO2()) fixBeerVolumeRefIfNeeded();
     FeedbackVent feedback;
     feedback.reliefNumber = CountersData.totalReliefCount;
     feedback.pOnGauge = isfinite(pressureOnReliefExtrap) ? pressureOnReliefExtrap : pressureOnReliefMeas;
@@ -2913,7 +3085,9 @@ void processPressure(bool afterRelief) {
     reliefLog.headSpaceCO2Mols = headSpaceCO2Mols;
     reliefLog.dissolvedCO2Mols = CountersData.CO2InSolution;
     reliefLog.totalCO2Mols = totalCO2Mols;
-    reliefLog.co2AdjustMols = float(CountersData.co2AdjustPerLiter * beerVolume);
+    reliefLog.co2AdjustMols = float(CountersData.co2AdjustPerLiter * co2BeerVolume());
+    reliefLog.ventAirFraction = ventResult.airFraction;
+    reliefLog.ventAirMols = ventResult.airMoles;
     reliefLog.beerSG = beerSG;
     reliefLog.polytropicSourceReliefNumber = polytropicSourceReliefNumber;
     reliefLog.polytropicSampleCount = polytropicResultSampleCount;
@@ -3092,6 +3266,8 @@ static void applyValveOverride() {
       routineValve(true);
       valveOverrideOpen = true;
       valveOverrideOpenSince = millis();
+      valveOverrideStartPressure = ControlData.pressure;
+      valveOverrideAirPending = false;
       Serial.println("[VALVE] held open by the Control page");
     } else if (millis() - valveOverrideOpenSince >= VALVE_OVERRIDE_OPEN_MAX_MS) {
       ControlData.transferOverride = VALVE_OVERRIDE_AUTO;
@@ -3101,8 +3277,22 @@ static void applyValveOverride() {
   if (valveOverrideOpen && ControlData.transferOverride != VALVE_OVERRIDE_OPEN) {
     routineValve(false);
     valveOverrideOpen = false;
+    valveOverrideAirPending = true;
+    valveOverrideClosedMillis = millis();
     Serial.println("[VALVE] closed");
   }
+}
+
+// The valve held open took the same fraction of every gas: the first reading 2 s after the
+// closing (gas still cold) through the polytropic exponent, as a vent (docs/vent.md, section 4).
+static void applyValveOverrideAir() {
+  if (!valveOverrideAirPending || millis() - valveOverrideClosedMillis < 2000UL) return;
+  valveOverrideAirPending = false;
+  const double n = FMTData.FMTEffectiveVentingExponent;
+  const double before = valveOverrideStartPressure + Patm, read = ControlData.pressure + Patm;
+  if (!(before > 0.0) || !(read > 0.0) || !(read < before)) return;
+  const double settled = before * pow(read / before, n >= 1.0 ? 1.0 / n : 1.0);
+  scaleHeadspaceAir(settled / before, "valve open");
 }
 
 // ===== Pressure stability =====
@@ -3253,6 +3443,7 @@ void pressureControl() {
     return;
   }
   applyValveOverride();
+  applyValveOverrideAir();
   processSensorZero();
   processSlowPressureTarget();
   updatePressureStability();
@@ -3322,7 +3513,7 @@ char *getPressureControlStatus(char *st) {
     const unsigned long now = millis();
     const float co2CalculationPressure = dissolvedCO2CalculationPressure();
     const float equilibriumCO2Mols = CO2DissolvedMols(
-      co2CalculationPressure, beerSG, ControlData.temperature, beerVolume);
+      co2CalculationPressure, beerSG, ControlData.temperature, co2BeerVolume());
     const double totalCO2Mols = CountersData.totalMolsEjected
       + CountersData.CO2InSolution + headSpaceCO2Mols;
 
@@ -3386,8 +3577,10 @@ char *getPressureControlStatus(char *st) {
     strnncat(st, tmp, PRESSURE_STATUS_SIZE);
 
     snprintf(tmp, sizeof(tmp),
-             "<br>Volumes:<br>&nbsp;&nbsp;&nbsp;&nbsp;Headspace volume: %.2f L<br>&nbsp;&nbsp;&nbsp;&nbsp;Beer volume: %.2f L<br>&nbsp;&nbsp;&nbsp;&nbsp;Dumped volume: %.2f L, added %.2f L<br>",
-             CountersData.headSpaceVolume, beerVolume, CountersData.dumpedVolume, additionsVolumeL());
+             "<br>Volumes:<br>&nbsp;&nbsp;&nbsp;&nbsp;Headspace volume: %.2f L<br>&nbsp;&nbsp;&nbsp;&nbsp;Beer volume: %.2f L (from the headspace %.2f L)<br>&nbsp;&nbsp;&nbsp;&nbsp;Dumped volume: %.2f L, added %.2f L<br>",
+             CountersData.headSpaceVolume, co2BeerVolume(), beerVolume, CountersData.dumpedVolume, additionsVolumeL());
+    strnncat(st, tmp, PRESSURE_STATUS_SIZE);
+    snprintf(tmp, sizeof(tmp), "&nbsp;&nbsp;&nbsp;&nbsp;%s<br>", volumeRebaseStatusLine().c_str());
     strnncat(st, tmp, PRESSURE_STATUS_SIZE);
     // [DAILY-HS] Where the applied headspace comes from.
     snprintf(tmp, sizeof(tmp),
@@ -3486,7 +3679,9 @@ String getVentStatusHtml() {
           " mol, ratio <b>" + num(ventResult.ratio, 3) + "</b>; counted " + num(ventResult.countedMoles, 5) + " mol (" +
           ventResult.counted + ")<br>Apparent headspace " + num(ventResult.apparentHeadspace, 3) + " L; drop " +
           num(ventResult.dropPercent, 3) + "% (target " + num(FMTData.ventTargetDropPercent, 2) + "%); headspace update: " +
-          ventHeadspaceStatus + "</p>";
+          ventHeadspaceStatus + "<br>Air of the filling: " + num(100.0f * ventResult.airFraction, 3) + "% of the vent (" +
+          num(ventResult.airMoles, 5) + " mol), " + num(100.0f * headspaceAirFraction(ControlData.pressure), 3) +
+          "% now, partial pressure " + num(headspaceAirPartialPressure(), 4) + " bar</p>";
   html += "<h3>Checks</h3><p>Vent check: last " +
           String(reliefCheckLast == RELIEF_CHECK_SKIPPED ? "none" : reliefCheckLabel(reliefCheckLast)) + ", drop " +
           num(reliefCheckMeasuredDrop, 5) + " / expected " + num(reliefCheckExpectedDrop, 5) + " bar (ratio " +

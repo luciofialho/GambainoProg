@@ -52,6 +52,15 @@ export interface SGReadingRow {
   sg_before: number;
 }
 
+// Volume rebase of a batch (migration 0009), from the batch state lines.
+export interface VolumeRebaseRow {
+  epoch: number;         // rebase
+  anchor_epoch: number;  // collection of the last SG reading before it, 0 = none (anchor: the OG)
+  anchor_sg: number;
+  sg_before: number;
+  sg_after: number;
+}
+
 export interface LogRow {
   povoto_id: number;
   epoch: number;
@@ -165,6 +174,10 @@ export async function storeRecords(db: D1Database, site: number, records: LogRec
   const insertReading = db.prepare(
     `INSERT OR IGNORE INTO sg_readings (povoto_id, batch, epoch, registered_epoch, sg, sg_before)
      VALUES (?, ?, ?, ?, ?, ?)`);
+  // And every volume rebase (the state carries the last one, in turn with the reading).
+  const insertRebase = db.prepare(
+    `INSERT OR IGNORE INTO volume_rebases (povoto_id, batch, epoch, anchor_epoch, anchor_sg, sg_before, sg_after)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`);
   for (const s of states) {
     statements.push(upsertState.bind(site * 100 + s.num, s.batch, s.batchName, s.batchDate, s.og,
       s.epoch, s.chillSeconds, s.heatSeconds, s.molHeadspace, s.molDissolved, s.molEjected,
@@ -174,6 +187,11 @@ export async function storeRecords(db: D1Database, site: number, records: LogRec
         s.readingSGBefore !== null) {
       statements.push(insertReading.bind(site * 100 + s.num, s.batch, s.readingEpoch, s.readingRegistered,
         s.readingSG, s.readingSGBefore));
+    }
+    if (s.batch > 0 && s.rebaseEpoch !== null && s.rebaseAnchorEpoch !== null && s.rebaseAnchorSG !== null &&
+        s.rebaseSGBefore !== null && s.rebaseSGAfter !== null) {
+      statements.push(insertRebase.bind(site * 100 + s.num, s.batch, s.rebaseEpoch, s.rebaseAnchorEpoch,
+        s.rebaseAnchorSG, s.rebaseSGBefore, s.rebaseSGAfter));
     }
   }
   // Batch 0 (no batch open) only feeds the dashboard: two days of rows are kept.
@@ -240,6 +258,14 @@ export async function sgReadings(db: D1Database, povotoId: number, batch: number
   const { results } = await db.prepare(
     'SELECT epoch, registered_epoch, sg, sg_before FROM sg_readings WHERE povoto_id = ? AND batch = ? ORDER BY epoch')
     .bind(povotoId, batch).all<SGReadingRow>();
+  return results;
+}
+
+export async function volumeRebases(db: D1Database, povotoId: number, batch: number): Promise<VolumeRebaseRow[]> {
+  const { results } = await db.prepare(
+    `SELECT epoch, anchor_epoch, anchor_sg, sg_before, sg_after FROM volume_rebases
+     WHERE povoto_id = ? AND batch = ? ORDER BY epoch`)
+    .bind(povotoId, batch).all<VolumeRebaseRow>();
   return results;
 }
 
@@ -345,12 +371,13 @@ export async function getShare(db: D1Database, token: string): Promise<ShareRow 
      WHERE s.token = ? AND s.revoked_at IS NULL`).bind(token).first<ShareRow>();
 }
 
-// The batch, its log rows, SG readings and links.
+// The batch, its log rows, SG readings, volume rebases and links.
 export async function deleteBatch(db: D1Database, povotoId: number, batch: number): Promise<void> {
   await db.batch([
     db.prepare('DELETE FROM logs WHERE povoto_id = ? AND batch = ?').bind(povotoId, batch),
     db.prepare('DELETE FROM shares WHERE povoto_id = ? AND batch = ?').bind(povotoId, batch),
     db.prepare('DELETE FROM sg_readings WHERE povoto_id = ? AND batch = ?').bind(povotoId, batch),
+    db.prepare('DELETE FROM volume_rebases WHERE povoto_id = ? AND batch = ?').bind(povotoId, batch),
     db.prepare('DELETE FROM batches WHERE povoto_id = ? AND batch = ?').bind(povotoId, batch),
   ]);
 }

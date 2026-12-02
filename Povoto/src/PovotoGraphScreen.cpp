@@ -164,9 +164,15 @@ void formatTime(uint32_t epoch, char *out, size_t length) {
            int(hour), int(minute));
 }
 
+// The last change of the SG correction: a registered reading or a volume rebase.
 uint32_t lastReadingEpoch() {
   const SGReadingEntry_t *last = lastRegisteredSGReading();
-  return last ? last->registeredEpoch : 0;
+  uint32_t epoch = last ? last->registeredEpoch : 0;
+  if (VolumeRebaseRecord.count) {
+    const uint32_t rebase = VolumeRebaseRecord.entries[VolumeRebaseRecord.count - 1].epoch;
+    if (rebase > epoch) epoch = rebase;
+  }
+  return epoch;
 }
 
 void refreshSnapshot(bool resetZoom) {

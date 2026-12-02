@@ -50,6 +50,7 @@
 #include "Feedback.h"
 #include "Additions.h"
 #include "SGReadings.h"
+#include "VolumeRebase.h"
 #include "BuildId.h"
 #include <esp_system.h>
 #include <esp_heap_caps.h>
@@ -399,6 +400,8 @@ void setup() {
   server.on("/additions/undo", HTTP_POST, handleAdditionsUndo);
   server.on("/additions", HTTP_GET, handleAdditionsPage);
   server.on("/sg/action", HTTP_POST, handleSGAction); // before /sg (prefix matching)
+  server.on("/volume/rebase", HTTP_POST, handleVolumeRebase); // before /volume (prefix matching)
+  server.on("/volume", HTTP_GET, handleVolumePage);
   server.on("/sg", HTTP_GET, handleSGPage);
 
   server.on("/counters", HTTP_GET, handleCountersDataPage);
@@ -628,6 +631,7 @@ void loop() {
   collectTaskLogSamples();
   additionsLoop(); // [ADDITIONS] applies a registration or undo from the page
   sgReadingsLoop(); // applies an SG reading from the page
+  volumeRebaseLoop(); // applies a beer volume rebase from a page (docs/volume-rebase.md)
   updateTaskUIIfActive();
   handle_IOTK();
   { // controla sinalização de conexão do wifi

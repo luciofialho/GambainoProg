@@ -16,6 +16,10 @@ Versão 2 (para produção) · 2026-09-29 · Contexto: `docs/analise-160-headspa
 
 Efeito ao gravar no lote 160 em andamento: as horas começam vazias, então o sistema segue com o EMA atual por ~18 h e depois passa sozinho para a média. Não há degrau acumulado na SG: `CO2MolsProducedPerLiter` integra incrementos com o volume de cada evento, então a troca só afeta os incrementos seguintes. O único degrau é em `headSpaceCO2Mols` (≈ P·ΔVh/RT: 1 L a 0,8 bar ≈ 0,03 mol ≈ 0,01 ponto de SG), desprezível.
 
+Nota (02/12/2026): o `beerVolume` (FMTVolume − headspace aplicado) não entra mais na SG nem no CO2
+dissolvido; esses usam o volume de referência V_ref, que só muda por dump, adição e rebase
+(docs/volume-rebase.md). A média de 24 h continua servindo ao CO2 do headspace e ao tempo do vent.
+
 ## 3. Separar o estado do EMA do valor aplicado
 Hoje `applyFilteredHeadspace(h)` (PressureControl.cpp) grava `headspaceFiltered = h` e também aplica `h` em `CountersData.headSpaceVolume`, `beerVolume` e `pressureDropFactor`. Com a média, o EMA precisa continuar rodando por conta própria (fallback e log), sem ser sobrescrito pelo valor diário.
 - Criar `static bool applyHeadspaceValue(float h)`, que faz só a parte de aplicar: validação, `CountersData.headSpaceVolume`, `beerVolume`, `pressureDropFactor`. `applyFilteredHeadspace(h)` passa a ser `headspaceFiltered = h; return applyHeadspaceValue(h);` (sem mudança de comportamento para quem já a chama).

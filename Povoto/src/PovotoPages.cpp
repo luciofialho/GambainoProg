@@ -29,6 +29,7 @@
 #include "Feedback.h"
 #include "Additions.h"
 #include "SGReadings.h"
+#include "VolumeRebase.h"
 #include "BatchStats.h"
 #include "VentingTest.h"
 #include "ValveCleaning.h"
@@ -113,7 +114,7 @@ void handleMainMenu(AsyncWebServerRequest *request) {
   html += "<div class='status-item'><strong>Temperature:</strong> " + String(ControlData.temperature, 1) + " °C</div>";
   html += "<div class='status-item'><strong>Pressure:</strong> " +
           (FMTData.pressureSensorDisabled ? String("N/A") : String(ControlData.pressure, 2) + " bar") + "</div>";
-  html += "<div class='status-item'><strong>Volume:</strong> " + String(beerVolume, 1) + " L</div>";
+  html += "<div class='status-item'><strong>Volume:</strong> " + String(co2BeerVolume(), 1) + " L</div>";
   // During a pressure/temperature transition the last stable rate is shown;
   // an info icon gives its time and the preliminary reading on hover.
   String co2RateHtml = String(getBeerCO2EvolutionGramsPerLiterPerDay(), 2);
@@ -444,7 +445,7 @@ void handleDashboardStatus(AsyncWebServerRequest *request) {
   dashboardJsonString(json, "co2Label", noBatch ? "" : text);
   snprintf(text, sizeof(text), "%.0f", CO2Mass());
   dashboardJsonString(json, "co2Mass", noBatch ? "" : text);
-  snprintf(text, sizeof(text), "%.0f", noBatch ? FMTData.FMTVolume : beerVolume);
+  snprintf(text, sizeof(text), "%.0f", noBatch ? FMTData.FMTVolume : co2BeerVolume());
   dashboardJsonString(json, "volume", text);
   snprintf(text, sizeof(text), "%.3f", beerSG);
   dashboardJsonString(json, "sg", noBatch ? "" : text);
@@ -2234,6 +2235,11 @@ void handleBatchDataPage(AsyncWebServerRequest *request) {
   sprintf(buffer, "<input type='number' id='initialBeerVolume' name='initialBeerVolume' value='%.2f' step='0.01' min='0' placeholder='0.00'>", BatchData.initialBeerVolume);
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, buffer, remaining);
+  // docs/volume-rebase.md: the volume of the SG and its rebase.
+  snprintf(buffer, sizeof(buffer), "<small>Beer volume in use: %.2f L. <a href='/volume'>Beer volume and rebase</a></small>",
+           co2BeerVolume());
+  remaining = BUFFER_SIZE - strlen(html) - 1;
+  strncat(html, buffer, remaining);
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "</div>", remaining);
 
@@ -2287,9 +2293,13 @@ void handleBatchDataUpdate(AsyncWebServerRequest *request) {
   if (request->hasParam("initialBeerVolume", true)) {
     const float volume = request->getParam("initialBeerVolume", true)->value().toFloat();
     if (isfinite(volume) && volume >= 0.0f) {
+      // A correction after V_ref was fixed moves it by the same amount (docs/volume-rebase.md).
+      if (fabsf(volume - BatchData.initialBeerVolume) >= 0.005f)
+        volumeRebaseTyped(BatchData.initialBeerVolume, volume);
       BatchData.initialBeerVolume = volume;
     }
   }
+  const float startPressureBefore = BatchData.startPressure, startTemperatureBefore = BatchData.startTemperature;
   if (request->hasParam("startPressure", true)) {
     BatchData.startPressure = request->getParam("startPressure", true)->value().toFloat();
   }
@@ -2298,6 +2308,12 @@ void handleBatchDataUpdate(AsyncWebServerRequest *request) {
   }
 
   writeBatchDataToNIV();
+  // Before the first vent the air of the filling follows a corrected start (docs/vent.md, section 4).
+  if (CountersData.totalReliefCount == 0 && SetPointData.mode == MODE_FERMENTING &&
+      (BatchData.startPressure != startPressureBefore || BatchData.startTemperature != startTemperatureBefore)) {
+    resetAirAndVolumeForNewBatch();
+    writeCountersDataToNIV();
+  }
 
   String html = "<!DOCTYPE html><html><head>";
   html += "<meta charset='UTF-8'>";

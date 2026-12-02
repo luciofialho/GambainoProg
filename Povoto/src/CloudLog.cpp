@@ -81,7 +81,7 @@ bool buildRecord(uint32_t epoch, char *out, size_t size) {
   json.number("r", point.co2Rate, 3);
   json.integer("f", (long)point.flags);
   // Off and Manual control: no beer, the dashboard shows the fermenter's volume.
-  json.number("vol", modeIsOffLike(SetPointData.mode) ? FMTData.FMTVolume : beerVolume, 1);
+  json.number("vol", modeIsOffLike(SetPointData.mode) ? FMTData.FMTVolume : co2BeerVolume(), 1);
   json.number("co2", CO2Mass(), 0);
   json.number("tblv", getTimeBetweenVentsSeconds(), 0);
   // Day 0 of the profile, so the cloud check can recompute every value.
@@ -92,8 +92,10 @@ bool buildRecord(uint32_t epoch, char *out, size_t size) {
 
 // Batch state: only its latest version is kept, by the SideKick (RAM) and by
 // the cloud (one row per batch), so it never takes space in the spool.
-// withReading = false leaves out the last SG reading (a state too long).
-bool buildState(uint32_t epoch, char *out, size_t size, bool withReading) {
+// extra: the last SG reading (STATE_EXTRA_READING) or the last volume rebase
+// (STATE_EXTRA_REBASE), never both (a state of 400 bytes); none for a state too long.
+enum : uint8_t { STATE_EXTRA_NONE, STATE_EXTRA_READING, STATE_EXTRA_REBASE };
+bool buildState(uint32_t epoch, char *out, size_t size, uint8_t extra) {
   const float og = cloudSyntheticLogActive() ? GRAPH_SYNTHETIC_OG : BatchData.batchOG;
   JsonOut json(out, size);
   json.raw("{");
@@ -129,12 +131,22 @@ bool buildState(uint32_t epoch, char *out, size_t size, bool withReading) {
   // SG at the collection): the cloud keeps every one it sees for the graph
   // correction and points (docs/sg-readings.md).
   json.number("ma", sgAdjustmentMols(), 3);
-  const SGReadingEntry_t *last = withReading ? lastRegisteredSGReading() : nullptr;
+  const SGReadingEntry_t *last = extra == STATE_EXTRA_READING ? lastRegisteredSGReading() : nullptr;
   if (last) {
     json.integer("gu", (long)last->epoch);
     json.integer("gr", (long)last->registeredEpoch);
     json.number("gm", last->sgMeasured, 4);
     json.number("gb", last->sgBefore, 4);
+  }
+  // Volume rebase (docs/volume-rebase.md): epoch, anchor (collection of the last reading before
+  // it and its SG; 0 and the OG without) and the SG before and after; the cloud keeps every one.
+  if (extra == STATE_EXTRA_REBASE && VolumeRebaseRecord.count) {
+    const VolumeRebaseEntry_t &r = VolumeRebaseRecord.entries[VolumeRebaseRecord.count - 1];
+    json.integer("xu", (long)r.epoch);
+    json.integer("xa", (long)r.anchorEpoch);
+    json.number("xs", r.anchorSG, 4);
+    json.number("xb", r.sgBefore, 5);
+    json.number("xf", r.sgAfter, 5);
   }
   // Phase 2: versions of the set point and rule snapshots, and whether the
   // Povoto accepts edits; the cloud asks for snapshots when its copy differs.
@@ -224,12 +236,17 @@ void maybeSendCloudLog() {
 
   // Batch state, same slot: a lost one is replaced by the next slot's.
   if (slot != lastStateSlot) {
-    // The SideKick drops a whole state of STATE_MAX_BYTES or more: a long
-    // escaped name goes without the last SG reading (the next one may fit).
-    bool built = buildState(epoch, payload, sizeof(payload), true);
+    // The SideKick drops a whole state of STATE_MAX_BYTES or more: the last SG
+    // reading and the last volume rebase take turns (one per state), and a long
+    // escaped name goes without them (the next one may fit).
+    static bool rebaseTurn = false;
+    rebaseTurn = !rebaseTurn;
+    const uint8_t extra = (rebaseTurn && VolumeRebaseRecord.count) || !lastRegisteredSGReading()
+        ? STATE_EXTRA_REBASE : STATE_EXTRA_READING;
+    bool built = buildState(epoch, payload, sizeof(payload), extra);
     if (built && strlen(payload) >= SIDEKICK_STATE_MAX_BYTES) {
-      built = buildState(epoch, payload, sizeof(payload), false);
-      Serial.println("[CLOUD] State too long for the SideKick; sent without the SG reading");
+      built = buildState(epoch, payload, sizeof(payload), STATE_EXTRA_NONE);
+      Serial.println("[CLOUD] State too long for the SideKick; sent without the SG reading and rebase");
     }
     if (!built) {
       Serial.println("[CLOUD] State does not fit the buffer");

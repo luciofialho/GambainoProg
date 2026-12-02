@@ -23,8 +23,11 @@ SG   += SG_alc(wTotal) − SG_alc(wFerm)               (só com adições de eta
 ABV   = 100 · (mEtOH + X) / m · 0,9982 · SG / 0,78924
 ```
 
-`CO2MolsProducedPerLiter` entra somado ao ajuste das leituras de SG (`co2AdjustPerLiter`,
-`docs/sg-readings.md`); a inversão SG → CO2 dessas leituras usa este mesmo cálculo.
+`CO2MolsProducedPerLiter` é por litro do volume de referência V_ref (docs/volume-rebase.md): o CO2
+produzido N (mol) dividido por V_ref, que só muda por dump, adição e rebase (antes: cada incremento
+dividido pelo volume da cerveja derivado do headspace, que anda). Entra somado ao ajuste das leituras de
+SG (`co2AdjustPerLiter`, `docs/sg-readings.md`); a inversão SG → CO2 dessas leituras usa este mesmo
+cálculo.
 
 **Adições** (`docs/additions.md`): `OE_eq` inverte `E = E₀(OG)·D + A` (extrato por litro da mistura);
 `X` é o etanol adicionado por litro; `wFerm = (mEtOH − Q/2,0665)/m`, `wTotal = (mEtOH + X)/m`; `SG_alc` é

@@ -134,6 +134,27 @@ const char *getCO2EvolutionSource(); // "calculated", "held" or "transition"
 float getCO2TransitionEstimate();
 float getCO2GasDissolvedRate(); // gas + dissolved g/L/d over the window, NAN without
 float CO2DissolvedMols(float pressureBar, float sg, float temperatureC, float volumeL);
+// Air of the filling in the headspace (docs/vent.md, section 4): its partial pressure now (bar abs,
+// 0 = none) and its fraction of the absolute pressure at a gauge pressure.
+float headspaceAirPartialPressure();
+float headspaceAirFraction(float pressureGauge);
+// Gas task and Valve Open: the whole headspace gas went from before to after (gauge); a fall
+// takes the same fraction of the air, a rise is CO2 added.
+void headspaceAirPressureChange(float beforeGauge, float afterGauge, const char *reason);
+// New batch: the air from the start pressure and temperature; V_ref not fixed.
+void resetAirAndVolumeForNewBatch();
+// Reference beer volume (docs/volume-rebase.md): V_ref once fixed, beerVolume before. The divisor
+// of the per-liter CO2 quantities and the volume of the dissolved CO2.
+float co2BeerVolume();
+bool beerVolumeRefIsFixed();
+// [ADDITIONS] Registered addition (+Va) or undo (-Va).
+void beerVolumeRefAdd(float deltaL);
+// Dump: V_ref falls by beerBefore - beerAfter (from the headspace recalculation); the dissolved
+// CO2 follows the volume.
+void applyDumpToBeerVolume(float beerBefore, float beerAfter);
+// Rebase: the dissolved CO2 (Henry per liter x V_ref), its Henry samples and the baselines x ratio,
+// so the produced CO2 does not step.
+void scaleDissolvedCO2ForReferenceVolume(double ratio);
 boolean inPressureNoiseWindow();
 // "gCO2 [x.x/(L.d)]" in Fermenting, "g CO2" otherwise (TFT and dashboards).
 void getCO2RateLabel(char *out, size_t outSize);

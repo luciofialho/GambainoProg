@@ -182,9 +182,10 @@ app.get('/s/:token/', async c => (await shareFor(c)) ? asset(c, 'graphs.html')
 app.get('/s/:token/data.csv', async c => {
   const share = await shareFor(c);
   if (!share) return c.text('Not found', 404);
-  const [rows, batch, readings] = await Promise.all([db.graphRows(c.env.DB, share.povoto_id, share.batch),
-    db.getBatch(c.env.DB, share.povoto_id, share.batch), db.sgReadings(c.env.DB, share.povoto_id, share.batch)]);
-  return noStore(c.body(graphCsv(rows, batch?.og ?? null, readings), 200,
+  const [rows, batch, readings, rebases] = await Promise.all([db.graphRows(c.env.DB, share.povoto_id, share.batch),
+    db.getBatch(c.env.DB, share.povoto_id, share.batch), db.sgReadings(c.env.DB, share.povoto_id, share.batch),
+    db.volumeRebases(c.env.DB, share.povoto_id, share.batch)]);
+  return noStore(c.body(graphCsv(rows, batch?.og ?? null, readings, rebases), 200,
     { 'Content-Type': 'text/csv; charset=utf-8' }));
 });
 app.get('/s/:token/meta.json', async c => {
@@ -440,10 +441,11 @@ app.get('/p/:id/graphs/data.csv', async c => {
   const povoto = await povotoFor(c);
   if (!povoto) return c.text('Not found', 404);
   const batch = await graphBatch(c, povoto.id);
-  const [rows, readings] = batch ? await Promise.all([db.graphRows(c.env.DB, povoto.id, batch.batch),
-    db.sgReadings(c.env.DB, povoto.id, batch.batch)]) : [[], []];
+  const [rows, readings, rebases] = batch ? await Promise.all([db.graphRows(c.env.DB, povoto.id, batch.batch),
+    db.sgReadings(c.env.DB, povoto.id, batch.batch), db.volumeRebases(c.env.DB, povoto.id, batch.batch)])
+    : [[], [], []];
   const name = batch ? `povoto-${povoto.id}-batch-${batch.batch}.csv` : 'povoto.csv';
-  return noStore(c.body(graphCsv(rows, batch?.og ?? null, readings), 200, {
+  return noStore(c.body(graphCsv(rows, batch?.og ?? null, readings, rebases), 200, {
     'Content-Type': 'text/csv; charset=utf-8',
     'Content-Disposition': `attachment; filename="${name}"`,
   }));

@@ -334,6 +334,9 @@ void doDataLog() {
     GLogAddData("AddedVolume");    // material additions in the batch (docs/additions.md)
     GLogAddData("gCO2GasDis");     // gas + dissolved g/L/d (equilibrium only; docs/gco2-rate.md)
     GLogAddData("gCO2Estimate");   // transition estimate shown (empty = not shown)
+    GLogAddData("AirPartialPressure"); // air of the filling in the headspace, bar abs (docs/vent.md, section 4)
+    GLogAddData("VRef");               // reference beer volume, L (docs/volume-rebase.md)
+    GLogAddData("CO2ProducedMols");    // produced CO2 per liter x V_ref, mol (without the SG adjustment)
 
     headerWritten = sendLogHeader("Cold", headerAttempts);
   }
@@ -355,7 +358,7 @@ void doDataLog() {
     GLogAddData(beerABV,2);
     GLogAddData(headSpaceCO2Mols,3);
     GLogAddData(CountersData.CO2InSolution,3);
-    GLogAddData(CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, beerVolume),3);
+    GLogAddData(CO2DissolvedMols(ControlData.pressure, beerSG, ControlData.temperature, co2BeerVolume()),3);
     GLogAddData(CountersData.totalMolsEjected,3);
     GLogAddData(sgAdjustmentMols(), 3);
     GLogAddData(getTemperatureModeLabel());
@@ -403,6 +406,9 @@ void doDataLog() {
     GLogAddData(additionsVolumeL(), 3);
     GLogAddData(getCO2GasDissolvedRate(), 3);
     GLogAddData(getCO2TransitionEstimate(), 3);
+    GLogAddData(headspaceAirPartialPressure(), 4);
+    GLogAddData(co2BeerVolume(), 3);
+    GLogAddData(float(CountersData.CO2MolsProducedPerLiter * co2BeerVolume()), 3);
     GLogSend();
     if (SetPointData.mode == MODE_CONDITIONING) conditioningFinalColdPending = false;
   }
@@ -512,6 +518,8 @@ void doReliefDataLog(const ReliefLogData &data) {
     GLogAddData("DailyState");
     GLogAddData("ReliefDropRatio"); // fermenter side / flow model (docs/alarms.md)
     GLogAddData("ReliefCheck");     // ok, partial, no-effect or empty (not checked)
+    GLogAddData("VentAirFraction"); // air of the filling in the vented gas (docs/vent.md, section 4)
+    GLogAddData("VentAirMols");     // counted moles x VentAirFraction (not CO2)
     headerWritten = sendLogHeader("Relief", headerAttempts);
   }
 
@@ -581,6 +589,8 @@ void doReliefDataLog(const ReliefLogData &data) {
   GLogAddData(data.dailyState ? data.dailyState : "");
   GLogAddData(data.reliefDropRatio, 3);
   GLogAddData(data.reliefCheck ? data.reliefCheck : "");
+  GLogAddData(data.ventAirFraction, 5);
+  GLogAddData(data.ventAirMols, 5);
   GLogSend();
 }
 
@@ -649,6 +659,15 @@ void doTaskDataLog(const TaskLogData &data) {
     GLogAddData("CO2AdjustMols");
     GLogAddData("CO2AdjustPrevMols");
     GLogAddData("FlowLevelFactorCandidate");
+    // Volume rebase rows (docs/volume-rebase.md)
+    GLogAddData("VolumeRefBefore");
+    GLogAddData("VolumeRefAfter");
+    GLogAddData("RebaseHeadspace");
+    GLogAddData("RebaseHeadspaceSE");
+    GLogAddData("RebaseSlope");
+    GLogAddData("RebaseSlopeSE");
+    GLogAddData("RebaseVents");
+    GLogAddData("RebaseSGAfter");
     headerWritten = sendLogHeader("Task", headerAttempts);
   }
 
@@ -707,5 +726,14 @@ void doTaskDataLog(const TaskLogData &data) {
   GLogAddData(data.co2AdjustMols, 3);
   GLogAddData(data.co2AdjustPrevMols, 3);
   GLogAddData(data.flowLevelCandidate, 4);
+  GLogAddData(data.volumeRefBefore, 3);
+  GLogAddData(data.volumeRefAfter, 3);
+  GLogAddData(data.rebaseHeadspace, 3);
+  GLogAddData(data.rebaseHeadspaceSE, 3);
+  GLogAddData(data.rebaseSlope, 4);
+  GLogAddData(data.rebaseSlopeSE, 4);
+  if (data.rebaseVents >= 0) GLogAddData(data.rebaseVents);
+  else GLogAddData("");
+  GLogAddData(data.rebaseSGAfter, 5);
   GLogSend();
 }
