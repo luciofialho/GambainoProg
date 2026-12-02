@@ -3717,18 +3717,16 @@ String getVentStatusHtml() {
     html += "<h3>Next vent</h3><p>At " + num(threshold, 4) + " bar: " +
             num(VentModel::ventSeconds(curve, FMTData.flowLevelFactor, headspace, threshold,
                 threshold * (1.0 - FMTData.ventTargetDropPercent / 100.0), Patm, tK,
-                FMTData.FMTEffectiveVentingExponent), 3) + " s (reserve exponent; the vent uses the measured one)" +
-            " s with Vh " + num(headspace, 2) + " L (smallest plausible " + num(ventSmallestHeadspace(), 2) + " L)</p>";
+                FMTData.FMTEffectiveVentingExponent), 3) + " s (with the reserve exponent) with Vh " + num(headspace, 2) + " L (smallest plausible " + num(ventSmallestHeadspace(), 2) + " L)</p>";
   }
   html += "<h3>Last vent</h3><p>Opening: estimated " + num(ventPlan.estimatedSeconds, 3) + " s, safety " +
           num(ventPlan.safetySeconds, 3) + " s, planned " + num(ventPlan.plannedSeconds, 3) + " s (" + ventPlan.limit +
           "), <b>real " + num(ventRealSeconds, 4) + " s</b>; Vh for the time " + num(ventPlan.headspace, 2) +
           " L<br>Pressures: on " + num(pressureOnReliefMeas, 4) + " bar (extrapolated " + num(pressureOnReliefExtrap, 4) +
           "), after closing " + num(pressureAfterRelief, 4) + " (read " + String(ventResult.readingDelayMs) +
-          " ms after closing), settled " + num(adjustedPressureAfterRelief, 4) + " with exponent " +
+          " ms after closing), settled " + num(adjustedPressureAfterRelief, 4) + " bar with exponent " +
           num(ventResult.exponent, 4) + " (" + VentModel::exponentSourceName(ventResult.exponentSource) + ", phi " +
-          num(ventResult.exponentPhi, 3) + ")" +
-          " bar; mean " + num(ventResult.pMeanGauge, 4) + " bar; cooling " + num(ventResult.cooling, 5) +
+          num(ventResult.exponentPhi, 3) + "); mean " + num(ventResult.pMeanGauge, 4) + " bar; cooling " + num(ventResult.cooling, 5) +
           "; flow constant " + num(ventResult.flowConstant, 5) + "<br>Counts: flow model " +
           num(ventResult.flowMoles, 5) + " mol, fermenter side " + num(ventResult.fermenterSideMoles, 5) +
           " mol, ratio <b>" + num(ventResult.ratio, 3) + "</b>; counted " + num(ventResult.countedMoles, 5) + " mol (" +
