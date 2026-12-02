@@ -326,7 +326,7 @@ linha: os dois alarmes do vent.
 | Queda alvo (%) — página Settings | `ventDrop` | 6 |
 | Fator de nível — Calibration | `flowLevel` | 1,0 |
 | Expoente de reserva (sem φ do ensaio; dump, Valve Open) — Calibration | `ventExponent` | 1,29 |
-| Expoente pós-alívio φ = a + b·P + c·t (blob de 52 bytes: coeficientes, erros padrão, faixas de P e t, atraso da leitura, contagem, data; editável na aba Vent ou pelo "Save curve" do ensaio) | `ventPhi` | nenhum (reserva) |
+| Expoente pós-alívio φ = a + b·P + c·t (blob de 52 bytes: coeficientes, erros padrão, faixas de P e t, atraso da leitura, contagem, data; a, b e c editáveis na aba Vent, digitados com a faixa do protocolo, 0,35–2,05 bar e 1,5–8 s; ou pelo "Save curve" do ensaio, com a faixa dele) | `ventPhi` | nenhum (reserva) |
 | Expoente pós-alívio de referência ("Save as reference curve") | `ventPhiRef` | nenhum |
 | Curva de vazão k, β (blob de 20 bytes, com a faixa medida e a data só como registro; k e β editáveis na página Calibration, entre lotes, ou pelo "Save curve" do ensaio) | `ventFlow2` | ensaios de 22/10 (k 82,8; β 1,06) |
 | Curva de referência (blob) | `ventFlowRef2` | nenhuma |

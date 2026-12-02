@@ -487,7 +487,7 @@ que define o valor.
 | Reference curve | Curva fixa de comparação, para medir a perda de vazão (sujeira) em 1,8 / 1,2 / 0,8 bar | Primeiro ensaio de calibração, "Save as reference curve" |
 | Flow level factor | Multiplicador (1,0 = teoria) da vazão molar de CO2 calculada. Representa o desvio entre a vazão real de CO2 e a teórica (conversão ar → CO2 do bocal ideal, Z do CO2 e curva medida com ar) | Ajustado entre lotes pela SG desgaseificada medida (P6 e P7) |
 | Reserve venting exponent | Expoente politrópico n de reserva: usado no vent só sem o expoente pós-alívio φ(P, t) do ensaio de ventilação (aba Vent), e sempre no dump e no Valve Open da página Control | Padrão 1,29 (adiabático do CO2) |
-| Post-relief exponent (aba Vent: a, b, c e as faixas de P e t) | φ = a + b·P + c·t do ensaio de ventilação; n = 1 + (γ − 1)·φ na pressão assentada e no resfriamento de cada vent (docs/vent.md, seção 1) | "Use last test curve" ou "Save curve" depois de um ensaio; digitado à mão a partir do `vent_exponent_calibration.py`; vazio = reserva; só entre lotes |
+| Post-relief exponent (aba Vent: a, b, c; a faixa de P e t aparece ao lado, só leitura) | φ = a + b·P + c·t do ensaio de ventilação; n = 1 + (γ − 1)·φ na pressão assentada e no resfriamento de cada vent (docs/vent.md, seção 1) | "Use last test curve" ou "Save curve" depois de um ensaio (levam a faixa do ensaio); digitado à mão a partir do `vent_exponent_calibration.py` (faixa do protocolo: 0,35–2,05 bar, 1,5–8 s); vazio = reserva; só entre lotes |
 | Abertura mínima, queda de segurança, teto de abertura | 1,5 s; 2 × a queda alvo; 30 s | Fixos no código (docs/vent.md) |
 
 ### Temperatura (Settings)

@@ -1166,6 +1166,10 @@ void handleCalibrationCurrentRefresh(AsyncWebServerRequest *request) {
 
 // Vent parameters and flow curves (docs/vent.md). The editable fields belong to
 // the one form of the page (form='calForm'), saved by the Save button at the end.
+// Range of a post-relief exponent typed on the page: that of the venting test protocol (docs/venting-test.md).
+static constexpr float PHI_TYPED_P_MIN = 0.35f, PHI_TYPED_P_MAX = 2.05f; // bar
+static constexpr float PHI_TYPED_T_MIN = 1.5f, PHI_TYPED_T_MAX = 8.0f;   // s
+
 static String curveText(const VentModel::Curve &curve) {
   if (!VentModel::validCurve(curve)) return "none";
   char when[20];
@@ -1210,16 +1214,15 @@ static String flowCurveFieldsHtml() {
       (phiStored && isfinite(value) ? String(value, decimals) : String()) + "' style='width:" + width + "px;padding:6px'>";
   };
   html += "<div style='" + row + "'>Post-relief exponent: phi = a " + phiInput("phiA", f.a, 4, 80) + " + b " +
-    phiInput("phiB", f.b, 4, 80) + " P + c " + phiInput("phiC", f.c, 4, 80) + " t; P " + phiInput("phiPMin", f.pMin, 3, 70) +
-    "-" + phiInput("phiPMax", f.pMax, 3, 70) + " bar, t " + phiInput("phiTMin", f.tMin, 2, 60) + "-" +
-    phiInput("phiTMax", f.tMax, 2, 60) + " s</div>";
+    phiInput("phiB", f.b, 4, 80) + " P + c " + phiInput("phiC", f.c, 4, 80) + " t" +
+    (phiStored ? " (P " + num(f.pMin, 2) + "-" + num(f.pMax, 2) + " bar, t " + num(f.tMin, 1) + "-" + num(f.tMax, 1) + " s)"
+               : String()) + "</div>";
   if (last) {
     String fill = "document.getElementById('ventK').value='" + num(s.curve.k, 3) + "';" +
       "document.getElementById('ventBeta').value='" + num(s.curve.beta, 4) + "';";
     if (s.phiFitted) {
       const struct { const char *id; float value; int decimals; } fields[] = {
-        {"phiA", s.phi.a, 4}, {"phiB", s.phi.b, 4}, {"phiC", s.phi.c, 4}, {"phiPMin", s.phi.pMin, 3},
-        {"phiPMax", s.phi.pMax, 3}, {"phiTMin", s.phi.tMin, 2}, {"phiTMax", s.phi.tMax, 2}};
+        {"phiA", s.phi.a, 4}, {"phiB", s.phi.b, 4}, {"phiC", s.phi.c, 4}};
       for (const auto &field : fields)
         fill += String("document.getElementById('") + field.id + "').value='" + String(field.value, field.decimals) + "';";
     }
@@ -2151,8 +2154,9 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
       curve.epoch = NTPEpoch() ? NTPEpoch() : 1;
     }
   }
-  // Post-relief exponent phi(P, t) typed on the page (or taken from the last venting test): the seven fields, or
-  // an empty "a" for none (the reserve exponent). A field within the rounding of the page keeps the stored value.
+  // Post-relief exponent phi(P, t) typed on the page (or taken from the last venting test): a, b and c, or an empty
+  // "a" for none (the reserve exponent). A field within the rounding of the page keeps the stored value. The values
+  // of the last test bring its P and t range; typed ones get the range of the test protocol.
   VentModel::ExponentFit phi = FMTData.ventPhi;
   bool phiChanged = false;
   if (request->hasParam("phiA", true)) {
@@ -2166,29 +2170,29 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
       }
     } else {
       const auto moved = [](float stored, float posted, float tolerance) { return !(fabsf(posted - stored) <= tolerance); };
-      const float posted[7] = {value("phiA", NAN), value("phiB", NAN), value("phiC", NAN), value("phiPMin", NAN),
-                               value("phiPMax", NAN), value("phiTMin", NAN), value("phiTMax", NAN)};
-      const float now[7] = {phi.a, phi.b, phi.c, phi.pMin, phi.pMax, phi.tMin, phi.tMax};
-      const float tolerance[7] = {6e-5f, 6e-5f, 6e-5f, 6e-4f, 6e-4f, 6e-3f, 6e-3f};
-      for (uint8_t i = 0; i < 7; ++i) phiChanged = phiChanged || !stored || moved(now[i], posted[i], tolerance[i]);
+      const float posted[3] = {value("phiA", NAN), value("phiB", NAN), value("phiC", NAN)};
+      const float now[3] = {phi.a, phi.b, phi.c};
+      constexpr float tolerance = 6e-5f; // 4 decimals on the page
+      for (uint8_t i = 0; i < 3; ++i) phiChanged = phiChanged || !stored || moved(now[i], posted[i], tolerance);
       if (phiChanged) {
+        // Typed: the range of the test protocol (level releases of 1.5-8 s above 0.35 bar, start up to ~2.05 bar).
         VentModel::ExponentFit typed = {};
         typed.a = posted[0]; typed.b = posted[1]; typed.c = posted[2];
-        typed.pMin = posted[3]; typed.pMax = posted[4]; typed.tMin = posted[5]; typed.tMax = posted[6];
+        typed.pMin = PHI_TYPED_P_MIN; typed.pMax = PHI_TYPED_P_MAX;
+        typed.tMin = PHI_TYPED_T_MIN; typed.tMax = PHI_TYPED_T_MAX;
         typed.seA = typed.seB = typed.seC = typed.rms = NAN;
         typed.epoch = NTPEpoch() ? NTPEpoch() : 1;
-        // The values of the last test ("Use last test curve") bring its errors, count and reading delay.
+        // The values of the last test ("Use last test curve") bring its range, errors, count and reading delay.
         VentingTestSummary s;
         if (ventingTestHistoryCount() > 0 && getVentingTestSummary(0, s) && s.phiFitted) {
-          const float test[7] = {s.phi.a, s.phi.b, s.phi.c, s.phi.pMin, s.phi.pMax, s.phi.tMin, s.phi.tMax};
+          const float test[3] = {s.phi.a, s.phi.b, s.phi.c};
           bool same = true;
-          for (uint8_t i = 0; i < 7; ++i) same = same && !moved(test[i], posted[i], tolerance[i]);
+          for (uint8_t i = 0; i < 3; ++i) same = same && !moved(test[i], posted[i], tolerance);
           if (same) typed = s.phi;
         }
         if (!VentModel::validExponentFit(typed)) {
-          request->send(400, "text/plain", "Invalid post-relief exponent: a, b and c numbers, P range 0-4 bar (at least "
-                        "0.05 bar wide), t range up to 120 s (at least 0.5 s wide), phi in the middle of the ranges "
-                        "between 0.2 and 1.3. Leave a empty for none.");
+          request->send(400, "text/plain", "Invalid post-relief exponent: a, b and c must be numbers giving phi between "
+                        "0.2 and 1.3 in the middle of the range. Leave a empty for none.");
           return;
         }
         phi = typed;
