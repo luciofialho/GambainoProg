@@ -63,6 +63,11 @@ bool calibrationRoutineActive();
 // Opens or closes the valve for a calibration routine (main loop only);
 // returns esp_timer_get_time() taken right after the digitalWrite.
 int64_t routineValve(bool open);
+// The pressure right after closing the valve, in a fermentation vent and in the venting test alike: the
+// first acquisition at least this long after closing (the median filter is reset at closing and the reading
+// resumes after the solenoid noise window, so both read the median of the conversions from 0.4 to 0.5 s).
+// The post-relief exponent measured by the venting test belongs to this instant (docs/vent.md, section 1).
+constexpr unsigned long VENT_CLOSE_READING_MS = 500UL;
 // nullptr when "Relief once" (Control page) can run; otherwise the reason it cannot.
 const char *manualReliefBlockedReason();
 bool inTheMiddleOfRelief();

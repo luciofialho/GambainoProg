@@ -22,11 +22,41 @@ atmosfera: porta P no fermentador, porta A na garrafa testemunha.
 - **Fechamento**: no loop, quando o tempo passa (um loop atrasado só aumenta a
   queda); o instante também é medido na linha do `digitalWrite`. Tempo real =
   fechamento − abertura.
-- **Leitura**: a primeira leitura nova depois do bloqueio de 0,36 s + 0,4 s de
-  ruído do solenoide (`pressureAfterRelief`, gás ainda frio). A pressão
-  assentada sai do expoente politrópico 1,29 (`adjustedPressureForPostRelief`).
-  O expoente medido (`PolytropicEstimatedExponent`, só diagnóstico) sai de uma
-  parábola nas primeiras leituras depois de 3 min (`docs/feedback.md`, seção 2).
+- **Leitura** (02/12/2026): a primeira aquisição pelo menos 0,5 s depois de fechar
+  (`VENT_CLOSE_READING_MS`, `pressureAfterRelief`, gás ainda frio), o mesmo instante do `P_close` do
+  ensaio de ventilação. O filtro de mediana é zerado ao fechar e a leitura volta depois dos 0,4 s de
+  ruído do solenoide: as duas rotinas leem a mediana das conversões de 0,4 a 0,5 s. Antes a fermentação
+  lia uma conversão só, a ~0,40 s (lote de 29/11: 400–427 ms), e o ensaio a mediana até ≥ 0,5 s pelo
+  relógio do loop (~0,45 s efetivos). O atraso real vai para o log (`VentReadingDelayMs`) e para o CSV
+  do ensaio (`close_delay_ms`).
+- **Pressão assentada** (`adjustedPressureForPostRelief`): `P_s = P_on·(P_lida/P_on)^(1/n)`, com o
+  **expoente pós-alívio medido no ensaio** de ventilação, como fração do adiabático:
+  ```
+  φ = a + b·P + c·t        (P = média de P_on e P_s, bar manométrico; t = abertura real, s)
+  n = 1 + (γ_gás − 1)·φ     (γ do CO2, 1,29, ou da mistura ar/CO2 enquanto houver ar)
+  ```
+  P e t ficam presos à faixa do ensaio (sem extrapolar; origem `curve-edge`) e φ a 0,2–1,3. Como P depende
+  de P_s, duas passadas a partir da reserva (`VentModel::postReliefExponent`). n − 1 = (γ − 1)·φ é a
+  primeira ordem do balanço de energia do gás que fica no headspace (a queda de temperatura é (γ − 1) vezes a
+  fração de mols que saiu, filtrada pela troca de calor). O mesmo n entra no resfriamento da contagem
+  (seção 4) e no tempo planejado (com o t de uma primeira passada). **Sem coeficientes** (curva antiga,
+  placa sem ensaio novo) vale a reserva `ventExponent` (1,29), como antes; a reserva continua no dump e no
+  Valve Open da página Control (leituras em outros instantes) e no planejamento do teste estanque.
+  - Por quê (análise de 02/12/2026, `python tests/vent_exponent_calibration.py`): com n fixo, o
+    `HeadSpaceApparent` do lote de 29/11 subia com a pressão, +2,20 ± 0,72 L/bar (26,74 / 26,67 / 27,18 /
+    27,83 L de 0,45 a 1,05 bar). A correção pós-alívio é 25–35% da queda e ~0,2 L de headspace por 0,01 de n.
+    Nos ensaios de 26–27/10 (Aimbere, ar, 38 liberações de 2–8 s) φ = 1,269 − 0,188·P − 0,040·t; aplicado ao
+    lote, a inclinação vai a +0,07 L/bar e o patamar de 1,0 bar de 27,84 para 27,00 L (os V_ref dos patamares
+    de 0,5 e 1,0 bar passam a concordar em ~41,3 L). O efeito da pressão não é a troca com a parede (a
+    constante térmica da espera cresce com a pressão, o que daria o efeito oposto): é empírico, do primeiro
+    meio segundo; vale porque o ensaio mede a mesma grandeza, no mesmo instante. A reta só vale em 1,5–8 s
+    (nos passos de 35–62 s φ é 0,3–0,4 e a reta daria < 0): por isso t fica preso.
+  - Coeficientes: página Calibration, aba Vent (com k e β; "Use last test curve" e "Save curve" levam os
+    do ensaio), só entre lotes. Log Relief: `EffectiveVentingExponent` (o n usado), `VentExponentPhi`,
+    `VentExponentSource` (`curve`, `curve-edge`, `reserve`).
+  O expoente medido depois de cada vent (`PolytropicEstimatedExponent`, só diagnóstico) sai de uma
+  parábola nas primeiras leituras depois de 3 min (`docs/feedback.md`, seção 2); a aba Feedback o mostra
+  por faixa de pressão ao lado do n previsto.
 - Um vent nunca sobrepõe outro.
 
 ## 2. Tempo de abertura
@@ -128,7 +158,7 @@ t          = máx(mín(t_estimado, t_seg), 1,5 s)
 
 ```
 P̄    = média logarítmica de P_on,abs e da pressão lida logo após o fechamento (abs)
-fator = (P_on/P̄)^((n−1)/(2n)),  n = 1,29        (resfriamento: √(T0/T) em P̄)
+fator = (P_on/P̄)^((n−1)/(2n)),  n = expoente pós-alívio (seção 1)   (resfriamento: √(T0/T) em P̄)
 mols  = C_ar(P̄)·razão(P̄)/√Z(P̄)·nível · P̄/√T_gás · fator · t_real
 ```
 
@@ -239,7 +269,8 @@ O erro do atraso vai com 1/t: ±0,8% numa abertura de 1 s. O erro do sensor: 0,2
 ## 5. Vh aparente e headspace
 
 `Vh_aparente = mols·R·T_gás / Δ(P/Z)`, com Δ entre `P_on` extrapolada (a
-subida pela fermentação durante a abertura, como antes) e a pressão assentada. Mols e Z são os
+subida pela fermentação, pela taxa antes do vent, da aquisição de `P_on` até a leitura depois de fechar;
+até 02/12/2026 só durante a abertura) e a pressão assentada. Mols e Z são os
 da mistura com o ar do enchimento (seção 4): no lote de 29/11, os vents 1–6 (60–65% de ar) davam
 23,1–25,1 L como CO2 puro e dão 26,4–28,4 L com a mistura.
 
@@ -254,9 +285,8 @@ uma mudança da Patm não vira gás. A soma "CO2 ventado + CO2 do headspace" é 
 - Coluna `HeadSpaceApparent` (sempre) e `HeadSpaceMeasured` (quando alimentou a
   média): o monitor passivo de sujeira é a média de 24 h (`HeadSpaceDaily`); o
   volume de cerveja quase não muda na fermentação.
-- O atraso da leitura (0,4–0,8 s, recuperação térmica já começando) deixa o Vh
-  aparente 0,2–0,5% alto no bench, mas o 1,29 foi ajustado com essa mesma
-  leitura.
+- A leitura a 0,5 s já tem parte da recuperação térmica: o expoente medido pelo ensaio no mesmo
+  instante a inclui (seção 1).
 - O Vh aparente **herda o nível da vazão**: ele é proporcional aos mols contados,
   então mudar o `flowLevelFactor` (ajuste pela SG) desloca o Vh aparente, a média
   de 24 h e o headspace aplicado na mesma proporção; uma curva de vazão errada
@@ -295,7 +325,9 @@ linha: os dois alarmes do vent.
 |---|---|---|
 | Queda alvo (%) — página Settings | `ventDrop` | 6 |
 | Fator de nível — Calibration | `flowLevel` | 1,0 |
-| Expoente efetivo de ventilação — Calibration | `ventExponent` | 1,29 |
+| Expoente de reserva (sem φ do ensaio; dump, Valve Open) — Calibration | `ventExponent` | 1,29 |
+| Expoente pós-alívio φ = a + b·P + c·t (blob de 52 bytes: coeficientes, erros padrão, faixas de P e t, atraso da leitura, contagem, data; editável na aba Vent ou pelo "Save curve" do ensaio) | `ventPhi` | nenhum (reserva) |
+| Expoente pós-alívio de referência ("Save as reference curve") | `ventPhiRef` | nenhum |
 | Curva de vazão k, β (blob de 20 bytes, com a faixa medida e a data só como registro; k e β editáveis na página Calibration, entre lotes, ou pelo "Save curve" do ensaio) | `ventFlow2` | ensaios de 22/10 (k 82,8; β 1,06) |
 | Curva de referência (blob) | `ventFlowRef2` | nenhuma |
 
@@ -310,8 +342,10 @@ O nome da planilha continua **Relief**. Colunas novas: `GasTemperature`,
 `VentMeanPressure`, `VentCoolingFactor`, `VentFlowConstant`,
 `FlowLevelFactor`, `VentFlowMols`, `VentFermenterSideMols`,
 `VentCounted`, `VentDropPercent`, `VentVaporFraction` (no lugar de `LiquidMassInGasVentingPercent`),
-`VentTargetDropPercent`, `HeadSpaceApparent`, `VentAirFraction` e `VentAirMols` (no fim; desde
-02/12/2026 `VentFlowMols` e `HeadSpaceApparent` são da mistura com o ar). `EjectedMolsWithVaporAtLog` são os mols contados
+`VentTargetDropPercent`, `HeadSpaceApparent`, `VentAirFraction` e `VentAirMols` (desde
+02/12/2026 `VentFlowMols` e `HeadSpaceApparent` são da mistura com o ar), `VentExponentPhi`,
+`VentExponentSource` e `VentReadingDelayMs` (no fim, 02/12/2026; `EffectiveVentingExponent` passou a
+ser o expoente usado em cada vent, com 4 casas). `EjectedMolsWithVaporAtLog` são os mols contados
 do vent com o vapor (`EjectedMolsAtLog` é só o CO2). A coluna `VentOutOfRange` saiu em 27/10/2026.
 
 ## 10. Válvula: Valve da página Control e Relief once

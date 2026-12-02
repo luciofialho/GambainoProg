@@ -66,6 +66,10 @@ struct FMTData_t {
   // reference curve the tests are compared with (all zero = none).
   VentModel::Curve ventCurve;
   VentModel::Curve ventReferenceCurve;
+  // Post-relief exponent measured by the venting test, phi(P, t) (docs/vent.md, section 1), saved with the
+  // curve (and the reference); invalid (all zero) = the reserve FMTEffectiveVentingExponent.
+  VentModel::ExponentFit ventPhi;
+  VentModel::ExponentFit ventPhiRef;
   float pressure0Current;
   float pressure1Bar;
   float pressure1Current;

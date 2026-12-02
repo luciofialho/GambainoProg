@@ -14,6 +14,7 @@ struct PressureWait {
   uint32_t lastElapsed = 0;
   float first = NAN;           // first sample (>= firstDelayMs after the start)
   uint32_t firstElapsed = 0;
+  uint32_t firstDelay = 0;     // acquisition of the first sample - start, ms (the loop time without acquisitions)
   float value[PRESSURE_WAIT_SAMPLES];
   uint32_t elapsed[PRESSURE_WAIT_SAMPLES]; // ms since the start
   uint16_t next = 0, count = 0;
@@ -24,22 +25,29 @@ struct PressureWait {
     lastElapsed = 0;
     first = NAN;
     firstElapsed = 0;
+    firstDelay = 0;
     next = count = 0;
   }
 
   // One sample per second from firstDelayMs on; acquisition is the time of
-  // the pressure (0 accepts any: debug simulation).
-  void sample(unsigned long now, float pressure, unsigned long acquisition, uint32_t firstDelayMs) {
+  // the pressure (0 accepts any: debug simulation). byAcquisition: the delay of
+  // the first sample counts from the start to the acquisition, not to the loop
+  // (the reading after closing a vent, VENT_CLOSE_READING_MS).
+  void sample(unsigned long now, float pressure, unsigned long acquisition, uint32_t firstDelayMs,
+              bool byAcquisition = false) {
     if (!isfinite(pressure)) return;
     const uint32_t e = now - startMillis;
     if (e < firstDelayMs) return;
     if (acquisition != 0 && (acquisition == lastAcquisition || (int32_t)(acquisition - startMillis) < 0)) return;
+    const uint32_t delay = acquisition != 0 ? acquisition - startMillis : e;
+    if (byAcquisition && count == 0 && delay < firstDelayMs) return;
     if (count > 0 && e - lastElapsed < 1000UL) return;
     lastAcquisition = acquisition;
     lastElapsed = e;
     if (!isfinite(first)) {
       first = pressure;
       firstElapsed = e;
+      firstDelay = delay;
     }
     value[next] = pressure;
     elapsed[next] = e;

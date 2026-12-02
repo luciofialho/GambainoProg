@@ -57,6 +57,10 @@ Direct vent (docs/vent.md): `ventDrop`, `flowLevel` (floats; `ventMinSec`, `vent
 `liquidGasMass` are no longer read or written and stay in NVS, unused) and the blobs `ventFlow2` / `ventFlowRef2`
 (VentModel::Curve, 20 bytes: k, beta, pMin, pMax, epoch); a blob of another
 size or an invalid curve keeps the default curve (fit of the 22/10/2026 tests, after the leak repair) and no reference.
+The blobs `ventPhi` / `ventPhiRef` (VentModel::ExponentFit, 52 bytes, 02/12/2026: the post-relief exponent
+phi = a + b P + c t of a venting test with its standard errors, rms, P and t ranges, reading delay, count and
+date) are saved with the curve and its reference; a missing key, another size or an invalid fit = none (the
+reserve `ventExponent` is used).
 The blobs `ventCurve` / `ventRefCurve` of the cubic curve (32 bytes) and `ventFlow` / `ventFlowRef` of the (k, beta, t0)
 curve (24 bytes) are no longer read or written and stay in NVS, unused, for the fallback firmware.
 FMTData.dallasAddress holds the Dallas ROM address of each thermometer role,

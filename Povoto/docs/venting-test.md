@@ -14,15 +14,26 @@ Código: `src/VentingTest.cpp`; ajuste em `include/VentModel.h`
   de um ciclo de limpeza ela já vem em `after-cleaning-cycle`), gás (ar; CO2
   opcional) e volume do ensaio (padrão: o FMT volume; outro valor com água ou
   garrafas dentro do fermentador).
-- **Patamares**: o primeiro é a pressão de partida; os seguintes, 1,9 / 1,5 /
-  1,1 / 0,8 / 0,5 / **0,25** bar, os que estiverem pelo menos 0,15 bar abaixo
-  da partida. O de 0,25 bar cobre as fermentações a 0,3 bar: abaixo de ~0,4 bar
-  (subsônico) o τ cresce rápido e o valor da ponta superestimaria a vazão.
-  Com o fermentador vazio de 130 L um ciclo de 0,5–8 s derruba só ~6% (τ ≈
-  210–300 s): sem as descidas, a curva cobriria só 1,55–1,9 bar (decisão de
-  11/10/2026).
-- Em cada patamar: aberturas de **2, 0,5, 8, 1, 4 e 2 s** (alternadas, para a
-  duração não andar junto com a pressão; o 2 s nas duas pontas dá a deriva).
+- **Duas etapas** (02/12/2026), cada uma partindo de ~2,0 bar:
+  - etapa 1: a pressão de partida, **1,1 / 0,5 / 0,25** bar;
+  - entre as etapas a válvula fica fechada e a página pede para pressurizar de novo até a pressão de
+    partida (no mínimo 0,95 bar) e apertar **Continue**; a etapa 2 começa depois de 15 min de
+    assentamento e do critério de inclinação de sempre (sem Continue em 2 h, o ensaio termina com a etapa 1);
+  - etapa 2: a nova partida, **1,5 / 0,8** bar.
+
+  Em cada etapa só entram os patamares pelo menos 0,15 bar abaixo da partida. O de 0,25 bar cobre as
+  fermentações a 0,3 bar: abaixo de ~0,4 bar (subsônico) o τ cresce rápido e o valor da ponta superestimaria
+  a vazão. O espaçamento de 0,6–0,9 bar entre patamares (antes 0,3–0,4 bar, com o 1,9 a só 0,15–0,2 bar da
+  partida) deixa lugar para as 9 aberturas de cada patamar sem passar do seguinte. Menos patamares não
+  ajudaria: a abertura total de uma descida de ~2,0 a 0,35 bar é fixa (~0,79·τ), e com menos patamares
+  entrariam menos liberações para o expoente e menos pontos em P. A primeira liberação de cada etapa fica
+  fora dos ajustes (seção 2).
+- Em cada patamar: aberturas de **2; 0,5; 8; 3; 1; 6; 4; 5; 2 s** (alternadas, para a duração não andar
+  junto com a pressão; o 2 s nas duas pontas dá a deriva). As de **3, 6 e 5 s** existem para o expoente
+  pós-alívio (seção 2): não são feitas no patamar de 0,25 bar (fora do ajuste) e são **puladas** quando a
+  pressão, depois delas e das aberturas que faltam no patamar, ficaria a menos de 0,05 bar do patamar
+  seguinte da etapa (previsão pela queda exponencial com o τ da curva em uso em P1, conservadora). O
+  número de puladas vai para o evento de calibração, a página e o CSV (`skipped_extras`).
 - Entre patamares: uma abertura longa (3–240 s) que leva o P **assentado** ao patamar seguinte, calculada
   com o **próprio modelo do ajuste**: t = k·S(β; P1, P_alvo, e), a mesma integral da seção 2, com a curva em
   uso e o expoente politrópico e do passo anterior (na falta dele, a mediana das liberações de 4 s ou mais do
@@ -38,15 +49,17 @@ Código: `src/VentingTest.cpp`; ajuste em `include/VentModel.h`
   mínimo 45 s, máximo 300 s. (Antes era a diferença de duas leituras únicas < 0,3 mbar em 30 s: com 0,2 mbar de
   ruído ela parava as esperas com a pressão ainda subindo 1–2 mbar/min, como mostrou a coluna `end_slope_mbar_min`
   dos ensaios de 22/10.) P1 e P2 = média dos últimos 10 s; P2 de uma
-  liberação é o P1 da seguinte. `P_close` = a primeira leitura ≥ 0,5 s depois de
-  fechar. A coluna `settled` do CSV diz `no` quando a espera terminou no máximo,
+  liberação é o P1 da seguinte. `P_close` = a primeira **aquisição** ≥ 0,5 s depois de fechar
+  (`VENT_CLOSE_READING_MS`, o mesmo instante da leitura de um vent de fermentação; até 02/12/2026 o critério
+  era o relógio do loop); o atraso real vai para o CSV (`close_delay_ms`). A coluna `settled` do CSV diz `no` quando a espera terminou no máximo,
   sem a pressão estável (num ensaio com teto de 180 s, 8 de 21 esperas — as de 8 s,
   4 s e os passos — terminaram assim; por isso o teto subiu para 300 s).
 - **Tempo real** de cada abertura: `esp_timer_get_time()` na linha do
   `digitalWrite` de abrir e de fechar (o fechamento é feito no loop).
-- Fim: depois do último patamar, abaixo de 0,1 bar ou com 48 liberações. Com
-  partida em ~2,0 bar: 6 patamares, 41 liberações, ~2 h 15 min (135–160 min; o ensaio com teto de 180 s levou
-  ~2,7 min por liberação; o critério estrito soma ~20–25 min; no pior caso, todas as esperas no máximo, ~3,5 h). A 0,25 bar
+- Fim: depois do último patamar da etapa 2 ou com 66 liberações; abaixo de 0,1 bar a etapa termina. Com
+  partida em ~2,0 bar nas duas etapas: na etapa 1, três patamares de 9 aberturas, o de 0,25 bar com 6 e 3
+  passos (36); na etapa 2, três patamares de 9 e 2 passos (29). Sem aberturas puladas, ~65 liberações,
+  ~3 h mais a recarga e os 15 min de assentamento (~2,7 min por liberação). A 0,25 bar
   (τ ≈ 330 s com 130 L) a abertura de 0,5 s derruba só ~1,8 mbar: o ruído pesa
   mais nas aberturas curtas desse patamar, e os pesos P_abs² já as tratam
   com menos peso. A espera é a mesma (estável em 0,3 mbar/30 s, 45–300 s);
@@ -64,7 +77,7 @@ o expoente da própria liberação, `ln(P_close/P1)/ln(P2/P1)` (fora de
 t_real = k·S(β),   S = (V/100)·√(293,15/T0) ∫ √(T/T0) / (P_abs·ψ_ef(P)) dP_iso   (Simpson, 8 intervalos)
 ```
 
-A **primeira liberação fica fora do ajuste** (continua no CSV): o P1 dela é a pressão do início, não o P2 assentado de uma liberação, e foi o ponto fora da curva em todos os ensaios (resíduo de −130 a −150 ms); `venting_fit.py` faz o mesmo (`--keep-first` a mantém).
+A **primeira liberação de cada etapa fica fora do ajuste** (continua no CSV): o P1 dela é a pressão do início, não o P2 assentado de uma liberação, e foi o ponto fora da curva em todos os ensaios (resíduo de −130 a −150 ms); `venting_fit.py` faz o mesmo (`--keep-first` as mantém).
 
 Para cada β, os mínimos quadrados em k são fechados, com **pesos P_abs²**: um erro de
 leitura da pressão vira um erro de tempo quase constante (~τ·σP/P_abs), não
@@ -89,6 +102,36 @@ Saídas (página, CSV e eventos de calibração):
 
 O desvio padrão dos resíduos das aberturas curtas (~15–45 ms com 0,15 mbar)
 mede o ruído da leitura: ele aparece só no script.
+
+### Expoente pós-alívio φ(P, t) (02/12/2026)
+
+O expoente de cada liberação, `n = ln(P_close/P1)/ln(P2/P1)` (P2 assentado), como fração do adiabático do
+ar, `φ = (n − 1)/(1,40 − 1)`, é ajustado por mínimos quadrados sem peso a
+
+```
+φ = a + b·P + c·t        (P = média de P1 e P2, bar manométrico; t = abertura real, s)
+```
+
+(`VentModel::fitExponent`, espelho `vent_model.fit_exponent`). O vent de fermentação usa
+`n = 1 + (γ_gás − 1)·φ` (docs/vent.md, seção 1).
+
+- **Liberações**: as do patamar (não os passos) de 1,5–8 s, com P1 > 0,35 bar, fora a primeira de cada etapa,
+  com `P_close` válido (coluna `phi_in_fit`). Sem peso: a dispersão de φ (rms ~0,16) é bem maior que a do
+  ruído de leitura (~0,06 nas de 8 s), então não é ruído de leitura. As aberturas de 0,5 e 1 s (erro de
+  0,2–1,5 em φ) ficam fora; o patamar de 0,25 bar também (as de 2–4 s saem 0,4–0,9 abaixo da reta; só a de
+  8 s concorda). Os passos (35–62 s) dão φ = 0,3–0,4, abaixo do que a reta extrapolada daria: na fermentação
+  t fica preso à faixa do ensaio.
+- **Mínimo**: 12 liberações de 3 patamares cobrindo 0,6 bar de P; senão "not fitted" (vale a reserva).
+  Com menos de 30 a página avisa que a base é pequena.
+- **Saídas**: a, b, c com os erros padrão (`s²(X'X)⁻¹`), rms, contagem, faixa de P (menor P2 a maior P1) e de t,
+  e a mediana do atraso da leitura; na página, a tabela de φ por patamar e abertura (em itálico o que ficou
+  fora do ajuste).
+- **Robustez** (ensaios de 26–27/10/2026, Aimbere, `python tests/vent_exponent_calibration.py`): os dois
+  juntos sem a primeira liberação dão 1,269 − 0,188·P − 0,040·t (erros 0,077 / 0,056 / 0,011), n do CO2 1,251 a
+  1,0 bar e 5,4 s; cada um sozinho dá 1,245 e 1,256, e a inclinação do headspace do lote de 29/11 vai a +0,75
+  ou −0,55 L/bar: com o protocolo de 6 aberturas um ensaio não bastava. As 9 aberturas dão ~7 liberações
+  úteis por patamar, ~35 por ensaio, a base dos dois ensaios juntos.
+- O ajuste da placa e o do `venting_fit.py` são a mesma conta (conferida também contra a versão C++).
 
 ### Ruído esperado do qui-quadrado (03/11/2026)
 
@@ -162,13 +205,16 @@ Para fermentadores com headspace pequeno (10–30 L) a vazão da válvula é alt
 
 ## 3. Histórico e gravação
 
-- `/venttest7.bin` na partição `persist` (magic `VTH9`): os últimos **50
+- `/venttest8.bin` na partição `persist` (magic `VTHA`, 02/12/2026): os últimos **50
   ensaios**, cada um com os dados brutos de cada liberação (tempo pedido e real,
-  P1, P_close, P2 e o ruído de P1 e P2, Tferm, espera, patamar, tipo, P∞, inclinação final, T_amb no fim da espera
-  e a idade dela, resíduo previsto pelo P∞), data/hora
+  P1, P_close e o atraso dele, P2 e o ruído de P1 e P2, Tferm, espera, etapa, patamar, tipo, P∞, inclinação final,
+  T_amb no fim da espera e a idade dela, resíduo previsto pelo P∞), data/hora
   NTP, lote, Patm e fonte, Tamb, Tferm, gás, volume, versão do firmware (data de
-  compilação), etiqueta, a compensação do zero em uso (inclinação, σ usado e origem), o ajuste e os qui-quadrados.
-  ~3,6 KB por ensaio, ~180 KB no total. Os σ de cada liberação não são gravados: o CSV os calcula. Arquivo novo: a tag `te-final`, o histórico da cúbica (`/venttests.bin`, `VTH3`) e o da primeira versão do modelo novo (`/venttest2.bin`, `VTH4`) e os das versões com t0 (`/venttest3.bin`, `VTH5`) sem o P∞ (`/venttest4.bin`, `VTH6`), sem a inclinação final (`/venttest5.bin`, `VTH7`) e sem a T_amb no fim da espera (`/venttest6.bin`, `VTH8`) ficam intocados.
+  compilação), etiqueta, a compensação do zero em uso (inclinação, σ usado e origem), o ajuste e os qui-quadrados,
+  o ajuste de φ, as aberturas puladas e as etapas feitas. ~5,3 KB por ensaio (66 liberações), ~265 KB no total.
+  O `/venttest7.bin` (`VTH9`, uma etapa) também fica intocado: os ensaios gravados até 02/12/2026 não
+  aparecem no histórico novo (os coeficientes deles se digitam na página, a partir do
+  `vent_exponent_calibration.py` ou do `venting_fit.py`). Os σ de cada liberação não são gravados: o CSV os calcula. Arquivo novo: a tag `te-final`, o histórico da cúbica (`/venttests.bin`, `VTH3`) e o da primeira versão do modelo novo (`/venttest2.bin`, `VTH4`) e os das versões com t0 (`/venttest3.bin`, `VTH5`) sem o P∞ (`/venttest4.bin`, `VTH6`), sem a inclinação final (`/venttest5.bin`, `VTH7`) e sem a T_amb no fim da espera (`/venttest6.bin`, `VTH8`) ficam intocados.
 - Sempre com ar e o FMT volume configurado (a página não tem opções de gás nem de volume; o histórico
   continua gravando gás e volume). Decisão do usuário: sem ensaio com CO2 (caro); o erro da conversão
   ar → CO2 entra no fator de nível, ajustado pela SG de fermentações reais.
@@ -177,11 +223,15 @@ Para fermentadores com headspace pequeno (10–30 L) a vazão da válvula é alt
   durante o ensaio. Durante o ensaio, o link **Current test CSV** (`?test=current`) baixa as liberações
   concluídas, de uma cópia tirada sob trava (sem escrita na flash).
 - CSV: `/calibration/venting.csv?test=0` (o último), `?test=N` ou `?test=all`
-  (todos, do mais antigo ao mais novo); `;` e vírgula decimal.
+  (todos, do mais antigo ao mais novo); `;` e vírgula decimal. Colunas de 02/12/2026, no fim: `stage`,
+  `close_delay_ms`, `n_release` e `phi_release` (de cada liberação), `phi_in_fit`, os coeficientes e erros
+  (`phi_a`, `phi_b_per_bar`, `phi_c_per_s`, `phi_se_*`, `phi_rms`, `phi_count`), as faixas (`phi_P_min_bar`,
+  `phi_P_max_bar`, `phi_t_min_s`, `phi_t_max_s`), `phi_delay_ms` e `skipped_extras`.
 - `python tests/venting_fit.py arquivo.csv` refaz o ajuste fora da placa
   (mesmas equações, `tests/vent_model.py`) e compara com o da placa.
 - **Nada é gravado sem botão**: "Save curve" (a curva de vazão usada
-  pelo vent) e "Save as reference curve" (a curva fixa das comparações). Só
+  pelo vent) e "Save as reference curve" (a curva fixa das comparações), cada um com o φ do mesmo ensaio
+  (`ventPhi` / `ventPhiRef`; um ensaio sem φ deixa o gravado como está). Só
   fora de Fermenting. Cada gravação vira um evento de calibração.
 
 ## 4. Modo debug

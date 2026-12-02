@@ -13,8 +13,10 @@ pressure in mbar), the reduced chi-square (residuals against the expected error
 of each reading: mean noise, settling and zero drift; limit 3) with the
 chi-squares without each term, the correlation of the residuals with the ones
 the P_inf would predict, the drift and the comparison with the firmware's own fit.
-The first release is left out of the fit, as in the firmware (--keep-first
-keeps it).
+The first release of each stage is left out of the fit, as in the firmware (--keep-first
+keeps them). Also fits the post-relief exponent phi = a + b P + c t like the firmware
+(VentModel::fitExponent; level releases of 1.5-8 s, P1 > 0.35 bar, not the first of a stage)
+and compares it with the board's.
 --selftest builds a synthetic test (known curve, cooling and noise) and
 checks that the fit recovers it.
 """
@@ -51,6 +53,8 @@ def load(path):
                 "tamb_end": number(row.get("Tamb_end_C")),
                 "fw_sigma_zero_mbar": number(row.get("sigma_zero_mbar")),
                 "fw_pinf_pred_ms": number(row.get("pinf_pred_residual_ms")),
+                "stage": int(row.get("stage") or 1),
+                "close_delay_ms": number(row.get("close_delay_ms")),
             })
     for t in tests.values():
         meta = t["meta"]
@@ -59,6 +63,8 @@ def load(path):
         slope_se = number(meta.get("zero_slope_se")) if meta.get("zero_comp") == "on" else 0.0
         previous = None
         for r in t["releases"]:
+            # The first release of each stage: its P1 is the start pressure (two stages since 2026-12).
+            r["stage_start"] = previous is None or r["stage"] != previous["stage"]
             # The P1 of a release is the P2 of the one before: its P_inf and the ambient at the end of its wait.
             r["p_inf1"] = previous["p_inf"] if previous else float("nan")
             delta = abs(r["tamb_end"] - previous["tamb_end"]) if previous else float("nan")
@@ -73,7 +79,7 @@ KEEP_FIRST = False  # --keep-first: the firmware leaves the first release out of
 def fit(releases, volume, patm, co2):
     valid = [r for r in releases
              if r["t"] > 0.2 and r["p2"] > 0.05 and r["p1"] > r["p2"] + 0.001 and r["temp_k"] > 200
-             and (KEEP_FIRST or r["release"] != 1)]
+             and (KEEP_FIRST or not r["stage_start"])]
     measured = sorted(m for m in (vm.release_exponent(r["p1"], r["p_close"], r["p2"], patm, float("nan"))
                                   for r in valid if math.isfinite(r["p_close"])) if math.isfinite(m))
     fallback = statistics.median(measured) if measured else 1.0
@@ -129,6 +135,45 @@ def summary(result, valid, volume=None, patm=None, co2=False, settle_mbar=None):
         "pinf_n": sum(1 for p in predicted if math.isfinite(p)),
         "settle_mbar": 1000 * settle,
     }
+
+
+def phi_samples(releases, patm, gamma=vm.GAMMA_AIR):
+    """Releases of the fit of phi (VentingTest.cpp phiOfRelease): dicts p1, p2, t, phi."""
+    out = []
+    for r in releases:
+        if r["stage_start"] or r["kind"] != "level" or not (vm.PHI_FIT_MIN_SECONDS <= r["t"] <= vm.PHI_FIT_MAX_SECONDS):
+            continue
+        if not (r["p1"] > vm.PHI_FIT_MIN_P1 and math.isfinite(r["p_close"]) and r["p1"] > r["p2"] + 0.001):
+            continue
+        n = vm.raw_release_exponent(r["p1"], r["p_close"], r["p2"], patm)
+        if math.isfinite(n):
+            out.append({"p1": r["p1"], "p2": r["p2"], "t": r["t"], "phi": (n - 1.0) / (gamma - 1.0), "level": r["level"]})
+    return out
+
+
+def phi_report(test, patm):
+    samples = phi_samples(test["releases"], patm)
+    levels = {s["level"] for s in samples}
+    span = (max(0.5 * (s["p1"] + s["p2"]) for s in samples) - min(0.5 * (s["p1"] + s["p2"]) for s in samples)
+            if samples else 0.0)
+    f = vm.fit_exponent(samples) if (len(samples) >= vm.PHI_FIT_MIN_COUNT and len(levels) >= vm.PHI_FIT_MIN_LEVELS
+                                     and span >= vm.PHI_FIT_MIN_SPAN) else None
+    if f is None:
+        print("post-relief exponent: not fitted (%d releases from %d levels over %.2f bar)" % (len(samples), len(levels), span))
+        return
+    print("post-relief exponent phi = %.4f %+.4f P %+.4f t (se %.4f / %.4f / %.4f, rms %.3f, %d releases, "
+          "P %.2f-%.2f bar, t %.1f-%.1f s)" % (f["a"], f["b"], f["c"], f["se_a"], f["se_b"], f["se_c"], f["rms"],
+                                               f["count"], f["p_min"], f["p_max"], f["t_min"], f["t_max"]))
+    print("  n of CO2 at 0.5 / 1.0 / 1.5 / 2.0 bar, 5 s: " + " / ".join(
+        "%.3f" % vm.exponent_at(f, vm.GAMMA_CO2, p, 5.0, 1.29)[0] for p in (0.5, 1.0, 1.5, 2.0)))
+    delays = [r["close_delay_ms"] for r in test["releases"] if math.isfinite(r["close_delay_ms"])]
+    if delays:
+        print("  P_close read %.0f ms after closing (median; %.0f-%.0f)" % (statistics.median(delays), min(delays), max(delays)))
+    meta = test["meta"]
+    fw = [number(meta.get(k)) for k in ("phi_a", "phi_b_per_bar", "phi_c_per_s")]
+    if all(math.isfinite(x) for x in fw):
+        print("  firmware: phi %.4f %+.4f P %+.4f t (%s releases); difference %.1e / %.1e / %.1e"
+              % (fw[0], fw[1], fw[2], meta.get("phi_count", "?"), fw[0] - f["a"], fw[1] - f["b"], fw[2] - f["c"]))
 
 
 def report(name, test):
@@ -195,6 +240,7 @@ def report(name, test):
     for p in (0.5, 1.0, 1.9):
         print("  %.1f bar: tau %.2f s (100 L air), CO2/air %.4f" % (p, vm.tau_ref(curve, p, patm),
                                                                    vm.co2_air_ratio(curve["beta"], p, patm)))
+    phi_report(test, patm)
 
 
 def selftest():
@@ -240,6 +286,11 @@ def selftest():
                          "p1": p + noise, "p_close": pc, "p2": p2 + next_noise, "temp_k": temp_k,
                          "noise1": 0.00015, "noise2": 0.00015})
         p, noise = p2, next_noise
+    previous = None
+    for r in releases:
+        r["stage"] = 1
+        r["stage_start"] = previous is None
+        previous = r
     result, valid = fit(releases, volume, patm, False)
     curve = vm.make_curve(result["k"], result["beta"], 0.0, 3.0)
     errors = [100 * (vm.tau_ref(curve, q, patm) / vm.tau_ref(truth, q, patm) - 1) for q in (1.8, 1.2, 0.8, 0.5, 0.3)]
@@ -249,7 +300,12 @@ def selftest():
           f"tau error at 1.8/1.2/0.8/0.5/0.3 bar: " + " / ".join(f"{e:+.3f}%" for e in errors) +
           f"; shape {s['shape_rms_pct']:.3f}% rms; "
           f"drift {s['drift_pct']:+.3f}% +- {s['drift_se_pct']:.3f}%; reduced chi-square {s['chi2']:.2f}")
-    ok = max(abs(e) for e in errors) < 0.6 and 0.3 < s["chi2"] < CHI_SQUARE_LIMIT
+    # A constant exponent of 1.35 in air: phi = 0.875 everywhere.
+    f = vm.fit_exponent(phi_samples(releases, patm))
+    phi_mid = f["a"] + f["b"] * 1.0 + f["c"] * 4.0 if f else float("nan")
+    print("selftest phi: %.4f %+.4f P %+.4f t (%d releases); at 1.0 bar, 4 s: %.3f (truth 0.875)"
+          % (f["a"], f["b"], f["c"], f["count"], phi_mid) if f else "selftest phi: not fitted")
+    ok = max(abs(e) for e in errors) < 0.6 and 0.3 < s["chi2"] < CHI_SQUARE_LIMIT and abs(phi_mid - 0.875) < 0.05
     print("RESULT:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

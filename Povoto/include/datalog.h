@@ -78,6 +78,9 @@ struct ReliefLogData {
   const char *reliefCheck;   // "ok", "partial", "no-effect" or "" (not checked)
   float ventAirFraction;     // air of the filling in the vented gas (docs/vent.md, section 4)
   float ventAirMols;         // counted moles x ventAirFraction
+  float ventExponentPhi;     // phi(P, t) of the post-relief exponent (NAN with the reserve)
+  const char *ventExponentSource; // curve, curve-edge or reserve
+  long ventReadingDelayMs;   // reading after closing - closing (ms)
 };
 
 // One row of the Task log per finished or cancelled task, sent after the

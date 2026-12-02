@@ -33,6 +33,7 @@ void handleSensorPointBStart(AsyncWebServerRequest *request);
 void handleSensorPointBSave(AsyncWebServerRequest *request);
 void handleVentingTestStart(AsyncWebServerRequest *request);
 void handleVentingTestAbort(AsyncWebServerRequest *request);
+void handleVentingTestContinue(AsyncWebServerRequest *request); // POST /calibration/venting/continue: second stage
 void handleVentingTestSave(AsyncWebServerRequest *request);
 void handleValveCleaningStart(AsyncWebServerRequest *request);
 void handleValveCleaningAbort(AsyncWebServerRequest *request);

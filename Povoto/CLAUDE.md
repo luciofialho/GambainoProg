@@ -6,7 +6,7 @@ O método antigo, com tanque de expansão (TE), está na tag `te-final-2026-10-1
 
 ## Arquivos principais
 - `PressureControl.cpp`: leitura de pressão (INA226, shunt 3 Ω, sensor 4–20 mA 0–2 bar YD6080), ciclo do vent (`planVent`, `processReliefCycle`, `processPressure`), verificação do vent e válvula presa aberta, headspace, CO2 dissolvido e SG. Modelo do vent: `include/VentModel.h` (funções puras; espelho `tests/vent_model.py`). Documentação: `docs/vent.md`.
-- Rotinas de calibração (página Calibration, só em OFF): zero do sensor (`SensorZero.cpp`, `docs/pressure-sensor-zero.md`), ensaio de ventilação (`VentingTest.cpp`, `docs/venting-test.md`, histórico de 50 em `/venttests.bin`), volume do fermentador pelo tanque de expansão (`ExpansionTank.cpp`, `docs/expansion-tank-volume.md`), ciclo de limpeza da válvula, na página Control (`ValveCleaning.cpp`, `docs/valve-cleaning.md`). Eventos de calibração: `CalibrationEvents.cpp`.
+- Rotinas de calibração (página Calibration, só em OFF): zero do sensor (`SensorZero.cpp`, `docs/pressure-sensor-zero.md`), ensaio de ventilação (`VentingTest.cpp`, `docs/venting-test.md`, duas etapas com recarga no meio, histórico de 50 em `/venttest8.bin`), volume do fermentador pelo tanque de expansão (`ExpansionTank.cpp`, `docs/expansion-tank-volume.md`), ciclo de limpeza da válvula, na página Control (`ValveCleaning.cpp`, `docs/valve-cleaning.md`). Eventos de calibração: `CalibrationEvents.cpp`.
 - Pressão atmosférica (SideKick → altitude; o Povoto não tem barômetro próprio): `AtmosphericPressure.cpp`, `docs/atmospheric-pressure.md`. O SideKick (`SideKick/src/Sidekick-ambient.cpp`) envia a pressão (pacote `'A'`) e, com Dallas, a temperatura ambiente (`'V'`).
 - `datalog.cpp`: logs "Cold" (periódico), "Relief" (um por vent; o nome ficou) e "Task".
 - `PovotoTasks.cpp`: janelas de tarefa (Dump, Gas, Liquid, Dry Hopping, Dynamic Hopping).
@@ -35,7 +35,7 @@ O método antigo, com tanque de expansão (TE), está na tag `te-final-2026-10-1
 ## Estado atual (11/10/2026)
 - Branch `povoto-vent`: firmware só de vent, implementado e não gravado em placa nenhuma. Próximo passo: visita ao local (manual, seção 8), ensaio de ventilação com ar, análise do CSV e gravação da curva e do t0.
 - Curva padrão até o primeiro ensaio: modelo K–β (k 82,8 s; β 1,06) dos ensaios de 22/10/2026 depois do reparo do vazamento, sem t0 (docs/vent.md).
-- O expoente politrópico fixo 1,29 (recuperação medida na média diária, τ ≈ 30 s) continua na contagem (resfriamento) e na pressão assentada. Não mudar.
+- Expoente pós-alívio (pressão assentada e resfriamento da contagem): medido pelo ensaio de ventilação como fração do adiabático, φ(P, t) (reta em P e t, com P e t presos à faixa do ensaio), n = 1 + (γ_gás − 1)·φ, γ da mistura enquanto houver ar; aplicado só entre lotes. O `ventExponent` (1,29) é só reserva, sem coeficientes. Análise: `python tests/vent_exponent_calibration.py`.
 - Limites: pressão máxima de segurança até 2,3 bar (o sensor, 0–2 bar, lê bem até aí); pressão máxima de setpoint até 2 bar; número do Povoto 0–99 (o cloud usa site × 100 + número).
 - Nomes: o evento de ventilação é "relief" nas telas, páginas e no cloud (`reliefs`, chave `rc`); "vent" nos docs e no código novo. TBLV = tempo entre os últimos vents (o maior entre o último intervalo e o tempo desde o último vent).
 - Página Control: Valve (Auto/Open/Closed) e Relief once (POST); ver `docs/vent.md` seção 10.

@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <math.h>
+#include <algorithm>
 #include "PovotoFilesystem.h"
 #include "Feedback.h"
 #include "FeedbackMath.h"
@@ -18,7 +19,12 @@ unsigned long int NTPEpoch(); // IOTK_NTP (not #included: see AtmosphericPressur
 // docs/feedback.md
 using namespace FeedbackMath;
 
-static constexpr uint8_t FEEDBACK_STORE_VERSION = 1;
+// 2 (2026-12-02): the measured exponent per pressure band with the predicted one (an older record is not read).
+static constexpr uint8_t FEEDBACK_STORE_VERSION = 2;
+// Pressure bands of the exponent diagnostic (gauge bar, upper limits; the last one is open).
+static const float BAND_LIMITS[] = {0.45f, 0.75f, 1.25f};
+static constexpr uint8_t BANDS = 4, BAND_RING = 16;
+static const char *const BAND_NAMES[BANDS] = {"below 0.45", "0.45-0.75", "0.75-1.25", "from 1.25"};
 static constexpr uint8_t LEAK_NO_DATA = 0, LEAK_OK = 1, LEAK_POSSIBLE = 2;
 static constexpr unsigned long SAVE_INTERVAL_MS = 3600000UL;
 static unsigned long leakSampleMs() { return debugging ? 5000UL : 30000UL; }
@@ -49,6 +55,9 @@ struct FeedbackStore_t {
   float leakSlope, leakSigma;  // mbar/min, last completed window
   uint32_t leakWindowEpoch;    // local NTP epoch at its end (0 = none)
   uint16_t leakWindows;        // completed windows in the batch
+  // Measured exponent and the one the venting test predicted for the same vent, per pressure band.
+  float bandMeasured[BANDS][BAND_RING], bandPredicted[BANDS][BAND_RING];
+  uint8_t bandCount[BANDS], bandNext[BANDS];
 } __attribute__((packed));
 
 static FeedbackStore_t defaultStore() {
@@ -83,6 +92,8 @@ bool readFeedbackFromNIV() {
   if (!readDataRecord(FEEDBACK_RECORD, &loaded, sizeof(loaded)) || loaded.version != FEEDBACK_STORE_VERSION) return false;
   if (loaded.exponentCount > RING || loaded.exponentNext >= RING || loaded.ratioCount > RING || loaded.ratioNext >= RING)
     return false;
+  for (uint8_t b = 0; b < BANDS; ++b)
+    if (loaded.bandCount[b] > BAND_RING || loaded.bandNext[b] >= BAND_RING) return false;
   store = loaded;
   return true;
 }
@@ -143,13 +154,22 @@ void feedbackVent(const FeedbackVent &vent) {
   dirty = true;
 }
 
-void feedbackExponent(float exponent, float rmseBar, uint32_t sourceRelief) {
+void feedbackExponent(float exponent, float rmseBar, uint32_t sourceRelief, float predicted, float pOnGauge) {
   const bool valid = sourceRelief != 0 && sourceRelief == eligibleRelief && taskWindowType == 0 &&
       isfinite(exponent) && isfinite(rmseBar) && rmseBar <= EXPONENT_RMSE_LIMIT;
   eligibleRelief = 0;
   if (!valid) return;
   push(store.exponents, store.exponentCount, store.exponentNext, exponent);
   store.lastExponent = exponent;
+  if (isfinite(predicted) && isfinite(pOnGauge)) {
+    uint8_t b = 0;
+    while (b < BANDS - 1 && pOnGauge >= BAND_LIMITS[b]) ++b;
+    const uint8_t slot = store.bandNext[b];
+    store.bandMeasured[b][slot] = exponent;
+    store.bandPredicted[b][slot] = predicted;
+    store.bandNext[b] = (slot + 1) % BAND_RING;
+    if (store.bandCount[b] < BAND_RING) ++store.bandCount[b];
+  }
   dirty = true;
 }
 
@@ -298,16 +318,31 @@ static String useButton(const char *action, const char *label) {
 }
 
 String feedbackTabHtml() {
-  String html = "<h2>Polytropic exponent</h2><p>Configured " + num(FMTData.FMTEffectiveVentingExponent, 3);
-  const float med = exponentMedian();
-  html += ". Measured: median " + num(med, 3) + " of " + String(store.exponentCount) + " vents, last " +
-          num(store.lastExponent, 3) + ". Air in the headspace " + num(100.0f * store.lastAirFraction, 1) + "%.</p>";
-  if (store.exponentCount < EXPONENT_MIN_COUNT)
-    html += "<p>Use: after " + String(EXPONENT_MIN_COUNT) + " vents.</p>";
-  else if (!(med >= 1.0f && med <= 1.30f))
-    html += "<p>Outside 1.00-1.30: not usable.</p>";
-  else
-    html += "<p>" + useButton("exponent", ("Use " + String(med, 3)).c_str()) + "</p>";
+  String html = "<h2>Polytropic exponent</h2><p>In use: " +
+      String(VentModel::validExponentFit(FMTData.ventPhi) ? "phi(P, t) of the venting test" : "the reserve ") +
+      (VentModel::validExponentFit(FMTData.ventPhi) ? String() : num(FMTData.FMTEffectiveVentingExponent, 3)) +
+      " (Calibration, Vent tab). Measured after the vents (parabola after 3 min, diagnostic only): median " +
+      num(exponentMedian(), 3) + " of " + String(store.exponentCount) + " vents, last " + num(store.lastExponent, 3) +
+      ". Air in the headspace " + num(100.0f * store.lastAirFraction, 1) + "%.</p>";
+  html += "<table style='font-size:0.9em'><tr><th>P bar</th><th>Vents</th><th>Measured median (IQR)</th>"
+          "<th>Predicted median</th></tr>";
+  for (uint8_t b = 0; b < BANDS; ++b) {
+    const uint8_t n = store.bandCount[b];
+    html += String("<tr><td>") + BAND_NAMES[b] + "</td><td>" + String(n) + "</td><td>";
+    if (n) {
+      float sorted[BAND_RING];
+      memcpy(sorted, store.bandMeasured[b], n * sizeof(float));
+      std::sort(sorted, sorted + n);
+      const float q1 = sorted[(n - 1) / 4], q3 = sorted[(3 * (n - 1) + 3) / 4];
+      html += num(median(store.bandMeasured[b], n), 3) + " (" + num(q1, 3) + "-" + num(q3, 3) + ")</td><td>" +
+              num(median(store.bandPredicted[b], n), 3);
+    } else {
+      html += "-</td><td>-";
+    }
+    html += "</td></tr>";
+  }
+  html += "</table><p><small>Only vents with the measured exponent of the venting test in use (the parabola also sees the "
+          "CO2 of the beer).</small></p>";
 
   html += "<hr><h2>Nucleation window</h2><p>Configured " + String(FMTData.nucleationWindow) + " min. ";
   String when, quality;
@@ -352,24 +387,6 @@ String feedbackTabHtml() {
 }
 
 static void backToTab(AsyncWebServerRequest *request) { request->redirect("/calibration?tab=feedback"); }
-
-void handleFeedbackUseExponent(AsyncWebServerRequest *request) {
-  const float med = exponentMedian();
-  if (store.exponentCount < EXPONENT_MIN_COUNT || !(med >= 1.0f && med <= 1.30f)) {
-    request->send(409, "text/plain", "The measured exponent is not usable now.");
-    return;
-  }
-  const float old = FMTData.FMTEffectiveVentingExponent;
-  FMTData.FMTEffectiveVentingExponent = roundf(med * 1000.0f) / 1000.0f; // as the Physical tab shows it
-  const uint32_t saveMark = storageFailureCount();
-  writeFMTDataToNIV();
-  if (sendIfSaveFailed(request, saveMark)) return;
-  char details[96];
-  snprintf(details, sizeof(details), "%.3f -> %.3f (median of %u vents)", old, FMTData.FMTEffectiveVentingExponent,
-           (unsigned)store.exponentCount);
-  calibrationEventAppend("exponent-from-feedback", details);
-  backToTab(request);
-}
 
 void handleFeedbackUseNucleation(AsyncWebServerRequest *request) {
   uint8_t count = 0;

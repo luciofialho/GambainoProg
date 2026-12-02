@@ -368,6 +368,7 @@ void setup() {
   server.on("/calibration/events.txt", HTTP_GET, handleCalibrationEventsText);
   server.on("/calibration/venting/start", HTTP_POST, handleVentingTestStart);
   server.on("/calibration/venting/abort", HTTP_POST, handleVentingTestAbort);
+  server.on("/calibration/venting/continue", HTTP_POST, handleVentingTestContinue);
   server.on("/calibration/venting/save", HTTP_POST, handleVentingTestSave);
   server.on("/calibration/venting.csv", HTTP_GET, handleVentingTestCSV);
   server.on("/calibration/cleaning/start", HTTP_POST, handleValveCleaningStart);
@@ -386,7 +387,6 @@ void setup() {
   server.on("/calibration/zerodrift/stop", HTTP_POST, handleZeroDriftStop);
   server.on("/calibration/zerodrift/save", HTTP_POST, handleZeroDriftSave);
   server.on("/calibration/zerodrift.csv", HTTP_GET, handleZeroDriftCSV);
-  server.on("/calibration/feedback/exponent", HTTP_POST, handleFeedbackUseExponent);
   server.on("/calibration/feedback/nucleation", HTTP_POST, handleFeedbackUseNucleation);
   server.on("/calibration", HTTP_GET, handleCalibrationDataPage);
   server.on("/calibration/refresh-current", HTTP_GET, handleCalibrationCurrentRefresh);

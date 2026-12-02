@@ -1,7 +1,8 @@
 # Aba Feedback da calibração
 
-Calibration → **Feedback**: valores aferidos durante o lote, só leitura, com botões "Use" para o expoente
-politrópico e a janela de nucleação. Nada é aplicado automaticamente. Os indicadores ficam só nesta aba
+Calibration → **Feedback**: valores aferidos durante o lote, só leitura, com o botão "Use" da janela de
+nucleação. O expoente politrópico medido é só diagnóstico (o botão "Use" dele saiu em 02/12/2026: o expoente
+em uso vem do ensaio de ventilação, φ(P, t), docs/vent.md seção 1). Nada é aplicado automaticamente. Os indicadores ficam só nesta aba
 (sem dashboard, cloud, TFT ou e-mail). Código: `src/Feedback.cpp`, funções puras em
 `include/FeedbackMath.h`, espelho e bench em `tests/feedback_bench.py`.
 
@@ -21,17 +22,19 @@ politrópico e a janela de nucleação. Nada é aplicado automaticamente. Os ind
 
 | Seção | Mostra | Ação |
 |---|---|---|
-| Polytropic exponent | configurado; mediana e quantidade dos expoentes válidos (até 32), último; ar residual estimado | "Use" com ≥ 30 válidos e mediana em 1,00–1,30 |
+| Polytropic exponent | em uso (φ(P, t) do ensaio ou a reserva); mediana e quantidade dos expoentes válidos (até 32), último; ar residual estimado; por faixa de pressão no vent (< 0,45, 0,45–0,75, 0,75–1,25, ≥ 1,25 bar, os últimos 16 de cada): mediana e intervalo interquartil do medido ao lado da mediana do n que o ensaio previu para os mesmos vents (só os vents com φ em uso) | — |
 | Nucleation window | configurada; última estimativa (`nucleation-estimate`) com a qualidade; mediana das últimas 5 estimativas `ok` (arquivo de eventos, entre lotes) | "Use" da mediana com ≥ 3 estimativas `ok` e mediana diferente da configurada |
 | Vent | razão lado do fermentador / vazão (mediana dos últimos 32 vents em que a verificação valeu, último); Vh aparente (último, média de 24 h com estado e horas, EMA) | — |
 | Leak | estado (`no data`, `ok`, `possible leak`), última janela (inclinação ± erro, mbar/min), janelas no lote, quantas seguidas; janela em curso ou o motivo da espera | — |
 
 A seção Nucleation window da aba Physical continua lá; a Feedback só repete o valor configurado.
 
-"Use" grava na hora, também durante o lote, sem rebase do headspace, e registra um evento de calibração
-(`exponent-from-feedback`, `nucleation-from-feedback`) com o valor antigo e o novo. O expoente é gravado
-com 3 casas, como a aba Physical o mostra. Trocar o expoente no lote desloca o Vh aparente (±7% entre 1,20
-e 1,40, `docs/vent.md`) e a média de 24 h mistura os dois por até 24 h; a contagem de CO2 muda < 0,25%.
+"Use" grava na hora, também durante o lote, e registra um evento de calibração (`nucleation-from-feedback`)
+com o valor antigo e o novo.
+
+A comparação por faixa é o teste do expoente do ensaio na fermentação: o parabólico vê também a troca de
+CO2 com a cerveja (no lote de 29/11, mediana 1,266 a 1,0 bar contra 1,250 previsto). Uma diferença
+sistemática que cresça com a pressão indicaria que φ(P) do ensaio não vale para o CO2.
 
 ## 2. Expoente: só sem ar no headspace
 
@@ -59,7 +62,7 @@ côncava (troca de CO₂ com a cerveja, curvatura típica −0,02 a −0,09 mbar
 extrapolada até o vent, dava pressão assentada e expoente altos: no lote 160 (vents 1055–1107, intervalos
 de 17–42 min) mediana 1,375 com a reta, 1,227 com a parábola. Função pura em `include/PolytropicFit.h`,
 espelho e bench em `tests/polytropic_fit_bench.py` (com a planilha do lote, compara os ajustes). Quem gravou
-um expoente pelo "Use" com o firmware antigo (~1,35–1,45) deve voltar ao 1,29 ou ao novo valor estimado.
+um expoente pelo "Use" com o firmware antigo (~1,35–1,45) deve voltar a reserva para 1,29.
 
 Pendência: se a curvatura vem da degaseificação, ela é mais rápida entre 0 e 3 min, onde não há leituras, e
 a parábola não a captura (`a` ficaria alto). A aba Recovery (0,4–60 s) pode mostrar se sobra excesso além
@@ -91,7 +94,8 @@ sustentada só pode ser perda de gás.
 
 ## 4. Persistência
 
-NVS `pvt_feedback`, um blob: produto do ar, os últimos 32 expoentes e razões, os últimos valores, o estado
-do vazamento. Gravado uma vez por hora quando mudou, no início de um OTA (`ElegantOTA.onStart`) e no novo
+Arquivo `/store/feedback.bin` (até 11/2026 a NVS `pvt_feedback`): produto do ar, os últimos 32 expoentes e
+razões, os últimos valores, o estado do vazamento e os pares medido / previsto por faixa (versão 2 desde
+02/12/2026: o registro da versão 1 não é lido e a aba recomeça vazia). Gravado uma vez por hora quando mudou, no início de um OTA (`ElegantOTA.onStart`) e no novo
 lote (quando é zerado). Um flash por USB ou queda de energia perde no máximo uma hora. A janela de vazamento
 em curso fica só na RAM: um boot começa outra, depois do equilíbrio. O factory reset limpa o namespace.

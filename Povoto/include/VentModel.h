@@ -223,15 +223,152 @@ inline double apparentHeadspace(double moles, double pOnGauge, double pAfterIsoG
   return delta > 0.0 ? moles * R * tGasKelvin / delta : NAN;
 }
 
+// ----- Post-relief exponent (docs/vent.md, section 1; docs/venting-test.md, section 2) -----
+// The reading right after closing (VENT_CLOSE_READING_MS) is taken to the settled pressure through a
+// polytropic exponent n. The venting test measures n of every release with the same reading; as a fraction
+// of the adiabatic one, phi = (n - 1) / (gamma - 1), it is a line in the pressure and the opening time:
+//   phi = a + b P + c t   (P: mean of the settled pressures before and after, gauge bar; t: real opening, s)
+// P and t are held at the edges of the range of the test (no extrapolation) and phi is clamped. For the gas of
+// the headspace n = 1 + (gamma_gas - 1) phi (first order of the energy balance of the gas left in the
+// headspace), gamma of the air/CO2 mixture while air is left. Without a valid fit the reserve exponent is used.
+struct ExponentFit {
+  float a, b, c;          // phi = a + b P + c t (b per bar, c per s)
+  float seA, seB, seC;    // standard errors (NAN = typed)
+  float rms;              // rms residual of phi in the fit (NAN = typed)
+  float pMin, pMax;       // gauge bar: range of P where the test measured it
+  float tMin, tMax;       // s: range of t
+  uint16_t delayMs;       // median reading delay after closing in the test (0 = unknown)
+  uint8_t count;          // releases in the fit (0 = typed)
+  uint8_t reserved;
+  uint32_t epoch;         // local NTP time of the test (or of the edit)
+} __attribute__((packed));
+
+constexpr double PHI_MIN = 0.2, PHI_MAX = 1.3;
+constexpr uint8_t EXPONENT_RESERVE = 0, EXPONENT_CURVE = 1, EXPONENT_EDGE = 2;
+
+inline const char *exponentSourceName(uint8_t source) {
+  return source == EXPONENT_CURVE ? "curve" : source == EXPONENT_EDGE ? "curve-edge" : "reserve";
+}
+
+inline bool validExponentFit(const ExponentFit &f) {
+  if (!isfinite(f.a) || !isfinite(f.b) || !isfinite(f.c)) return false;
+  if (!(f.pMin >= 0.0f && f.pMax > f.pMin + 0.05f && f.pMax <= 4.0f)) return false;
+  if (!(f.tMin > 0.0f && f.tMax > f.tMin + 0.5f && f.tMax <= 120.0f)) return false;
+  // phi inside the clamp somewhere in the range (else the fit says nothing)
+  const double mid = (double)f.a + f.b * 0.5 * (f.pMin + f.pMax) + f.c * 0.5 * (f.tMin + f.tMax);
+  return mid > PHI_MIN && mid < PHI_MAX;
+}
+
+struct ExponentValue {
+  double n;      // exponent used
+  double phi;    // fraction of the adiabatic (NAN with the reserve)
+  uint8_t source; // EXPONENT_*
+};
+
+// n at the pressure pGauge (P of the fit) and the opening seconds; gamma of the headspace gas.
+inline ExponentValue exponentAt(const ExponentFit &f, double gamma, double pGauge, double seconds, double reserve) {
+  if (!validExponentFit(f) || !isfinite(pGauge) || !isfinite(seconds) || !(gamma > 1.0))
+    return {reserve, NAN, EXPONENT_RESERVE};
+  const double p = fmin(fmax(pGauge, (double)f.pMin), (double)f.pMax);
+  const double t = fmin(fmax(seconds, (double)f.tMin), (double)f.tMax);
+  const double raw = (double)f.a + f.b * p + f.c * t;
+  const double phi = fmin(fmax(raw, PHI_MIN), PHI_MAX);
+  const bool edge = p != pGauge || t != seconds || phi != raw;
+  return {1.0 + (gamma - 1.0) * phi, phi, edge ? EXPONENT_EDGE : EXPONENT_CURVE};
+}
+
+// Exponent of a vent: P of the fit is the mean of P_on and the settled pressure, which depends on n (two passes
+// from the reserve).
+inline ExponentValue postReliefExponent(const ExponentFit &f, double gamma, double pOnGauge, double pReadGauge,
+                                        double seconds, double patm, double reserve) {
+  ExponentValue out = {reserve, NAN, EXPONENT_RESERVE};
+  if (!validExponentFit(f)) return out;
+  double settled = isothermalAfter(pOnGauge, pReadGauge, patm, reserve);
+  for (int i = 0; i < 2; ++i) {
+    out = exponentAt(f, gamma, 0.5 * (pOnGauge + settled), seconds, reserve);
+    settled = isothermalAfter(pOnGauge, pReadGauge, patm, out.n);
+  }
+  return out;
+}
+
+// Selection of the releases of the venting test for the fit of phi (docs/venting-test.md, section 2): level
+// releases of 1.5-8 s with P1 above 0.35 bar, not the first of a stage, P_close known.
+constexpr double PHI_FIT_MIN_SECONDS = 1.5, PHI_FIT_MAX_SECONDS = 8.5, PHI_FIT_MIN_P1 = 0.35;
+constexpr int PHI_FIT_MIN_COUNT = 12, PHI_FIT_MIN_LEVELS = 3;
+constexpr double PHI_FIT_MIN_SPAN = 0.6; // bar: span of P
+
+// Exponent of one release, ln(Pclose/P1) / ln(P2/P1) (absolute), without limits (NAN when undefined).
+inline double rawReleaseExponent(double p1Gauge, double pCloseGauge, double p2Gauge, double patm) {
+  const double num = log((pCloseGauge + patm) / (p1Gauge + patm));
+  const double den = log((p2Gauge + patm) / (p1Gauge + patm));
+  if (!isfinite(num) || !isfinite(den) || den == 0.0) return NAN;
+  return num / den;
+}
+
+struct PhiSample { float p1, p2, t, phi; };
+
+// Unweighted least squares of phi = a + b P + c t, P = (p1 + p2) / 2; standard errors from s^2 (X'X)^-1.
+// Fills the coefficients, errors, rms, count and ranges; false when singular or fewer than 4 samples.
+inline bool fitExponent(const PhiSample *s, int n, ExponentFit &out) {
+  if (n < 4) return false;
+  double m[3][3] = {{0}}, v[3] = {0};
+  for (int i = 0; i < n; ++i) {
+    const double x[3] = {1.0, 0.5 * (s[i].p1 + s[i].p2), (double)s[i].t};
+    for (int j = 0; j < 3; ++j) {
+      v[j] += x[j] * s[i].phi;
+      for (int k = 0; k < 3; ++k) m[j][k] += x[j] * x[k];
+    }
+  }
+  const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+                     m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                     m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  if (!(fabs(det) > 1e-12)) return false;
+  double inv[3][3];
+  inv[0][0] = (m[1][1] * m[2][2] - m[1][2] * m[2][1]) / det;
+  inv[0][1] = (m[0][2] * m[2][1] - m[0][1] * m[2][2]) / det;
+  inv[0][2] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / det;
+  inv[1][0] = (m[1][2] * m[2][0] - m[1][0] * m[2][2]) / det;
+  inv[1][1] = (m[0][0] * m[2][2] - m[0][2] * m[2][0]) / det;
+  inv[1][2] = (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / det;
+  inv[2][0] = (m[1][0] * m[2][1] - m[1][1] * m[2][0]) / det;
+  inv[2][1] = (m[0][1] * m[2][0] - m[0][0] * m[2][1]) / det;
+  inv[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / det;
+  double beta[3];
+  for (int j = 0; j < 3; ++j) beta[j] = inv[j][0] * v[0] + inv[j][1] * v[1] + inv[j][2] * v[2];
+  double sse = 0.0;
+  float pMin = INFINITY, pMax = -INFINITY, tMin = INFINITY, tMax = -INFINITY;
+  for (int i = 0; i < n; ++i) {
+    const double e = s[i].phi - (beta[0] + beta[1] * 0.5 * (s[i].p1 + s[i].p2) + beta[2] * s[i].t);
+    sse += e * e;
+    pMin = fminf(pMin, s[i].p2);
+    pMax = fmaxf(pMax, s[i].p1);
+    tMin = fminf(tMin, s[i].t);
+    tMax = fmaxf(tMax, s[i].t);
+  }
+  const double s2 = sse / (n - 3 > 0 ? n - 3 : 1);
+  if (!isfinite(beta[0]) || !isfinite(beta[1]) || !isfinite(beta[2])) return false;
+  out.a = (float)beta[0];
+  out.b = (float)beta[1];
+  out.c = (float)beta[2];
+  out.seA = (float)sqrt(fmax(0.0, s2 * inv[0][0]));
+  out.seB = (float)sqrt(fmax(0.0, s2 * inv[1][1]));
+  out.seC = (float)sqrt(fmax(0.0, s2 * inv[2][2]));
+  out.rms = (float)sqrt(sse / n);
+  out.pMin = pMin;
+  out.pMax = pMax;
+  out.tMin = tMin;
+  out.tMax = tMax;
+  out.count = (uint8_t)(n > 255 ? 255 : n);
+  return true;
+}
+
 // ----- Venting test fit -----
 
 // Polytropic exponent of one release, ln(Pclose/P1) / ln(P2/P1) (absolute);
 // fallback outside 1.0-1.67.
 inline double releaseExponent(double p1Gauge, double pCloseGauge, double p2Gauge, double patm, double fallback) {
-  const double num = log((pCloseGauge + patm) / (p1Gauge + patm));
-  const double den = log((p2Gauge + patm) / (p1Gauge + patm));
-  if (!isfinite(num) || !isfinite(den) || den == 0.0) return fallback;
-  const double m = num / den;
+  const double m = rawReleaseExponent(p1Gauge, pCloseGauge, p2Gauge, patm);
+  if (!isfinite(m)) return fallback;
   return (m >= 1.0 && m <= 1.67) ? m : fallback;
 }
 

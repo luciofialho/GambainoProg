@@ -49,6 +49,7 @@ public:
 // Largest size of each blob and string in the NVS, as tests/check_storage_schema.py counts
 // them for the NVS budget (docs/NVS-storage.md). A change here must be made there too.
 static_assert(sizeof(VentModel::Curve) == 20, "ventFlow2/ventFlowRef2: update NVS_ITEM_BYTES");
+static_assert(sizeof(VentModel::ExponentFit) == 52, "ventPhi/ventPhiRef: update NVS_ITEM_BYTES");
 static_assert(sizeof(FMTData.coolingCycle) == 24, "cooling: update NVS_ITEM_BYTES");
 static_assert(sizeof(FMTData.heater) == 9, "heater: update NVS_ITEM_BYTES");
 static_assert(sizeof(BatchData.batchName) == 32, "name: update NVS_ITEM_BYTES");
@@ -101,6 +102,8 @@ FMTData_t FMTData = {
   .flowLevelFactor = 1.0f,
   .ventCurve = VentModel::defaultCurve(),
   .ventReferenceCurve = {},
+  .ventPhi = {},
+  .ventPhiRef = {},
   .pressure0Current = 4.5,
   .pressure1Bar = 0.5,
   .pressure1Current = 8.5,
@@ -275,6 +278,14 @@ bool readFMTDataFromEEPROM() {
   if (store.getBytesLength("ventFlowRef2") == sizeof(FMTData.ventReferenceCurve))
     store.getBytes("ventFlowRef2", &FMTData.ventReferenceCurve, sizeof(FMTData.ventReferenceCurve));
   if (!VentModel::validCurve(FMTData.ventReferenceCurve)) FMTData.ventReferenceCurve = defaultFMTData.ventReferenceCurve;
+  // Post-relief exponent phi(P, t) (docs/vent.md, section 1): a missing key, another size or an invalid fit = none
+  // (the reserve ventExponent is used).
+  if (store.getBytesLength("ventPhi") == sizeof(FMTData.ventPhi))
+    store.getBytes("ventPhi", &FMTData.ventPhi, sizeof(FMTData.ventPhi));
+  if (!VentModel::validExponentFit(FMTData.ventPhi)) FMTData.ventPhi = defaultFMTData.ventPhi;
+  if (store.getBytesLength("ventPhiRef") == sizeof(FMTData.ventPhiRef))
+    store.getBytes("ventPhiRef", &FMTData.ventPhiRef, sizeof(FMTData.ventPhiRef));
+  if (!VentModel::validExponentFit(FMTData.ventPhiRef)) FMTData.ventPhiRef = defaultFMTData.ventPhiRef;
   if (store.getBytesLength("cooling") == sizeof(FMTData.coolingCycle))
     store.getBytes("cooling", &FMTData.coolingCycle, sizeof(FMTData.coolingCycle));
   if (!validCoolingCycle(FMTData.coolingCycle))
@@ -315,6 +326,8 @@ bool writeFMTDataToNIV() {
   saved = (store.putBytes("ventFlow2", &FMTData.ventCurve, sizeof(FMTData.ventCurve)) == sizeof(FMTData.ventCurve)) && saved;
   saved = (store.putBytes("ventFlowRef2", &FMTData.ventReferenceCurve, sizeof(FMTData.ventReferenceCurve)) ==
            sizeof(FMTData.ventReferenceCurve)) && saved;
+  saved = (store.putBytes("ventPhi", &FMTData.ventPhi, sizeof(FMTData.ventPhi)) == sizeof(FMTData.ventPhi)) && saved;
+  saved = (store.putBytes("ventPhiRef", &FMTData.ventPhiRef, sizeof(FMTData.ventPhiRef)) == sizeof(FMTData.ventPhiRef)) && saved;
   saved = (store.putUChar("number", FMTData.PovotoNum) == sizeof(FMTData.PovotoNum)) && saved;
   saved = (store.putBool("gLogOn", FMTData.googleLogEnabled) == sizeof(uint8_t)) && saved;
   saved = (store.putBool("debugMode", FMTData.debugMode) == sizeof(uint8_t)) && saved;

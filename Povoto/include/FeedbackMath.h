@@ -9,7 +9,6 @@ namespace FeedbackMath {
 
 constexpr double AIR_FRACTION_LIMIT = 0.05;   // the measured exponent counts below it
 constexpr double EXPONENT_RMSE_LIMIT = 0.002; // bar: rms residual of the recovery fit
-constexpr uint8_t EXPONENT_MIN_COUNT = 30;    // valid vents before "Use" is offered
 constexpr uint8_t RING = 32;                  // last values kept (exponent, ratio)
 constexpr double LEAK_SLOPE_LIMIT = -0.05;    // mbar/min
 constexpr double LEAK_SIGMAS = 3.0;

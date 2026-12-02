@@ -45,6 +45,21 @@ static void appendCurve(String &json, const char *prefix, const VentModel::Curve
   appendNumber(json, key, curve.epoch, 0);
 }
 
+// Post-relief exponent phi(P, t): no keys when there is none (the import then keeps the device's value).
+static void appendExponentFit(String &json, const char *prefix, const VentModel::ExponentFit &f) {
+  if (!VentModel::validExponentFit(f)) return;
+  const struct { const char *suffix; double value; uint8_t decimals; } fields[] = {
+    {"A", f.a, 6}, {"B", f.b, 6}, {"C", f.c, 6}, {"SeA", f.seA, 6}, {"SeB", f.seB, 6}, {"SeC", f.seC, 6},
+    {"Rms", f.rms, 6}, {"PMin", f.pMin, 4}, {"PMax", f.pMax, 4}, {"TMin", f.tMin, 3}, {"TMax", f.tMax, 3},
+    {"DelayMs", (double)f.delayMs, 0}, {"Count", (double)f.count, 0}, {"Epoch", (double)f.epoch, 0}};
+  for (const auto &field : fields) {
+    if (!isfinite(field.value)) continue; // a typed fit has no errors
+    char key[32];
+    snprintf(key, sizeof(key), "%s%s", prefix, field.suffix);
+    appendNumber(json, key, field.value, field.decimals);
+  }
+}
+
 static void appendDallasAddress(String &json, const char *name, const uint8_t *address) {
   char text[DALLAS_ADDRESS_TEXT_SIZE];
   formatDallasAddress(address, text, sizeof(text));
@@ -57,7 +72,7 @@ static void appendDallasAddress(String &json, const char *name, const uint8_t *a
 
 String savePovotoSettingsBackup() {
   String json;
-  json.reserve(1800);
+  json.reserve(2600);
   json = "{\n  \"format\": \"povoto-settings\",\n  \"version\": 1,\n";
   appendNumber(json, "PovotoNum", FMTData.PovotoNum, 0);
   appendBool(json, "debugMode", FMTData.debugMode);
@@ -67,6 +82,8 @@ String savePovotoSettingsBackup() {
   appendNumber(json, "flowLevelFactor", FMTData.flowLevelFactor, 6);
   appendCurve(json, "ventCurve", FMTData.ventCurve);
   appendCurve(json, "ventReferenceCurve", FMTData.ventReferenceCurve);
+  appendExponentFit(json, "ventPhi", FMTData.ventPhi);
+  appendExponentFit(json, "ventPhiRef", FMTData.ventPhiRef);
   appendNumber(json, "FMTAltitude", FMTData.FMTAltitude, 6);
   appendNumber(json, "dataLogIntervalSeconds", FMTData.dataLogIntervalSeconds, 0);
   appendNumber(json, "FMTEffectiveVentingExponent", FMTData.FMTEffectiveVentingExponent, 6);
@@ -201,6 +218,39 @@ static bool readCurve(const char *json, const char *prefix, VentModel::Curve &cu
   return true;
 }
 
+// A missing fit keeps the device's value; a present one must be complete and valid.
+static bool readExponentFit(const char *json, const char *prefix, VentModel::ExponentFit &fit) {
+  char key[32];
+  snprintf(key, sizeof(key), "%sA", prefix);
+  if (!hasKey(json, key)) return true;
+  VentModel::ExponentFit loaded = {};
+  const auto get = [&](const char *suffix, bool required, float &out) {
+    snprintf(key, sizeof(key), "%s%s", prefix, suffix);
+    if (!hasKey(json, key)) {
+      out = NAN;
+      return !required;
+    }
+    return readFloat(json, key, out);
+  };
+  float v[11];
+  const char *const suffixes[] = {"A", "B", "C", "SeA", "SeB", "SeC", "Rms", "PMin", "PMax", "TMin", "TMax"};
+  for (uint8_t i = 0; i < 11; ++i)
+    if (!get(suffixes[i], i < 3 || i >= 7, v[i])) return false;
+  loaded.a = v[0]; loaded.b = v[1]; loaded.c = v[2];
+  loaded.seA = v[3]; loaded.seB = v[4]; loaded.seC = v[5]; loaded.rms = v[6];
+  loaded.pMin = v[7]; loaded.pMax = v[8]; loaded.tMin = v[9]; loaded.tMax = v[10];
+  double number = 0.0;
+  snprintf(key, sizeof(key), "%sDelayMs", prefix);
+  if (hasKey(json, key) && readNumber(json, key, number) && number >= 0.0 && number < 65536.0) loaded.delayMs = (uint16_t)number;
+  snprintf(key, sizeof(key), "%sCount", prefix);
+  if (hasKey(json, key) && readNumber(json, key, number) && number >= 0.0 && number < 256.0) loaded.count = (uint8_t)number;
+  snprintf(key, sizeof(key), "%sEpoch", prefix);
+  if (hasKey(json, key) && readNumber(json, key, number) && number >= 0.0 && number <= 4294967295.0) loaded.epoch = (uint32_t)number;
+  if (!VentModel::validExponentFit(loaded)) return false;
+  fit = loaded;
+  return true;
+}
+
 bool loadPovotoSettingsBackup(const String &settings) {
   if (settings.length() == 0 || settings.length() > 4096) return false;
   const char *json = settings.c_str();
@@ -248,6 +298,8 @@ bool loadPovotoSettingsBackup(const String &settings) {
     return false;
   if (!readCurve(json, "ventCurve", loadedFmt.ventCurve, false) ||
       !readCurve(json, "ventReferenceCurve", loadedFmt.ventReferenceCurve, true)) return false;
+  if (!readExponentFit(json, "ventPhi", loadedFmt.ventPhi) || !readExponentFit(json, "ventPhiRef", loadedFmt.ventPhiRef))
+    return false;
   READ_BACKUP_FLOAT("FMTAltitude", loadedFmt.FMTAltitude);
   READ_BACKUP_INT("dataLogIntervalSeconds", loadedFmt.dataLogIntervalSeconds);
   if (!isValidDataLogIntervalSeconds(loadedFmt.dataLogIntervalSeconds)) return false;

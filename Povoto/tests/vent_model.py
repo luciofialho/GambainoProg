@@ -220,6 +220,92 @@ def apparent_headspace(moles, p_on_gauge, p_after_iso_gauge, patm, t_gas_kelvin,
     return moles * R * t_gas_kelvin / delta if delta > 0 else float("nan")
 
 
+# ----- Post-relief exponent (VentModel::ExponentFit, exponentAt, postReliefExponent, fitExponent) -----
+
+PHI_MIN, PHI_MAX = 0.2, 1.3
+EXPONENT_RESERVE, EXPONENT_CURVE, EXPONENT_EDGE = 0, 1, 2
+PHI_FIT_MIN_SECONDS, PHI_FIT_MAX_SECONDS, PHI_FIT_MIN_P1 = 1.5, 8.5, 0.35
+PHI_FIT_MIN_COUNT, PHI_FIT_MIN_LEVELS, PHI_FIT_MIN_SPAN = 12, 3, 0.6
+
+
+def valid_exponent_fit(f):
+    """f: dict a, b, c, p_min, p_max, t_min, t_max (validExponentFit)."""
+    if f is None or not all(math.isfinite(f[k]) for k in ("a", "b", "c")):
+        return False
+    if not (f["p_min"] >= 0 and f["p_max"] > f["p_min"] + 0.05 and f["p_max"] <= 4.0):
+        return False
+    if not (f["t_min"] > 0 and f["t_max"] > f["t_min"] + 0.5 and f["t_max"] <= 120.0):
+        return False
+    mid = f["a"] + f["b"] * 0.5 * (f["p_min"] + f["p_max"]) + f["c"] * 0.5 * (f["t_min"] + f["t_max"])
+    return PHI_MIN < mid < PHI_MAX
+
+
+def exponent_at(f, gamma, p_gauge, seconds, reserve):
+    """(n, phi, source) at P of the fit and the opening (exponentAt)."""
+    if not valid_exponent_fit(f) or not (math.isfinite(p_gauge) and math.isfinite(seconds)) or not gamma > 1.0:
+        return reserve, float("nan"), EXPONENT_RESERVE
+    p = min(max(p_gauge, f["p_min"]), f["p_max"])
+    t = min(max(seconds, f["t_min"]), f["t_max"])
+    raw = f["a"] + f["b"] * p + f["c"] * t
+    phi = min(max(raw, PHI_MIN), PHI_MAX)
+    edge = p != p_gauge or t != seconds or phi != raw
+    return 1.0 + (gamma - 1.0) * phi, phi, EXPONENT_EDGE if edge else EXPONENT_CURVE
+
+
+def post_relief_exponent(f, gamma, p_on_gauge, p_read_gauge, seconds, patm, reserve):
+    """P of the fit = mean of P_on and the settled pressure, two passes from the reserve (postReliefExponent)."""
+    out = (reserve, float("nan"), EXPONENT_RESERVE)
+    if not valid_exponent_fit(f):
+        return out
+    settled = isothermal_after(p_on_gauge, p_read_gauge, patm, reserve)
+    for _ in range(2):
+        out = exponent_at(f, gamma, 0.5 * (p_on_gauge + settled), seconds, reserve)
+        settled = isothermal_after(p_on_gauge, p_read_gauge, patm, out[0])
+    return out
+
+
+def raw_release_exponent(p1_gauge, p_close_gauge, p2_gauge, patm):
+    try:
+        return (math.log((p_close_gauge + patm) / (p1_gauge + patm)) /
+                math.log((p2_gauge + patm) / (p1_gauge + patm)))
+    except (ValueError, ZeroDivisionError):
+        return float("nan")
+
+
+def fit_exponent(samples):
+    """Unweighted least squares of phi = a + b P + c t, P = (p1 + p2) / 2 (fitExponent).
+    samples: dicts p1, p2, t, phi. Returns a dict (a, b, c, se_*, rms, ranges, count) or None."""
+    n = len(samples)
+    if n < 4:
+        return None
+    m = [[0.0] * 3 for _ in range(3)]
+    v = [0.0] * 3
+    for s in samples:
+        x = (1.0, 0.5 * (s["p1"] + s["p2"]), s["t"])
+        for j in range(3):
+            v[j] += x[j] * s["phi"]
+            for k in range(3):
+                m[j][k] += x[j] * x[k]
+    det = (m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+           + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]))
+    if not abs(det) > 1e-12:
+        return None
+    inv = [[(m[1][1] * m[2][2] - m[1][2] * m[2][1]) / det, (m[0][2] * m[2][1] - m[0][1] * m[2][2]) / det,
+            (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / det],
+           [(m[1][2] * m[2][0] - m[1][0] * m[2][2]) / det, (m[0][0] * m[2][2] - m[0][2] * m[2][0]) / det,
+            (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / det],
+           [(m[1][0] * m[2][1] - m[1][1] * m[2][0]) / det, (m[0][1] * m[2][0] - m[0][0] * m[2][1]) / det,
+            (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / det]]
+    beta = [sum(inv[j][k] * v[k] for k in range(3)) for j in range(3)]
+    sse = sum((s["phi"] - (beta[0] + beta[1] * 0.5 * (s["p1"] + s["p2"]) + beta[2] * s["t"])) ** 2 for s in samples)
+    s2 = sse / max(1, n - 3)
+    return {"a": beta[0], "b": beta[1], "c": beta[2],
+            "se_a": math.sqrt(max(0.0, s2 * inv[0][0])), "se_b": math.sqrt(max(0.0, s2 * inv[1][1])),
+            "se_c": math.sqrt(max(0.0, s2 * inv[2][2])), "rms": math.sqrt(sse / n),
+            "p_min": min(s["p2"] for s in samples), "p_max": max(s["p1"] for s in samples),
+            "t_min": min(s["t"] for s in samples), "t_max": max(s["t"] for s in samples), "count": n}
+
+
 # ----- Venting test fit (VentModel::fitVentingTest) -----
 
 def release_sensitivities(curve, volume, t0_kelvin, p1_gauge, p2_gauge, patm, exponent, co2):

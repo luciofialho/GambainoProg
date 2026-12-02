@@ -6,10 +6,11 @@
 #include "VentModel.h"
 
 // Venting test (docs/venting-test.md): the empty fermenter, with air, vented
-// through the valve for alternating durations at pressure levels from ~1.9 to
-// ~0.5 bar; the real opening time of each release is measured. The fit gives
-// the flow curve of the valve and its outlet (k, beta), its dispersion and the drift. The last 50 tests
-// are kept in the data filesystem with their raw releases.
+// through the valve for alternating durations at pressure levels, in two stages
+// from ~2.0 bar (the operator pressurizes again between them); the real opening
+// time of each release is measured. The fits give the flow curve of the valve and
+// its outlet (k, beta), its dispersion and the drift, and the post-relief exponent
+// phi(P, t). The last 50 tests are kept in the data filesystem with their raw releases.
 
 constexpr uint8_t VENTING_LABEL_COUNT = 5;
 const char *ventingTestLabelName(uint8_t label); // as-is, muffler-cleaned, ...
@@ -34,11 +35,21 @@ struct VentingTestSummary {
   float driftSePercent;  // its standard error (reading noise of the short releases)
   float vsReference[3];  // flow / reference flow - 1 at 1.8, 1.2, 0.8 bar (NAN = no reference)
   float vsSaved[3];      // the same against the saved curve
+  bool phiFitted;        // post-relief exponent phi(P, t) fitted (docs/venting-test.md, section 2)
+  VentModel::ExponentFit phi;
+  uint8_t skippedExtras; // extra openings left out to keep above the next level
+  uint8_t stages;        // stages run (1 or 2)
 };
 
 bool startVentingTest(uint8_t label, bool co2, float volume, char *reason, size_t reasonSize);
 void abortVentingTest();
+// Between the stages: true while the test waits for the operator to pressurize again.
+bool ventingTestAwaitingRefill();
+// Web task: starts the second stage (pressure at least 0.95 bar); false with the reason otherwise.
+bool continueVentingTest(char *reason, size_t reasonSize);
 bool ventingTestActive();
+// Table of the measured phi per level and opening of test `index` (HTML; empty when unavailable).
+String ventingTestPhiTableHtml(uint8_t index);
 void processVentingTest();       // pressureControl(), main loop
 String ventingTestProgressText(); // one line, for the page
 // index 0 = newest test of the history.

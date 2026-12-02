@@ -193,6 +193,7 @@ static unsigned long polytropicLastSampleMillis = 0;
 static unsigned long polytropicReferenceCloseMillis = 0;
 static unsigned long polytropicReferenceReliefNumber = 0;
 static float polytropicReferencePressureBefore = NAN, polytropicReferencePressureAfter = NAN;
+static float polytropicReferencePredictedExponent = NAN; // n of phi(P, t) for that vent (NAN = reserve)
 // The fitted pressure must be evaluated at the same instant as the measured
 // post-relief pressure used to determine the exponent.
 static unsigned long polytropicReferencePressureAfterMillis = 0;
@@ -398,8 +399,16 @@ struct VentResult {
   float vaporFraction;     // y: vapor of the liquid in the vented gas
   float airFraction;       // air of the filling in the vented gas (docs/vent.md, section 4)
   float airMoles;          // counted moles x airFraction
+  float exponent;          // post-relief exponent used (settled pressure and cooling)
+  float exponentPhi;       // its fraction of the adiabatic (NAN with the reserve)
+  uint8_t exponentSource;  // VentModel::EXPONENT_*
+  long readingDelayMs;     // reading after closing - closing (ms; -1 = unknown)
 };
-static VentResult ventResult = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, "none", NAN, NAN, 0.0f, 0.0f, 0.0f};
+static VentResult ventResult = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, "none", NAN, NAN, 0.0f, 0.0f, 0.0f,
+                                NAN, NAN, VentModel::EXPONENT_RESERVE, -1};
+// Rise rate of the pressure by the fermentation before the vent (bar/ms; NAN = no reference): P_on is
+// extrapolated with it up to the reading after closing.
+static float ventRiseRateBarPerMs = NAN;
 
 static float ventGasKelvin() {
   float t = gasTemperature();
@@ -445,6 +454,19 @@ static void scaleHeadspaceAir(double ratio, const char *reason, bool allowRise =
     Serial.printf("[AIR] %s: air below %.1f%% of the pressure, no longer tracked\n", reason,
                   AIR_STOP_FRACTION * 100.0f);
   }
+}
+
+// gamma of the headspace gas: the air/CO2 mixture while air is left, else CO2.
+static double headspaceGasGamma(double airFraction) {
+  return airFraction > 0.0 ? VentModel::mixtureGamma(airFraction) : VentModel::GAMMA_CO2;
+}
+
+// Post-relief exponent of the vent just closed (docs/vent.md, section 1): phi(P, t) of the venting test, n =
+// 1 + (gamma - 1) phi; without a fit, the reserve FMTEffectiveVentingExponent.
+static VentModel::ExponentValue postReliefExponent(float pReadGauge) {
+  const double air = headspaceAirFraction(pressureOnReliefMeas);
+  return VentModel::postReliefExponent(FMTData.ventPhi, headspaceGasGamma(air), pressureOnReliefMeas, pReadGauge,
+                                       ventRealSeconds, Patm, FMTData.FMTEffectiveVentingExponent);
 }
 
 // A pressure change of the whole headspace gas (gauge, before and after; a rise is gas added,
@@ -543,11 +565,17 @@ static void planVent(float pOnGauge) {
   ventPlan.gasSource = gasTemperatureSource();
   const double tK = ventGasKelvin();
   ventPlan.gasTemperatureC = tK - 273.15;
-  const double exponent = FMTData.FMTEffectiveVentingExponent;
   const VentModel::Curve &curve = FMTData.ventCurve;
   const double air = headspaceAirFraction(pOnGauge);
+  const double pTarget = pOnGauge * (1.0 - FMTData.ventTargetDropPercent / 100.0);
+  // The exponent (cooling during the opening) at the mean pressure and the opening of a first pass with the reserve.
+  const double reserve = FMTData.FMTEffectiveVentingExponent;
+  const double firstPass = VentModel::ventSeconds(curve, FMTData.flowLevelFactor, ventPlan.headspace, pOnGauge, pTarget,
+      Patm, tK, reserve, air);
+  const double exponent = VentModel::exponentAt(FMTData.ventPhi, headspaceGasGamma(air), 0.5 * (pOnGauge + pTarget),
+      isfinite(firstPass) ? fmax(firstPass, (double)VENT_MIN_SECONDS) : (double)VENT_MIN_SECONDS, reserve).n;
   ventPlan.estimatedSeconds = VentModel::ventSeconds(curve, FMTData.flowLevelFactor, ventPlan.headspace, pOnGauge,
-      pOnGauge * (1.0 - FMTData.ventTargetDropPercent / 100.0), Patm, tK, exponent, air);
+      pTarget, Patm, tK, exponent, air);
   ventPlan.safetySeconds = VentModel::ventSeconds(curve, FMTData.flowLevelFactor, ventPlan.smallestHeadspace, pOnGauge,
       pOnGauge * (1.0 - VENT_SAFETY_DROP_FACTOR * FMTData.ventTargetDropPercent / 100.0), Patm, tK, exponent, air);
   float seconds = ventPlan.estimatedSeconds;
@@ -2759,7 +2787,7 @@ void estimateFermentation(const FermentationInputs &in, float &beerSG, float &be
 }
 
 static float adjustedPressureForPostRelief(float postReliefPressure,
-                                          unsigned long postReliefMillis) {
+                                          unsigned long postReliefMillis, double exponent) {
   // This correction estimates equilibrium pressure at the acquisition time
   // of postReliefPressure, exactly as the diagnostic regression does. It
   // does not move that pressure back to valve closing.
@@ -2767,11 +2795,20 @@ static float adjustedPressureForPostRelief(float postReliefPressure,
       (int32_t)(reliefValveOpenedMillis - pressureOnReliefMeasuredMillis) < 0 ||
       !isfinite(postReliefPressure) || !isfinite(pressureOnReliefMeas) ||
       postReliefPressure + Patm <= 0.0f || pressureOnReliefMeas + Patm <= 0.0f ||
-      !isfinite(FMTData.FMTEffectiveVentingExponent) ||
-      FMTData.FMTEffectiveVentingExponent <= 0.0f) return NAN;
-  return (pressureOnReliefMeas + Patm) * powf(
-    (postReliefPressure + Patm) / (pressureOnReliefMeas + Patm),
-    1.0f / FMTData.FMTEffectiveVentingExponent) - Patm;
+      !isfinite(exponent) || exponent <= 0.0) return NAN;
+  return float(VentModel::isothermalAfter(pressureOnReliefMeas, postReliefPressure, Patm, exponent));
+}
+
+// P_on plus the rise by the fermentation from its acquisition to the reading after closing (the rate before the
+// vent, at most 0.1 bar): the reference of the drop. Without a rise reference only the count runs (NAN), except
+// outside Fermenting (P_on as measured).
+static void setPressureOnReliefExtrapolated() {
+  if (isfinite(ventRiseRateBarPerMs)) {
+    const long ms = (long)(pressureAfterReliefMillis - pressureOnReliefMeasuredMillis);
+    pressureOnReliefExtrap = pressureOnReliefMeas + fminf(fmaxf(ventRiseRateBarPerMs * (float)ms, 0.0f), 0.1f);
+  } else {
+    pressureOnReliefExtrap = ventCountsCO2() ? NAN : pressureOnReliefMeas;
+  }
 }
 
 static void clearPolytropicSamples() {
@@ -2862,7 +2899,8 @@ void processPressure(bool afterRelief) {
       pressureAfterRelief = ControlData.pressure;
       pressureAfterReliefMillis = pressureAcquiredMillis;
       // The air leaves with the rest of the gas (docs/vent.md, section 4).
-      const float settled = adjustedPressureForPostRelief(pressureAfterRelief, pressureAfterReliefMillis);
+      const float settled = adjustedPressureForPostRelief(pressureAfterRelief, pressureAfterReliefMillis,
+                                                          postReliefExponent(pressureAfterRelief).n);
       if (isfinite(pressureOnReliefMeas) && isfinite(settled))
         scaleHeadspaceAir((settled + Patm) / (pressureOnReliefMeas + Patm), "vent");
       pressureReachedTarget = 0;
@@ -2886,9 +2924,16 @@ void processPressure(bool afterRelief) {
     // before clearing the live values used to detect the next cycle.
     pressureReachedTarget = 0;
     pressureReachedTargetMillis = 0;
-    // Settled pressure: the reading right after closing (gas still cold)
-    // through the polytropic exponent.
-    adjustedPressureAfterRelief = adjustedPressureForPostRelief(pressureAfterRelief, pressureAfterReliefMillis);
+    ventResult.readingDelayMs = (long)(pressureAfterReliefMillis - reliefValveClosedMillis);
+    setPressureOnReliefExtrapolated();
+    // Settled pressure: the reading right after closing (gas still cold) through the post-relief exponent,
+    // phi(P, t) of the venting test (or the reserve); the same exponent cools the count below.
+    const VentModel::ExponentValue exponent = postReliefExponent(pressureAfterRelief);
+    ventResult.exponent = float(exponent.n);
+    ventResult.exponentPhi = float(exponent.phi);
+    ventResult.exponentSource = exponent.source;
+    adjustedPressureAfterRelief = adjustedPressureForPostRelief(pressureAfterRelief, pressureAfterReliefMillis,
+                                                                exponent.n);
     if (isfinite(pressureOnReliefExtrap) && pressureOnReliefExtrap > 0.01f &&
         isfinite(adjustedPressureAfterRelief)) {
       instantPressureDropFactor = adjustedPressureAfterRelief / pressureOnReliefExtrap;
@@ -2904,7 +2949,7 @@ void processPressure(bool afterRelief) {
     ventResult.airFraction = float(airFraction);
     const VentModel::VentCount count = VentModel::ventMoles(FMTData.ventCurve, FMTData.flowLevelFactor,
         ventRealSeconds, pressureOnReliefMeas, pressureAfterRelief, Patm, ventGasK,
-        FMTData.FMTEffectiveVentingExponent, airFraction);
+        exponent.n, airFraction);
     ventResult.pMeanGauge = count.pMeanGauge;
     ventResult.cooling = count.cooling;
     ventResult.flowConstant = count.flowConstant;
@@ -3026,6 +3071,8 @@ void processPressure(bool afterRelief) {
     polytropicReferencePressureBefore = pressureOnReliefMeas;
     polytropicReferencePressureAfter = pressureAfterRelief;
     polytropicReferencePressureAfterMillis = pressureAfterReliefMillis;
+    // The exponent the calibration predicts for this vent, next to the measured one (diagnostic only).
+    polytropicReferencePredictedExponent = exponent.source != VentModel::EXPONENT_RESERVE ? float(exponent.n) : NAN;
     armStuckOpenCheck();
   }
 
@@ -3051,7 +3098,10 @@ void processPressure(bool afterRelief) {
     reliefLog.environmentTemperature = environmentTemp;
     reliefLog.gasTemperature = ventGasK - 273.15;
     reliefLog.gasTemperatureSource = ventPlan.gasSource;
-    reliefLog.effectiveVentingExponent = FMTData.FMTEffectiveVentingExponent;
+    reliefLog.effectiveVentingExponent = ventResult.exponent; // the exponent used (phi(P, t) or the reserve)
+    reliefLog.ventExponentPhi = ventResult.exponentPhi;
+    reliefLog.ventExponentSource = VentModel::exponentSourceName(ventResult.exponentSource);
+    reliefLog.ventReadingDelayMs = ventResult.readingDelayMs;
     reliefLog.pressureOnReliefMeasured = pressureOnReliefMeas;
     reliefLog.currentOnReliefMeasured = currentOnReliefMeasured;
     reliefLog.pressureReachedTarget = reliefPressureReachedTarget;
@@ -3138,7 +3188,8 @@ bool processReliefCycle() {
         if (!pressureAcquisitionValid || inPressureNoiseWindow() ||
             (int32_t)(pressureAcquiredMillis - timeToStartRelief) < 0) return true;
         estimatePreviousReliefPolytropicExponent();
-        feedbackExponent(polytropicEstimatedExponent, polytropicFitRMSEBar, polytropicSourceReliefNumber);
+        feedbackExponent(polytropicEstimatedExponent, polytropicFitRMSEBar, polytropicSourceReliefNumber,
+                         polytropicReferencePredictedExponent, polytropicReferencePressureBefore);
         pressureOnReliefMeas = ControlData.pressure;
         pressureOnReliefMeasuredMillis = pressureAcquiredMillis;
         currentOnReliefMeasured = currentReading;
@@ -3161,19 +3212,14 @@ bool processReliefCycle() {
         // drop larger; the real opening time is what counts.
         digitalWrite(PINTRANSFERVALVE, LOW); const int64_t ventCloseMicros = esp_timer_get_time();
         ventRealSeconds = float((ventCloseMicros - ventOpenMicros) / 1e6);
-        // Rise of the pressure by the fermentation during the opening, from
-        // the rate before it (at most 0.1 bar): the reference for the drop.
-        float extrapolation =
-            (pressureOnReliefMeas - pressureReachedTarget)
-            * float(millis() - ReliefStartPressureTime)
-            / float(ReliefStartPressureTime - pressureReachedTargetMillis);
+        // Rise rate of the pressure by the fermentation before the vent: P_on is extrapolated with it up to
+        // the reading after closing (setPressureOnReliefExtrapolated(), at the registration). Without a
+        // reference only the count runs (it does not use it); the headspace and the vent check need it.
         const unsigned long observationMs = ReliefStartPressureTime - pressureReachedTargetMillis;
+        const float rate = observationMs ? (pressureOnReliefMeas - pressureReachedTarget) / float(observationMs) : NAN;
         const bool riseReference = pressureReachedTargetMillis && observationMs != 0 && observationMs < 0x80000000UL &&
-            isfinite(extrapolation) && extrapolation >= 0.0f;
-        // Without a reference only the count runs (it does not use it); the
-        // headspace and the vent check need it.
-        pressureOnReliefExtrap = riseReference || !ventCountsCO2()
-            ? pressureOnReliefMeas + (riseReference ? fminf(extrapolation, 0.1f) : 0.0f) : NAN;
+            isfinite(rate) && rate >= 0.0f;
+        ventRiseRateBarPerMs = riseReference ? rate : NAN;
 
         digitalWrite(PINVENTINGLED, HIGH);
         markSolenoidToggle();
@@ -3183,7 +3229,9 @@ bool processReliefCycle() {
         clearPolytropicSamples();
         resetCurrentMedianFilter();
         noPressureReadUntil = millis() + TRANSFER_CLOSE_PRESSURE_BLOCK_MS;
-        timeToRegisterPressure = noPressureReadUntil;
+        // The reading after closing: the first acquisition VENT_CLOSE_READING_MS after it, the same instant as
+        // the P_close of the venting test (docs/vent.md, section 1).
+        timeToRegisterPressure = reliefValveClosedMillis + VENT_CLOSE_READING_MS;
         if (!timeToRegisterPressure) timeToRegisterPressure = 1;
         timeToFinishRelief = 0;
       }
@@ -3652,7 +3700,11 @@ String getVentStatusHtml() {
   html += "<h3>Parameters</h3><p>Target drop " + num(FMTData.ventTargetDropPercent, 2) + "%, minimum opening " +
           num(VENT_MIN_SECONDS, 2) + " s, safety drop " + num(VENT_SAFETY_DROP_FACTOR * FMTData.ventTargetDropPercent, 1) +
           "%, level factor " + num(FMTData.flowLevelFactor, 4) + ", last vapor fraction " +
-          num(100.0f * ventResult.vaporFraction, 2) + "%, exponent " + num(FMTData.FMTEffectiveVentingExponent, 3) +
+          num(100.0f * ventResult.vaporFraction, 2) + "%, exponent: " + (VentModel::validExponentFit(FMTData.ventPhi)
+              ? "phi(P, t) = " + num(FMTData.ventPhi.a, 4) + " " + num(FMTData.ventPhi.b, 4) + " P " +
+                num(FMTData.ventPhi.c, 4) + " t (P " + num(FMTData.ventPhi.pMin, 2) + "-" + num(FMTData.ventPhi.pMax, 2) +
+                " bar, t " + num(FMTData.ventPhi.tMin, 1) + "-" + num(FMTData.ventPhi.tMax, 1) + " s), reserve "
+              : String("reserve ")) + num(FMTData.FMTEffectiveVentingExponent, 3) +
           "<br>Flow curve: " + curveText(FMTData.ventCurve) + "<br>Reference curve: " +
           curveText(FMTData.ventReferenceCurve) + "<br>Patm " + num(1000.0 * Patm, 2) + " hPa (" +
           atmosphericPressureSourceLabel() + "); gas " + num(ventGasKelvin() - 273.15, 2) + " C (" +
@@ -3665,14 +3717,17 @@ String getVentStatusHtml() {
     html += "<h3>Next vent</h3><p>At " + num(threshold, 4) + " bar: " +
             num(VentModel::ventSeconds(curve, FMTData.flowLevelFactor, headspace, threshold,
                 threshold * (1.0 - FMTData.ventTargetDropPercent / 100.0), Patm, tK,
-                FMTData.FMTEffectiveVentingExponent), 3) +
+                FMTData.FMTEffectiveVentingExponent), 3) + " s (reserve exponent; the vent uses the measured one)" +
             " s with Vh " + num(headspace, 2) + " L (smallest plausible " + num(ventSmallestHeadspace(), 2) + " L)</p>";
   }
   html += "<h3>Last vent</h3><p>Opening: estimated " + num(ventPlan.estimatedSeconds, 3) + " s, safety " +
           num(ventPlan.safetySeconds, 3) + " s, planned " + num(ventPlan.plannedSeconds, 3) + " s (" + ventPlan.limit +
           "), <b>real " + num(ventRealSeconds, 4) + " s</b>; Vh for the time " + num(ventPlan.headspace, 2) +
           " L<br>Pressures: on " + num(pressureOnReliefMeas, 4) + " bar (extrapolated " + num(pressureOnReliefExtrap, 4) +
-          "), after closing " + num(pressureAfterRelief, 4) + ", settled " + num(adjustedPressureAfterRelief, 4) +
+          "), after closing " + num(pressureAfterRelief, 4) + " (read " + String(ventResult.readingDelayMs) +
+          " ms after closing), settled " + num(adjustedPressureAfterRelief, 4) + " with exponent " +
+          num(ventResult.exponent, 4) + " (" + VentModel::exponentSourceName(ventResult.exponentSource) + ", phi " +
+          num(ventResult.exponentPhi, 3) + ")" +
           " bar; mean " + num(ventResult.pMeanGauge, 4) + " bar; cooling " + num(ventResult.cooling, 5) +
           "; flow constant " + num(ventResult.flowConstant, 5) + "<br>Counts: flow model " +
           num(ventResult.flowMoles, 5) + " mol, fermenter side " + num(ventResult.fermenterSideMoles, 5) +

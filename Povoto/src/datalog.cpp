@@ -520,6 +520,9 @@ void doReliefDataLog(const ReliefLogData &data) {
     GLogAddData("ReliefCheck");     // ok, partial, no-effect or empty (not checked)
     GLogAddData("VentAirFraction"); // air of the filling in the vented gas (docs/vent.md, section 4)
     GLogAddData("VentAirMols");     // counted moles x VentAirFraction (not CO2)
+    GLogAddData("VentExponentPhi");    // EffectiveVentingExponent = 1 + (gamma - 1) phi (docs/vent.md, section 1)
+    GLogAddData("VentExponentSource"); // curve, curve-edge (P or t held at the test range) or reserve
+    GLogAddData("VentReadingDelayMs"); // reading after closing (VENT_CLOSE_READING_MS)
     headerWritten = sendLogHeader("Relief", headerAttempts);
   }
 
@@ -536,7 +539,7 @@ void doReliefDataLog(const ReliefLogData &data) {
   GLogAddData(isValidTemp(data.environmentTemperature) ? data.environmentTemperature : NAN, 2);
   GLogAddData(data.gasTemperature, 2);
   GLogAddData(data.gasTemperatureSource ? data.gasTemperatureSource : "");
-  GLogAddData(data.effectiveVentingExponent, 3);
+  GLogAddData(data.effectiveVentingExponent, 4);
   GLogAddData(data.pressureOnReliefMeasured, 6);
   GLogAddData(data.currentOnReliefMeasured, 3);
   GLogAddData(data.pressureReachedTarget, 6);
@@ -591,6 +594,9 @@ void doReliefDataLog(const ReliefLogData &data) {
   GLogAddData(data.reliefCheck ? data.reliefCheck : "");
   GLogAddData(data.ventAirFraction, 5);
   GLogAddData(data.ventAirMols, 5);
+  GLogAddData(data.ventExponentPhi, 4);
+  GLogAddData(data.ventExponentSource ? data.ventExponentSource : "");
+  GLogAddData((int)data.ventReadingDelayMs);
   GLogSend();
 }
 
