@@ -1462,7 +1462,9 @@ static String ventingTestSectionHtml() {
       (s.co2 ? "CO2" : "air") + ", " + num(s.volume, 1) + " L, Patm " + num(1000.0f * s.patm, 1) + " hPa " +
       atmosphericPressureSourceLabel(s.patmSource) + ", " + String(s.releases) + " releases): ";
     if (s.fitted) {
-      html += "tau(P) = k / psi(P), k " + num(s.curve.k, 3) + " s, beta " + num(s.curve.beta, 4) + " (100 L, 20 &deg;C, " +
+      const bool betaAtLimit = s.curve.beta >= 0.99 * VentModel::BETA_MAX || s.curve.beta <= 1.01 * VentModel::BETA_MIN;
+      html += "tau(P) = k / psi(P), k " + num(s.curve.k, 3) + " s, beta " + num(s.curve.beta, 4) +
+        (betaAtLimit ? " <b>(beta at the search limit: tau valid only inside the tested range)</b>" : "") + " (100 L, 20 &deg;C, " +
         num(s.curve.pMin, 2) + "-" +
         num(s.curve.pMax, 2) + " bar); reduced chi-square " + (s.chiSquare > 3.0f ? "<b>" + num(s.chiSquare, 2) + " (above 3: see the "
         "CSV)</b>" : num(s.chiSquare, 2)) + " (white " + num(s.chiSquareWhite, 2) + "; shape residual " + num(s.shapeRmsPercent, 2) + "% rms); drift " +

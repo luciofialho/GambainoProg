@@ -29,10 +29,13 @@ static const float VT_STAGE2_LEVELS[] = {1.5f, 0.8f};
 static constexpr uint8_t VT_STAGE1_COUNT = sizeof(VT_STAGE1_LEVELS) / sizeof(VT_STAGE1_LEVELS[0]);
 static constexpr uint8_t VT_STAGE2_COUNT = sizeof(VT_STAGE2_LEVELS) / sizeof(VT_STAGE2_LEVELS[0]);
 static constexpr uint8_t VT_STAGE_MAX_LEVELS = VT_STAGE1_COUNT + 1; // start + the levels of a stage
-// Alternating durations at one level; the 2 s at both ends give the drift. The extra ones (3, 6 and 5 s) feed the
-// fit of the post-relief exponent: only at levels above VT_EXTRA_MIN_LEVEL, and only when the settled pressure is
-// predicted to stay VT_EXTRA_MARGIN above the next level of the stage after them and the remaining ones.
-static const float VT_DURATIONS[] = {2.0f, 0.5f, 8.0f, 3.0f, 1.0f, 6.0f, 4.0f, 5.0f, 2.0f};
+// Alternating durations at one level. The first one (0.5 s) conditions the level: it follows the step (or the
+// start of the stage) and is left out of the fits (the gas is still recovering from the long step: in the tests of
+// 03/12 the release after it read ~150 ms slow and raised phi). The 2 s after it and the last 2 s give the drift.
+// The extra ones (3, 6 and 5 s) feed the fit of the post-relief exponent: only at levels above VT_EXTRA_MIN_LEVEL,
+// and only when the settled pressure is predicted to stay VT_EXTRA_MARGIN above the next level of the stage after
+// them and the remaining ones.
+static const float VT_DURATIONS[] = {0.5f, 2.0f, 8.0f, 3.0f, 1.0f, 6.0f, 4.0f, 5.0f, 2.0f};
 static const bool VT_EXTRA[] = {false, false, false, true, false, true, false, true, false};
 static constexpr uint8_t VT_DURATION_COUNT = sizeof(VT_DURATIONS) / sizeof(VT_DURATIONS[0]);
 static constexpr float VT_EXTRA_MIN_LEVEL = 0.35f;
@@ -136,6 +139,12 @@ static inline bool stageStart(const VentTestRecord &r, uint8_t i) {
   return i == 0 || r.rel[i].stage != r.rel[i - 1].stage;
 }
 
+// Left out of the fits of the curve and of phi (kept in the CSV): the first release of a stage and the release
+// right after a step (the long step leaves the gas recovering: it read ~150 ms slow in the tests of 03/12).
+static inline bool conditioningRelease(const VentTestRecord &r, uint8_t i) {
+  return stageStart(r, i) || releaseKind(r.rel[i - 1]) == VT_KIND_STEP;
+}
+
 struct VentHistoryHeader {
   uint32_t magic;
   uint16_t slotSize;
@@ -224,14 +233,14 @@ static unsigned long lastFitMillis = 0; // duration of the last fit (it takes se
 static void fitYield() { delay(1); } // let the other tasks run between the evaluations of the fit
 
 // phi = (n - 1) / (gamma - 1) of release i when it enters the fit of the post-relief exponent (NAN otherwise):
-// a level release of 1.5-8 s with P1 above 0.35 bar, not the first of a stage, P_close known.
+// a level release of 1.5-8 s with P1 above 0.35 bar, not the first of a stage nor right after a step, P_close known.
 static float phiOfRelease(const VentTestRecord &r, uint8_t i, bool &selected) {
   const VentReleaseRaw &x = r.rel[i];
   const double gamma = r.co2 ? VentModel::GAMMA_CO2 : VentModel::GAMMA_AIR;
   const double n = isfinite(x.pClose) && x.p1 > x.p2 + 0.001f
       ? VentModel::rawReleaseExponent(x.p1, x.pClose, x.p2, r.patm) : NAN;
   const float phi = isfinite(n) ? float((n - 1.0) / (gamma - 1.0)) : NAN;
-  selected = isfinite(phi) && !stageStart(r, i) && releaseKind(x) == VT_KIND_LEVEL &&
+  selected = isfinite(phi) && !conditioningRelease(r, i) && releaseKind(x) == VT_KIND_LEVEL &&
              x.seconds >= VentModel::PHI_FIT_MIN_SECONDS && x.seconds <= VentModel::PHI_FIT_MAX_SECONDS &&
              x.p1 > VentModel::PHI_FIT_MIN_P1;
   return phi;
@@ -302,8 +311,9 @@ static void fitRecord(VentTestRecord &r) {
   for (uint8_t i = 0; i < r.count; ++i) {
     const VentReleaseRaw &x = r.rel[i];
     // The first release of each stage is left out: its P1 is the pressure of the start, not the settled P2 of a
-    // release, and it was the outlier of every test (residual of -130 to -150 ms). It stays in the CSV.
-    if (stageStart(r, i)) continue;
+    // release, and it was the outlier of every test (residual of -130 to -150 ms). The release right after a step
+    // too: the gas is still recovering from the long step. Both stay in the CSV.
+    if (conditioningRelease(r, i)) continue;
     if (!(x.seconds > 0.2f) || !(x.p2 > 0.05f) || !(x.p1 > x.p2 + 0.001f) || !(x.tempK > 200.0f)) continue;
     rel[n] = {x.seconds, x.p1, x.pClose, x.p2, x.tempK};
     noise1[n] = x.p1Noise;
@@ -893,10 +903,10 @@ void processVentingTest() {
     const unsigned long closeMillis = millis();
     x.seconds = float((closeMicros - openMicros) / 1e6);
     // Stability limit of the wait that follows: strict next to a short release (this one or the next; an extra
-    // opening that may be skipped is looked through).
+    // opening that may be skipped is looked through). After a step the next one is the first of the level.
     const bool levelRelease = releaseKind(x) == VT_KIND_LEVEL;
     const bool shortNow = levelRelease && x.requested <= VT_SHORT_RELEASE_SECONDS;
-    bool shortNext = false;
+    bool shortNext = !levelRelease && VT_DURATIONS[0] <= VT_SHORT_RELEASE_SECONDS;
     for (uint8_t i = durationIndex + 1; levelRelease && i < VT_DURATION_COUNT; ++i) {
       if (VT_DURATIONS[i] <= VT_SHORT_RELEASE_SECONDS) shortNext = true;
       if (!VT_EXTRA[i]) break;

@@ -13,9 +13,10 @@ pressure in mbar), the reduced chi-square (residuals against the expected error
 of each reading: mean noise, settling and zero drift; limit 3) with the
 chi-squares without each term, the correlation of the residuals with the ones
 the P_inf would predict, the drift and the comparison with the firmware's own fit.
-The first release of each stage is left out of the fit, as in the firmware (--keep-first
-keeps them). Also fits the post-relief exponent phi = a + b P + c t like the firmware
-(VentModel::fitExponent; level releases of 1.5-8 s, P1 > 0.35 bar, not the first of a stage)
+The first release of each stage and the release right after each step are left out of the
+fit, as in the firmware (--keep-first keeps them). Also fits the post-relief exponent
+phi = a + b P + c t like the firmware (VentModel::fitExponent; level releases of 1.5-8 s,
+P1 > 0.35 bar, not the first of a stage nor right after a step)
 and compares it with the board's.
 --selftest builds a synthetic test (known curve, cooling and noise) and
 checks that the fit recovers it.
@@ -65,6 +66,8 @@ def load(path):
         for r in t["releases"]:
             # The first release of each stage: its P1 is the start pressure (two stages since 2026-12).
             r["stage_start"] = previous is None or r["stage"] != previous["stage"]
+            # The release right after a step: the gas is still recovering from the long step (left out too).
+            r["after_step"] = not r["stage_start"] and previous["kind"] == "step"
             # The P1 of a release is the P2 of the one before: its P_inf and the ambient at the end of its wait.
             r["p_inf1"] = previous["p_inf"] if previous else float("nan")
             delta = abs(r["tamb_end"] - previous["tamb_end"]) if previous else float("nan")
@@ -79,7 +82,7 @@ KEEP_FIRST = False  # --keep-first: the firmware leaves the first release out of
 def fit(releases, volume, patm, co2):
     valid = [r for r in releases
              if r["t"] > 0.2 and r["p2"] > 0.05 and r["p1"] > r["p2"] + 0.001 and r["temp_k"] > 200
-             and (KEEP_FIRST or not r["stage_start"])]
+             and (KEEP_FIRST or not (r["stage_start"] or r.get("after_step")))]
     measured = sorted(m for m in (vm.release_exponent(r["p1"], r["p_close"], r["p2"], patm, float("nan"))
                                   for r in valid if math.isfinite(r["p_close"])) if math.isfinite(m))
     fallback = statistics.median(measured) if measured else 1.0
@@ -141,7 +144,7 @@ def phi_samples(releases, patm, gamma=vm.GAMMA_AIR):
     """Releases of the fit of phi (VentingTest.cpp phiOfRelease): dicts p1, p2, t, phi."""
     out = []
     for r in releases:
-        if r["stage_start"] or r["kind"] != "level" or not (vm.PHI_FIT_MIN_SECONDS <= r["t"] <= vm.PHI_FIT_MAX_SECONDS):
+        if r["stage_start"] or r.get("after_step") or r["kind"] != "level" or not (vm.PHI_FIT_MIN_SECONDS <= r["t"] <= vm.PHI_FIT_MAX_SECONDS):
             continue
         if not (r["p1"] > vm.PHI_FIT_MIN_P1 and math.isfinite(r["p_close"]) and r["p1"] > r["p2"] + 0.001):
             continue
@@ -188,6 +191,8 @@ def report(name, test):
     curve = vm.make_curve(result["k"], result["beta"], result["p_min"], result["p_max"])
     print("tau(P) = k / psi_eff(P): k %.3f s, beta %.4f (100 L air, 20 C), %.2f-%.2f bar"
           % (result["k"], result["beta"], result["p_min"], result["p_max"]))
+    if result["beta"] >= 0.99 * vm.BETA_MAX or result["beta"] <= 1.01 * vm.BETA_MIN:
+        print("WARNING: beta at the search limit: k and beta are poorly determined, tau valid only inside the tested range")
     print("exponent of the releases without P_close: %.3f" % result["fallback_exponent"])
     if not test["has_tamb_end"]:
         print("WARNING: no Tamb_end_C column (CSV of an older firmware): sigma_zero = 0")

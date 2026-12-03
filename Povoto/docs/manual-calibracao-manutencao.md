@@ -706,13 +706,13 @@ as linhas do mesmo ensaio. `python tests/venting_fit.py arquivo.csv` refaz o aju
 | fit_K_s, fit_beta | k (s; 100 L de ar a 20 °C) e β da curva τ(P) = k/ψ_ef(P) ajustada |
 | shape_rms_pct | Resíduo rms de forma das aberturas ≥ 4 s (%), só informação |
 | chi2_reduced | Qui-quadrado reduzido do ajuste, com o ruído da média, o assentamento e a deriva do zero (~1 bom; > 3 a forma, a espera ou a deriva saíram do esperado: compare com as colunas sem cada termo) |
-| drift_pct / drift_se_pct | Deriva de vazão entre a primeira e a última abertura de 2 s de cada patamar (%) e seu erro padrão |
+| drift_pct / drift_se_pct | Deriva de vazão entre as duas aberturas de 2 s de cada patamar (a segunda e a última, %) e seu erro padrão |
 | vs_ref_1_8_pct, vs_ref_1_2_pct, vs_ref_0_8_pct | Vazão do ensaio contra a da curva de referência a 1,8, 1,2 e 0,8 bar (%); em branco sem curva de referência |
 | settle_const_mbar | Erro de assentamento por leitura usado no qui-quadrado (provisório, 0,3 mbar) |
 | chi2_reduced_white / chi2_no_settle / chi2_no_zero | Qui-quadrado só com o ruído da média (o antigo) / sem o assentamento / sem a deriva do zero |
 | pinf_residual_corr | Correlação entre o resíduo e o previsto pelo P∞ (perto de 1 se o P∞ explicasse o erro) |
 | zero_comp, zero_slope_mbar_C, zero_slope_se, zero_slope_se_source | Compensação do zero (`on`/`off`), inclinação em uso, o σ dela usado (mbar/°C) e a origem (`stored`: gravado pelo ensaio de deriva; `10pct`: 10% da inclinação) |
-| stage | Etapa (1 ou 2); a primeira liberação de cada etapa fica fora dos ajustes |
+| stage | Etapa (1 ou 2); a primeira liberação de cada etapa e a primeira depois de cada passo (0,5 s) ficam fora dos ajustes |
 | close_delay_ms | Atraso entre fechar a válvula e a aquisição do P_close (ms; ≥ 500) |
 | n_release, phi_release | Expoente da liberação, ln(P_close/P1)/ln(P2/P1), e a fração do adiabático do ar, φ = (n − 1)/0,40 |
 | phi_in_fit | `yes` se a liberação entrou no ajuste de φ (patamar, 1,5–8 s, P1 > 0,35 bar, não a primeira da etapa) |

@@ -26,10 +26,14 @@ Código: `src/VentingTest.cpp`; ajuste em `include/VentModel.h`
   a vazão. O espaçamento de 0,6–0,9 bar entre patamares (antes 0,3–0,4 bar, com o 1,9 a só 0,15–0,2 bar da
   partida) deixa lugar para as 9 aberturas de cada patamar sem passar do seguinte. Menos patamares não
   ajudaria: a abertura total de uma descida de ~2,0 a 0,35 bar é fixa (~0,79·τ), e com menos patamares
-  entrariam menos liberações para o expoente e menos pontos em P. A primeira liberação de cada etapa fica
-  fora dos ajustes (seção 2).
-- Em cada patamar: aberturas de **2; 0,5; 8; 3; 1; 6; 4; 5; 2 s** (alternadas, para a duração não andar
-  junto com a pressão; o 2 s nas duas pontas dá a deriva). As de **3, 6 e 5 s** existem para o expoente
+  entrariam menos liberações para o expoente e menos pontos em P. A primeira liberação de cada etapa e a
+  primeira depois de cada passo ficam fora dos ajustes (seção 2).
+- Em cada patamar: aberturas de **0,5; 2; 8; 3; 1; 6; 4; 5; 2 s** (alternadas, para a duração não andar
+  junto com a pressão). A de 0,5 s condiciona o patamar: vem logo depois do passo (ou da partida), quando o
+  gás ainda se recupera da abertura longa, e fica fora dos ajustes; a espera depois do passo usa o critério
+  estrito (`VT_STABLE_SLOPE_STRICT_MBAR_MIN`, a de antes de uma abertura curta). Os dois 2 s (o segundo e o
+  último) dão a deriva. Até 02/12 a ordem era 2; 0,5; 8; … e o 2 s logo depois do passo saía ~150 ms lento
+  (9 de 10 casos nos ensaios do FMT1 e do FMT2 de 03/12): a deriva media o passo, e φ subia ~0,05. As de **3, 6 e 5 s** existem para o expoente
   pós-alívio (seção 2): não são feitas no patamar de 0,25 bar (fora do ajuste) e são **puladas** quando a
   pressão, depois delas e das aberturas que faltam no patamar, ficaria a menos de 0,05 bar do patamar
   seguinte da etapa (previsão pela queda exponencial com o τ da curva em uso em P1, conservadora). O
@@ -77,12 +81,14 @@ o expoente da própria liberação, `ln(P_close/P1)/ln(P2/P1)` (fora de
 t_real = k·S(β),   S = (V/100)·√(293,15/T0) ∫ √(T/T0) / (P_abs·ψ_ef(P)) dP_iso   (Simpson, 8 intervalos)
 ```
 
-A **primeira liberação de cada etapa fica fora do ajuste** (continua no CSV): o P1 dela é a pressão do início, não o P2 assentado de uma liberação, e foi o ponto fora da curva em todos os ensaios (resíduo de −130 a −150 ms); `venting_fit.py` faz o mesmo (`--keep-first` as mantém).
+A **primeira liberação de cada etapa fica fora do ajuste** (continua no CSV): o P1 dela é a pressão do início, não o P2 assentado de uma liberação, e foi o ponto fora da curva em todos os ensaios (resíduo de −130 a −150 ms). A **primeira depois de cada passo** também (a de 0,5 s que condiciona o patamar): o gás ainda se recupera da abertura longa. `venting_fit.py` faz o mesmo (`--keep-first` as mantém).
 
 Para cada β, os mínimos quadrados em k são fechados, com **pesos P_abs²**: um erro de
 leitura da pressão vira um erro de tempo quase constante (~τ·σP/P_abs), não
 proporcional à duração. O β sai de uma busca por seção áurea em ln β (de 0,01 a 30,
-20 passos; ~22 avaliações do ajuste linear). Na placa o ajuste leva alguns segundos (o tempo
+20 passos; ~22 avaliações do ajuste linear). Quando β para numa ponta da busca (o FMT1 em 03/12 deu
+β 29,99 com k 28,0), a página avisa: k e β ficam mal determinados (um desvio de zero de ~20 mbar já os
+devolve a valores usuais), e o τ só vale dentro da faixa medida. Na placa o ajuste leva alguns segundos (o tempo
 vai no evento de calibração, `fit ... ms`). **Não há t0** no modelo: o atraso de abertura é tomado
 igual ao de fechamento (docs/vent.md, seção 3). Num ensaio sintético com 0,15 mbar de ruído
 (`python tests/venting_fit.py --selftest`, até 0,17 bar), a curva sai dentro de
@@ -97,7 +103,7 @@ Saídas (página, CSV e eventos de calibração):
 | `Pinf_bar`, `Pinf_tau_s`, `Pinf_amp_mbar` (por liberação, no CSV) | pressão assentada **extrapolada** pela recuperação da espera: P(t) = P∞ − A·e^(−t/τ) ajustada a todas as leituras da espera (`PressureWait::fitRecovery`, espelhada em `vent_model.fit_recovery`; vazia se a espera foi curta ou o τ não se determina). **Só diagnóstico: o ajuste usa o P2 lido.** A comparação foi feita (abaixo): o P∞ no lugar do P lido leva o qui-quadrado a 14,2 e não prevê o resíduo leitura a leitura (correlação 0,20), então boa parte de P∞ − P é erro da extrapolação. `pinf_pred_residual_ms` e `pinf_residual_corr` repetem essa conta em cada ensaio. O ensaio de validação de espera (seção 5) deu τ de 34 a 66 s e A de 18–25% da queda até o fechamento nas liberações de 2–8 s (8–10% nos passos); com um vazamento de ~1 mbar/min a extrapolação não vale, porque a queda se confunde com a recuperação |
 | `end_slope_mbar_min`, `temp_end_K` (por liberação, no CSV) | inclinação (mínimos quadrados) dos últimos 60 s da espera e temperatura do fermentador ao fim dela. Uma pressão ainda caindo (inclinação negativa) é vazamento ou o gás ainda esfriando (~10 mbar por K a 2 bar: um Dallas caindo 8 mK/min explica 0,08 mbar/min); com o vazamento de 22/10 de manhã eram −1,4 mbar/min a 1,9 bar, e depois do reparo −0,25 a −0,35. Serve para ver o vazamento em todo ensaio, sem a rotina de espera |
 | resíduo de forma | rms dos resíduos relativos das aberturas ≥ 4 s (informação) |
-| deriva ± erro padrão | média, por patamar, da diferença de vazão entre o último e o primeiro 2 s (~8 min de distância). Com o ruído de leitura, o erro padrão é ~0,7%: deriva < ~1,5% num ensaio não é separável do ruído; a deriva entre lotes vem do histórico |
+| deriva ± erro padrão | média, por patamar, da diferença de vazão entre o último e o primeiro 2 s (o segundo do patamar, depois da abertura de 0,5 s que condiciona; ~8 min de distância). Com o ruído de leitura, o erro padrão é ~0,7%: deriva < ~1,5% num ensaio não é separável do ruído; a deriva entre lotes vem do histórico |
 | contra a referência / a curva gravada | vazão do ensaio ÷ vazão da outra curva − 1 a 1,8 / 1,2 / 0,8 bar |
 
 O desvio padrão dos resíduos das aberturas curtas (~15–45 ms com 0,15 mbar)
@@ -115,8 +121,8 @@ ar, `φ = (n − 1)/(1,40 − 1)`, é ajustado por mínimos quadrados sem peso a
 (`VentModel::fitExponent`, espelho `vent_model.fit_exponent`). O vent de fermentação usa
 `n = 1 + (γ_gás − 1)·φ` (docs/vent.md, seção 1).
 
-- **Liberações**: as do patamar (não os passos) de 1,5–8 s, com P1 > 0,35 bar, fora a primeira de cada etapa,
-  com `P_close` válido (coluna `phi_in_fit`). Sem peso: a dispersão de φ (rms ~0,16) é bem maior que a do
+- **Liberações**: as do patamar (não os passos) de 1,5–8 s, com P1 > 0,35 bar, fora a primeira de cada etapa
+  e a primeira depois de cada passo, com `P_close` válido (coluna `phi_in_fit`). Sem peso: a dispersão de φ (rms ~0,16) é bem maior que a do
   ruído de leitura (~0,06 nas de 8 s), então não é ruído de leitura. As aberturas de 0,5 e 1 s (erro de
   0,2–1,5 em φ) ficam fora; o patamar de 0,25 bar também (as de 2–4 s saem 0,4–0,9 abaixo da reta; só a de
   8 s concorda). Os passos (35–62 s) dão φ = 0,3–0,4, abaixo do que a reta extrapolada daria: na fermentação
