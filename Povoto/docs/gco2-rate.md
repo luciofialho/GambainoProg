@@ -128,7 +128,7 @@ Sem NTP válido não dá para saber a idade, e o valor retido não é usado. Um 
 |---|---|
 | Página inicial, `/getstatus`, Brewfather (`bpm`, só se > 0) | informado (retido ou calculado), cortado em 0 — `getBeerCO2EvolutionGramsPerLiterPerDay()`; em transição, a página, o rótulo, o gráfico e o `bpm` usam a estimativa de transição quando mostrada (`getCO2TransitionEstimate()`) |
 | Colunas `gCO2/L/d` dos logs Cold e Relief | informado, com sinal — `getReportedCO2EvolutionGramsPerLiterPerDay()`; origem na coluna Cold `gCO2Source` (`calculated` / `held`) |
-| Gatilho "gCO2/L/d < x" das triggered actions | **só o calculado**, > 0, com janela ≥ 30 min e fora de transição (`getRuleCO2EvolutionGramsPerLiterPerDay()`), abaixo de x por 20 min seguidos — o valor retido nunca dispara regra (docs/triggered-actions.md) |
+| Gatilho "gCO2/L/d ≤ x" das triggered actions | **só o calculado**, > 0, com janela ≥ 30 min e fora de transição (`getRuleCO2EvolutionGramsPerLiterPerDay()`), arredondado a 1 casa e ≤ x por 20 min seguidos — o valor retido nunca dispara regra (docs/triggered-actions.md) |
 
 O `/getstatus` mostra a origem e o número de amostras: `gCO2/L/d: 3.12 (held; 8 samples)`.
 

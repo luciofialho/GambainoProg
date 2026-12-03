@@ -98,14 +98,15 @@ bool buildRuleData(int index, const AutoSetpointRule_t &rule, uint32_t triggered
   json.raw("{");
   json.integer("i", index);
   json.string("n", rule.name);
-  json.number("sh", rule.stableHours, 1);
-  json.number("ph", rule.pressureStableHours, 1);
-  json.number("sg", rule.sgBelow, 3);
-  json.number("co", rule.co2RateBelow, 1);
-  json.number("t", rule.temperature, 2);
-  json.number("tsl", rule.temperatureSlow, 2);
-  json.number("p", rule.pressure, 3);
-  json.number("psl", rule.pressureSlow, 3);
+  // The decimals of the rules page.
+  json.number("sh", rule.stableHours, AUTO_SETPOINT_HOURS_DECIMALS);
+  json.number("ph", rule.pressureStableHours, AUTO_SETPOINT_HOURS_DECIMALS);
+  json.number("sg", rule.sgBelow, AUTO_SETPOINT_SG_DECIMALS);
+  json.number("co", rule.co2RateBelow, AUTO_SETPOINT_CO2_DECIMALS);
+  json.number("t", rule.temperature, AUTO_SETPOINT_TEMPERATURE_DECIMALS);
+  json.number("tsl", rule.temperatureSlow, AUTO_SETPOINT_TEMPERATURE_DECIMALS);
+  json.number("p", rule.pressure, AUTO_SETPOINT_PRESSURE_DECIMALS);
+  json.number("psl", rule.pressureSlow, AUTO_SETPOINT_PRESSURE_DECIMALS);
   json.integer("rq", rule.requiresPrevious ? 1 : 0);
   json.integer("mo", rule.manualOnly ? 1 : 0);
   json.unsignedInteger("at", triggeredAt);
@@ -265,6 +266,7 @@ const char *applyRule(const char *data, char *message, size_t messageSize) {
   setAutoSetpointRuleName(rule, String(name));
   rule.requiresPrevious = index > 0 && requiresPrevious ? 1 : 0;
   rule.manualOnly = manualOnly ? 1 : 0;
+  roundAutoSetpointRule(rule);
   const String error = validateAutoSetpointRule(rule, true);
   if (error.length()) {
     strlcpy(message, error.c_str(), messageSize);

@@ -70,6 +70,41 @@ bool autoSetpointRuleIsEmpty(const AutoSetpointRule_t &rule) {
          isnan(rule.temperature) && isnan(rule.temperatureSlow);
 }
 
+// value * 10^decimals as an integer, so rounded values compare exactly.
+static long scaledValue(float value, int decimals) {
+  double scale = 1.0;
+  for (int i = 0; i < decimals; i++) scale *= 10.0;
+  return lround((double)value * scale);
+}
+
+static float roundedValue(float value, int decimals) {
+  if (!isfinite(value)) return value;
+  double scale = 1.0;
+  for (int i = 0; i < decimals; i++) scale *= 10.0;
+  return (float)((double)scaledValue(value, decimals) / scale);
+}
+
+// A NAN measurement never meets a criterion.
+static bool roundedAtLeast(float measured, float limit, int decimals) {
+  return isfinite(measured) && scaledValue(measured, decimals) >= scaledValue(limit, decimals);
+}
+
+static bool roundedAtMost(float measured, float limit, int decimals) {
+  return isfinite(measured) && scaledValue(measured, decimals) <= scaledValue(limit, decimals);
+}
+
+void roundAutoSetpointRule(AutoSetpointRule_t &rule) {
+  // Packed struct: fields by value only.
+  rule.stableHours = roundedValue(rule.stableHours, AUTO_SETPOINT_HOURS_DECIMALS);
+  rule.pressureStableHours = roundedValue(rule.pressureStableHours, AUTO_SETPOINT_HOURS_DECIMALS);
+  rule.sgBelow = roundedValue(rule.sgBelow, AUTO_SETPOINT_SG_DECIMALS);
+  rule.co2RateBelow = roundedValue(rule.co2RateBelow, AUTO_SETPOINT_CO2_DECIMALS);
+  rule.pressure = roundedValue(rule.pressure, AUTO_SETPOINT_PRESSURE_DECIMALS);
+  rule.pressureSlow = roundedValue(rule.pressureSlow, AUTO_SETPOINT_PRESSURE_DECIMALS);
+  rule.temperature = roundedValue(rule.temperature, AUTO_SETPOINT_TEMPERATURE_DECIMALS);
+  rule.temperatureSlow = roundedValue(rule.temperatureSlow, AUTO_SETPOINT_TEMPERATURE_DECIMALS);
+}
+
 static bool inRangeOrEmpty(float value, float minimum, float maximum) {
   return isnan(value) || (isfinite(value) && value >= minimum && value <= maximum);
 }
@@ -238,17 +273,28 @@ static AutoSetpointMeasurements readAutoSetpointMeasurements(uint32_t now) {
   return m;
 }
 
+// Measurements rounded to the dashboard decimals: hours >=, SG <=, gCO2/L/d <=.
+static bool co2CriterionHolds(const AutoSetpointRule_t &rule, float co2Rate) {
+  return !isnan(rule.co2RateBelow) && roundedAtMost(co2Rate, rule.co2RateBelow, AUTO_SETPOINT_CO2_DECIMALS);
+}
+
+static bool autoSetpointCriteriaMet(const AutoSetpointRule_t &rule, const AutoSetpointMeasurements &m) {
+  if (!isnan(rule.stableHours) &&
+      !roundedAtLeast(m.stableHours, rule.stableHours, AUTO_SETPOINT_HOURS_DECIMALS)) return false;
+  if (!isnan(rule.pressureStableHours) &&
+      !roundedAtLeast(m.pressureStableHours, rule.pressureStableHours, AUTO_SETPOINT_HOURS_DECIMALS)) return false;
+  if (!isnan(rule.sgBelow) && !roundedAtMost(m.sg, rule.sgBelow, AUTO_SETPOINT_SG_DECIMALS)) return false;
+  if (!isnan(rule.co2RateBelow) && !co2CriterionHolds(rule, m.co2Rate)) return false;
+  return true;
+}
+
 static bool autoSetpointRuleMet(int index, const AutoSetpointRule_t &rule, const AutoSetpointMeasurements &m) {
   if (rule.manualOnly) return false;
   if (!autoSetpointRuleHasTrigger(rule)) return false;
   if (!isnan(rule.co2RateBelow) &&
       (co2CriterionSince[index] == 0 || millis() - co2CriterionSince[index] < AUTO_SETPOINT_CO2_PERSIST_MS))
     return false;
-  if (!isnan(rule.stableHours) && !(m.stableHours > rule.stableHours)) return false;
-  if (!isnan(rule.pressureStableHours) && !(m.pressureStableHours > rule.pressureStableHours)) return false;
-  if (!isnan(rule.sgBelow) && !(m.sg < rule.sgBelow)) return false;
-  if (!isnan(rule.co2RateBelow) && !(m.co2Rate < rule.co2RateBelow)) return false;
-  return true;
+  return autoSetpointCriteriaMet(rule, m);
 }
 
 // Same meaning as the set point page: a direct value alone cancels a ramp in
@@ -306,23 +352,29 @@ String describeAutoSetpointFiring(const AutoSetpointFiring_t &firing) {
   if (firing.manuallyTriggered) {
     criteria += "Triggered manually; measurement criteria were not evaluated.\n";
   } else {
+    // The rounded values that were compared.
+    const int hd = AUTO_SETPOINT_HOURS_DECIMALS, sd = AUTO_SETPOINT_SG_DECIMALS, cd = AUTO_SETPOINT_CO2_DECIMALS;
     if (!isnan(r.stableHours))
-      criteria += "temperature stable > " + String(r.stableHours, 1) + " h (measured " + String(m.stableHours, 1) + " h)\n";
+      criteria += "temperature stable >= " + String(roundedValue(r.stableHours, hd), hd) + " h (measured " +
+                  String(roundedValue(m.stableHours, hd), hd) + " h)\n";
     if (!isnan(r.pressureStableHours))
-      criteria += "pressure stable > " + String(r.pressureStableHours, 1) + " h (measured " + String(m.pressureStableHours, 1) + " h)\n";
+      criteria += "pressure stable >= " + String(roundedValue(r.pressureStableHours, hd), hd) + " h (measured " +
+                  String(roundedValue(m.pressureStableHours, hd), hd) + " h)\n";
     if (!isnan(r.sgBelow))
-      criteria += "SG < " + String(r.sgBelow, 3) + " (measured " + String(m.sg, 4) + ")\n";
+      criteria += "SG <= " + String(roundedValue(r.sgBelow, sd), sd) + " (measured " +
+                  String(roundedValue(m.sg, sd), sd) + ")\n";
     if (!isnan(r.co2RateBelow))
-      criteria += "gCO2/L/d < " + String(r.co2RateBelow, 2) + " for 20 min (measured " + String(m.co2Rate, 2) + ")\n";
+      criteria += "gCO2/L/d <= " + String(roundedValue(r.co2RateBelow, cd), cd) + " for 20 min (measured " +
+                  String(roundedValue(m.co2Rate, cd), cd) + ")\n";
   }
   if (r.requiresPrevious && firing.index > 0)
     criteria += "rule " + String(firing.index) + " already triggered\n";
 
   String actions;
-  appendValue(actions, "temperature set point ", r.temperature, 1, " C");
-  appendValue(actions, "temperature slow set point ", r.temperatureSlow, 1, " C");
-  appendValue(actions, "pressure set point ", r.pressure, 2, " bar");
-  appendValue(actions, "pressure slow set point ", r.pressureSlow, 2, " bar");
+  appendValue(actions, "temperature set point ", r.temperature, AUTO_SETPOINT_TEMPERATURE_DECIMALS, " C");
+  appendValue(actions, "temperature slow set point ", r.temperatureSlow, AUTO_SETPOINT_TEMPERATURE_DECIMALS, " C");
+  appendValue(actions, "pressure set point ", r.pressure, AUTO_SETPOINT_PRESSURE_DECIMALS, " bar");
+  appendValue(actions, "pressure slow set point ", r.pressureSlow, AUTO_SETPOINT_PRESSURE_DECIMALS, " bar");
   if (!actions.length()) actions = "none (notification only)";
 
   return "Povoto " + String((int)FMTData.PovotoNum) + ", batch " + String((int)BatchData.batchNumber) +
@@ -414,10 +466,10 @@ void evaluateAutoSetpoints() {
   }
   const AutoSetpointMeasurements measured = readAutoSetpointMeasurements(now);
 
-  // gCO2 criterion: any evaluation without a usable rate, or with the rate
-  // at or above the limit, restarts the 20 minutes.
+  // gCO2 criterion: any evaluation without a usable rate, or with the rounded
+  // rate above the limit, restarts the 20 minutes.
   for (int i = 0; i < AUTO_SETPOINT_RULE_COUNT; i++) {
-    const bool holds = !isnan(rules[i].co2RateBelow) && measured.co2Rate < rules[i].co2RateBelow;
+    const bool holds = co2CriterionHolds(rules[i], measured.co2Rate);
     if (!holds) co2CriterionSince[i] = 0;
     else if (co2CriterionSince[i] == 0) co2CriterionSince[i] = millis() ? millis() : 1;
   }

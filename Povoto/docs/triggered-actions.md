@@ -68,15 +68,17 @@ Até **8 regras**. Cada uma:
 |---|---|---|
 | Name | até 80 bytes UTF-8 | descrição livre; aparece ao lado de "Rule N" e no e-mail |
 | **Gatilhos** (AND dos preenchidos) | | |
-| Temp. stable for (h) | 1–360 | temperatura `STABLE` há mais que isso |
-| Press. stable for (h) | 1–360 | pressão `STABLE` há mais que isso |
-| SG < x | 0,990–1,200 | 3 casas decimais |
-| gCO2/L/d < x | 0,5–20 | fora de transição de pressão ou temperatura, ou numa transição em que a cerveja libera CO2 (descida de pressão ou aquecimento: o saldo liberado é um teto da produção). Absorvendo, ou com direção desconhecida ou mista, não avalia: o saldo fica abaixo da produção (docs/gco2-rate.md); só o valor calculado, > 0, com janela de pelo menos 30 min (31 amostras; ~32 min após o boot), e abaixo de x **sem interrupção por 20 min** (qualquer avaliação sem valor utilizável ou ≥ x recomeça a contagem). O valor retido de antes de um reboot nunca conta. Janelas curtas cobrem poucos ciclos de relief: no lote 160 (30/09 12:18) a primeira taxa após o boot, 7,19 com 4 min de janela e 8,8 real, disparou uma regra "< 8". Mediana do erro contra 6 h: ~1,2 g/L/d com 15 min, ~0,7 com 30 min |
+| Temp. stable for (h) | 1–360 | temperatura `STABLE` há pelo menos isso (≥) |
+| Press. stable for (h) | 1–360 | pressão `STABLE` há pelo menos isso (≥) |
+| SG ≤ x | 0,990–1,200 | |
+| gCO2/L/d ≤ x | 0,5–20 | fora de transição de pressão ou temperatura, ou numa transição em que a cerveja libera CO2 (descida de pressão ou aquecimento: o saldo liberado é um teto da produção). Absorvendo, ou com direção desconhecida ou mista, não avalia: o saldo fica abaixo da produção (docs/gco2-rate.md); só o valor calculado, > 0, com janela de pelo menos 30 min (31 amostras; ~32 min após o boot), e arredondado ≤ x **sem interrupção por 20 min** (qualquer avaliação sem valor utilizável ou arredondado > x recomeça a contagem). O valor retido de antes de um reboot nunca conta. Janelas curtas cobrem poucos ciclos de relief: no lote 160 (30/09 12:18) a primeira taxa após o boot, 7,19 com 4 min de janela e 8,8 real, disparou uma regra "< 8". Mediana do erro contra 6 h: ~1,2 g/L/d com 15 min, ~0,7 com 30 min |
 | "Triggers only if rule N−1 has already triggered" (XML: `requiresPrevious`) | regras 2 a 8 | condição extra: a regra anterior precisa já ter disparado |
 | **Novos setpoints** (opcionais) | | |
 | Temperature / Temperature slow | 0–42 °C | |
 | Pressure / Pressure slow | 0–2 bar | mesmo limite do teclado da tela |
 
+- **Casas decimais** (2026-12-03), as do dashboard: horas 1, SG 3, gCO2/L/d 1, temperatura 1, pressão 2. A página (Povoto e nuvem), o XML e a cópia enviada à nuvem usam essas casas; a gravação (página, import, nuvem) arredonda para elas. Regras gravadas antes com mais casas só são arredondadas quando salvas de novo.
+- **Comparação arredondada**: a medida é arredondada para as mesmas casas antes de comparar (horas ≥, SG ≤, gCO2/L/d ≤; inclusive na contagem dos 20 min do gCO2). Ex.: regra SG ≤ 1,020 não dispara com 1,0206 (→ 1,021) e dispara com 1,0204 (→ 1,020). O e-mail mostra regra e medida com essas casas. Até 2026-12-03 os critérios eram `>`/`<` sobre a medida bruta; nomes `sgBelow`/`co2RateBelow` mantidos (XML).
 - Campo vazio = critério ignorado / sem ação.
 - Regra automática com qualquer ação exige pelo menos um gatilho de medida (o "Triggers only if rule N has already triggered" sozinho não basta). Regra manual pode não ter gatilhos de medida. Regra vazia (ou só com nome) não dispara automaticamente.
 - Regra **sem ações** é válida: dispara, grava o horário e só manda o e-mail.
@@ -153,7 +155,7 @@ Até **8 regras**. Cada uma:
 3. Reboot durante `CHANGING_*` e durante `STABLE`: estado e horário preservados.
 4. NTP indisponível: a estabilização fica pendente e é gravada quando o NTP volta; nenhuma regra dispara.
 5. Regra com ação e sem gatilho: recusada. Valores fora das faixas: erro com o número da regra.
-6. Regra com SG < (SG atual + 0,005) em Fermenting: dispara em até 10 s (`[AUTOSP]`, setpoints alterados, campos travados, e-mail). Em Conditioning: não dispara.
+6. Regra com SG ≤ (SG atual + 0,005) em Fermenting: dispara em até 10 s (`[AUTOSP]`, setpoints alterados, campos travados, e-mail). Em Conditioning: não dispara.
 7. Reboot após o disparo: não dispara de novo; Reset libera.
 8. "Triggers only if rule 1 has already triggered": a regra 2 espera a 1 disparar.
 9. Add to stability time (h) para fazer uma regra de horas disparar.

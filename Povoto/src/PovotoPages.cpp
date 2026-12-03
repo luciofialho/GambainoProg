@@ -2920,25 +2920,27 @@ static void appendAutoSetpointSection(char *html, size_t size) {
       "<label class='req'><input type='checkbox' id='r%d_manual' name='r%d_manual' value='1'%s%s> Manual only</label>",
       i, i, rule.manualOnly ? " checked" : "", triggered ? " disabled" : "");
     appendHtml(html, size, "<div class='rule-title'>Triggers (all filled ones must be met)</div><div class='rule-grid'>");
-    appendRuleInput(html, size, i, "sh", "Temp. stable for (h):", rule.stableHours, triggered, -1, rule.manualOnly);
-    appendRuleInput(html, size, i, "psh", "Press. stable for (h):", rule.pressureStableHours, triggered, -1, rule.manualOnly);
-    appendRuleInput(html, size, i, "sg", "SG &lt; x:", rule.sgBelow, triggered, 3, rule.manualOnly);
-    appendRuleInput(html, size, i, "co2", "gCO2/L/d &lt; x:", rule.co2RateBelow, triggered, -1, rule.manualOnly);
+    const int hd = AUTO_SETPOINT_HOURS_DECIMALS, sd = AUTO_SETPOINT_SG_DECIMALS, cd = AUTO_SETPOINT_CO2_DECIMALS;
+    appendRuleInput(html, size, i, "sh", "Temp. stable for (h):", rule.stableHours, triggered, hd, rule.manualOnly);
+    appendRuleInput(html, size, i, "psh", "Press. stable for (h):", rule.pressureStableHours, triggered, hd, rule.manualOnly);
+    appendRuleInput(html, size, i, "sg", "SG &le; x:", rule.sgBelow, triggered, sd, rule.manualOnly);
+    appendRuleInput(html, size, i, "co2", "gCO2/L/d &le; x:", rule.co2RateBelow, triggered, cd, rule.manualOnly);
     appendHtml(html, size, "</div>");
-    appendRuleTriggerMirror(html, size, i, "sh", rule.stableHours, rule.manualOnly);
-    appendRuleTriggerMirror(html, size, i, "psh", rule.pressureStableHours, rule.manualOnly);
-    appendRuleTriggerMirror(html, size, i, "sg", rule.sgBelow, rule.manualOnly, 3);
-    appendRuleTriggerMirror(html, size, i, "co2", rule.co2RateBelow, rule.manualOnly);
+    appendRuleTriggerMirror(html, size, i, "sh", rule.stableHours, rule.manualOnly, hd);
+    appendRuleTriggerMirror(html, size, i, "psh", rule.pressureStableHours, rule.manualOnly, hd);
+    appendRuleTriggerMirror(html, size, i, "sg", rule.sgBelow, rule.manualOnly, sd);
+    appendRuleTriggerMirror(html, size, i, "co2", rule.co2RateBelow, rule.manualOnly, cd);
     if (i > 0)
       appendHtml(html, size,
         "<label class='req'><input type='checkbox' id='r%d_req' name='r%d_req' value='1'%s%s>"
         " Triggers only if rule %d has already triggered</label>",
         i, i, rule.requiresPrevious ? " checked" : "", triggered ? " disabled" : "", i);
     appendHtml(html, size, "<div class='rule-title'>New set points</div><div class='rule-grid'>");
-    appendRuleInput(html, size, i, "t", "Temperature  (&deg;C):", rule.temperature, triggered);
-    appendRuleInput(html, size, i, "ts", "Temperature slow (&deg;C):", rule.temperatureSlow, triggered);
-    appendRuleInput(html, size, i, "p", "Pressure (bar):", rule.pressure, triggered);
-    appendRuleInput(html, size, i, "ps", "Pressure slow (bar):", rule.pressureSlow, triggered);
+    const int td = AUTO_SETPOINT_TEMPERATURE_DECIMALS, pd = AUTO_SETPOINT_PRESSURE_DECIMALS;
+    appendRuleInput(html, size, i, "t", "Temperature  (&deg;C):", rule.temperature, triggered, td);
+    appendRuleInput(html, size, i, "ts", "Temperature slow (&deg;C):", rule.temperatureSlow, triggered, td);
+    appendRuleInput(html, size, i, "p", "Pressure (bar):", rule.pressure, triggered, pd);
+    appendRuleInput(html, size, i, "ps", "Pressure slow (bar):", rule.pressureSlow, triggered, pd);
     appendHtml(html, size, "</div></fieldset>");
   }
 
@@ -3079,10 +3081,9 @@ static String parseAutoSetpointRules(AsyncWebServerRequest *request, AutoSetpoin
       if (!parseOptionalFloat(request, "r" + String(i) + "_" + fields[f], values[f]))
         return "Rule " + String(i + 1) + ": invalid number.";
     }
-    // SG is kept with 3 decimals, as shown on the page.
-    if (!isnan(values[2])) values[2] = roundf(values[2] * 1000.0f) / 1000.0f;
     AutoSetpointRule_t rule = {"", values[0], values[1], values[2], values[3],
                                values[4], values[5], values[6], values[7], 0, 0};
+    roundAutoSetpointRule(rule); // kept with the decimals shown on the page
     // An unchecked box is not posted. Rule 1 has no previous rule.
     rule.requiresPrevious = (i > 0 && request->hasParam("r" + String(i) + "_req", true)) ? 1 : 0;
     rule.manualOnly = request->hasParam("r" + String(i) + "_manual", true) ? 1 : 0;
@@ -3148,16 +3149,16 @@ void handleAutoSetpointExport(AsyncWebServerRequest *request) {
     const AutoSetpointRule_t &rule = rules[i];
     xml += "  <rule index=\"" + String(i + 1) + "\" name=\"" + escapeMarkup(rule.name) +
            "\" manualOnly=\"" + (rule.manualOnly ? "true" : "false") + "\">\n    <trigger";
-    appendXmlAttribute(xml, "stableHours", rule.stableHours);
-    appendXmlAttribute(xml, "pressureStableHours", rule.pressureStableHours);
-    appendXmlAttribute(xml, "sgBelow", rule.sgBelow, 3);
-    appendXmlAttribute(xml, "co2RateBelow", rule.co2RateBelow);
+    appendXmlAttribute(xml, "stableHours", rule.stableHours, AUTO_SETPOINT_HOURS_DECIMALS);
+    appendXmlAttribute(xml, "pressureStableHours", rule.pressureStableHours, AUTO_SETPOINT_HOURS_DECIMALS);
+    appendXmlAttribute(xml, "sgBelow", rule.sgBelow, AUTO_SETPOINT_SG_DECIMALS);
+    appendXmlAttribute(xml, "co2RateBelow", rule.co2RateBelow, AUTO_SETPOINT_CO2_DECIMALS);
     if (i > 0) xml += String(" requiresPrevious=\"") + (rule.requiresPrevious ? "true" : "false") + "\"";
     xml += "/>\n    <action";
-    appendXmlAttribute(xml, "pressure", rule.pressure);
-    appendXmlAttribute(xml, "pressureSlow", rule.pressureSlow);
-    appendXmlAttribute(xml, "temperature", rule.temperature);
-    appendXmlAttribute(xml, "temperatureSlow", rule.temperatureSlow);
+    appendXmlAttribute(xml, "pressure", rule.pressure, AUTO_SETPOINT_PRESSURE_DECIMALS);
+    appendXmlAttribute(xml, "pressureSlow", rule.pressureSlow, AUTO_SETPOINT_PRESSURE_DECIMALS);
+    appendXmlAttribute(xml, "temperature", rule.temperature, AUTO_SETPOINT_TEMPERATURE_DECIMALS);
+    appendXmlAttribute(xml, "temperatureSlow", rule.temperatureSlow, AUTO_SETPOINT_TEMPERATURE_DECIMALS);
     xml += "/>\n  </rule>\n";
   }
   xml += "</povotoAutoSetpoints>\n";

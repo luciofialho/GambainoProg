@@ -23,8 +23,8 @@ const SETPOINT_FIELDS: Field[] = [
 const RULE_TRIGGERS: Field[] = [
   ['sh', 'Temp. stable for (h)', 1, 360, '0.1'],
   ['ph', 'Press. stable for (h)', 1, 360, '0.1'],
-  ['sg', 'SG <', 0.99, 1.2, '0.001'],
-  ['co', 'gCO2/L/d <', 0.5, 20, '0.1'],
+  ['sg', 'SG ≤', 0.99, 1.2, '0.001'],
+  ['co', 'gCO2/L/d ≤', 0.5, 20, '0.1'],
 ];
 const RULE_ACTIONS: Field[] = [
   ['t', 'Temperature (°C)', 0, 42, '0.1'],
@@ -77,9 +77,12 @@ export function ruleRequest(form: Record<string, unknown>, index: number): Value
   return data;
 }
 
-function numberInput(field: Field, value: unknown, disabled: boolean): string {
+// fixed: shows the value with the decimals of the step (rules: as on the Povoto page,
+// which compares the measurements rounded to them).
+function numberInput(field: Field, value: unknown, disabled: boolean, fixed = false): string {
   const [name, label, min, max, step] = field;
-  const text = typeof value === 'number' ? String(value) : '';
+  const decimals = step.includes('.') ? step.length - step.indexOf('.') - 1 : 0;
+  const text = typeof value === 'number' ? (fixed ? value.toFixed(decimals) : String(value)) : '';
   return `<label class="field">${escapeHtml(label)}<input type="number" name="${name}" value="${escapeHtml(text)}"
  min="${min}" max="${max}" step="${step}"${disabled ? ' disabled' : ''}></label>`;
 }
@@ -196,9 +199,9 @@ ${ruleIsEmpty(rule) ? '' : `<form class="inline" method="post" action="setpoint/
 <form id="rule${i}" method="post" action="setpoint/rule/${i}">${base}
 <label class="field wide">Name<input type="text" name="n" maxlength="80" value="${escapeHtml(rule.n ?? '')}"${disabled ? ' disabled' : ''}></label>
 <div class="muted">Triggers (all filled ones must be met)</div>
-<div class="grid">${RULE_TRIGGERS.map(f => numberInput(f, rule[f[0]], disabled)).join('')}</div>
+<div class="grid">${RULE_TRIGGERS.map(f => numberInput(f, rule[f[0]], disabled, true)).join('')}</div>
 <div class="muted">New set points</div>
-<div class="grid">${RULE_ACTIONS.map(f => numberInput(f, rule[f[0]], disabled)).join('')}</div>
+<div class="grid">${RULE_ACTIONS.map(f => numberInput(f, rule[f[0]], disabled, true)).join('')}</div>
 ${checks}</form>
 <div class="row" style="margin-top:10px">${actions}</div></fieldset>`;
   }).join('');

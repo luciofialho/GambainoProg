@@ -8,7 +8,7 @@ Implementação: `src/SGReadings.cpp` (página `/sg`, botão "SG reading" na pá
 O operador coleta uma amostra e, depois de medi-la, digita a SG (amostra **desgaseificada**, SG 20/20
 corrigida para 20 °C). O firmware calcula o **ajuste de CO2** do lote: o CO2 a somar ao integral de CO2
 produzido para que a SG calculada (`docs/extract.md`) no momento da coleta dê a SG medida. O ajuste segue o lote e entra na SG, no ABV, no Brewfather, na nuvem e
-nas regras ("SG <" pode disparar no degrau do registro; aceito). A taxa gCO2/L/d não muda: o ajuste é
+nas regras ("SG ≤" pode disparar no degrau do registro; aceito). A taxa gCO2/L/d não muda: o ajuste é
 constante.
 
 - Permitido em **Fermenting** e em **Conditioning** (a FG costuma ser medida já em Conditioning).
