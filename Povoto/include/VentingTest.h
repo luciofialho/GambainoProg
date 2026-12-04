@@ -41,7 +41,9 @@ struct VentingTestSummary {
   uint8_t stages;        // stages run (1 or 2)
 };
 
-bool startVentingTest(uint8_t label, bool co2, float volume, char *reason, size_t reasonSize);
+// longWaits: every wait goes on to 7 min after closing, with readings at 3, 5 and 7 min (research option,
+// docs/venting-test.md, section 5); the fits use the usual stop criterion.
+bool startVentingTest(uint8_t label, bool co2, float volume, bool longWaits, char *reason, size_t reasonSize);
 void abortVentingTest();
 // Between the stages: true while the test waits for the operator to pressurize again.
 bool ventingTestAwaitingRefill();

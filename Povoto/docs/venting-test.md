@@ -254,3 +254,27 @@ mbar/min a 1,9 bar), reparado em 22/10/2026 (depois 0,25–0,35 mbar/min). Esses
 inclinação (seção 1) e às colunas `Pinf_*` e `end_slope_mbar_min`. O código foi removido da árvore principal; está
 no commit marcado com a tag `vent-d-com-settle-2026-10-22`. `tests/recovery_fit_check.py` aceita o
 `settle.csv` dessa rotina.
+
+## 6. Esperas longas (opção de pesquisa, 04/12/2026)
+
+Pergunta: os ensaios de 03/12 (FMT1 e FMT2, manhã e tarde) ajustam melhor φ = constante + δ/queda do que φ(P):
+um offset δ de 1–4 mbar no P2, sempre positivo, que pesa mais nas quedas pequenas (pressões baixas) e explica
+a forma da diferença entre manhã e tarde (grande em 0,5 bar, nula em 2 bar). Os ensaios do Aimbere dão δ de
+1–4 mbar também, com φ ainda caindo ~0,2/bar. Falta saber de onde vem o δ: resto da recuperação (diminui com
+uma espera mais longa) ou subida de fundo durante a espera (cresce com ela, ~0,8 mbar/min). O δ só entra no
+ajuste de φ depois desse ensaio.
+
+- Caixa **Long waits** no formulário de início: toda espera segue até **7 min** depois do fechamento.
+  O P2 do critério de parada (seção 1) é lido como sempre e é o que entra nos ajustes da curva e de φ.
+- Leituras: média de 10 s aos 3, 5 e 7 min depois do fechamento (também quando o critério para depois dos 3 min),
+  a inclinação dos últimos 2 min, a T_amb da compensação e a Tferm aos 7 min. O **P1 da liberação seguinte é a
+  leitura dos 7 min** (nos ajustes, a queda vai do P1 assentado por 7 min ao P2 do critério).
+- O termo de zero do qui-quadrado usa a T_amb do P2 do critério da liberação anterior, não a dos 7 min
+  (diferença pequena; é só diagnóstico).
+- Duração: ~8 h mais a recarga (65 liberações de ~7,5 min).
+- As leituras ficam em `/venttestlong.bin` (`VTL1`, os 4 últimos ensaios com esperas longas, pela época do
+  ensaio; o histórico `/venttest8.bin` não muda de formato, a marca fica em `flags`). CSV, colunas no fim:
+  `long_wait`, `P_3min_bar`, `P_5min_bar`, `P_7min_bar`, `slope_7min_mbar_min`, `Tamb_7min_C`,
+  `temp_ferm_7min_K` (vazias nos ensaios sem a opção). Modo debug: 12, 16 e 20 s.
+- Análise: por liberação, φ com o P2 do critério e com o dos 7 min; se a pressão continua subindo em linha
+  reta depois da exponencial (subida de fundo) ou encosta numa assíntota (resto); δ ajustado com cada P2.

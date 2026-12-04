@@ -81,6 +81,19 @@ static unsigned long vtWaitMaxMs() { return (refillWait ? vtRefillSettleMs() : 0
 static constexpr uint8_t VT_KIND_LEVEL = 0, VT_KIND_STEP = 1;
 // Bit of VentReleaseRaw::kind (the record size stays): the wait ended at the maximum, not stable.
 static constexpr uint8_t VT_KIND_UNSETTLED = 0x80;
+// Long waits (research option of the start form, docs/venting-test.md, section 5): every wait goes on to
+// VT_LONG_END after closing. The P2 of the stop criterion is taken as usual (curve and phi fits unchanged); the
+// means at the checkpoints, the slope and the temperatures at the end go to a file of their own (/venttestlong.bin)
+// and to the CSV. The next P1 is the reading at the end of the long wait.
+static constexpr uint8_t VT_LONG_CHECKS = 3;
+static unsigned long vtLongCheckMs(uint8_t i) {
+  static const unsigned long real[VT_LONG_CHECKS] = {180000UL, 300000UL, 420000UL}; // 3, 5, 7 min after closing
+  static const unsigned long debug[VT_LONG_CHECKS] = {12000UL, 16000UL, 20000UL};
+  return debugging ? debug[i] : real[i];
+}
+static unsigned long vtLongSlopeMs() { return debugging ? 8000UL : 120000UL; }
+// Bit of VentTestRecord::flags.
+static constexpr uint8_t VT_FLAG_LONG_WAITS = 0x01;
 
 static const char *const LABELS[VENTING_LABEL_COUNT] = {
   "as-is", "muffler-cleaned", "valve-cleaned", "new-valve", "after-cleaning-cycle"};
@@ -114,7 +127,7 @@ static inline uint8_t releaseKind(const VentReleaseRaw &x) { return x.kind & ~VT
 struct VentTestRecord {
   uint32_t epoch;
   uint16_t batch;
-  uint8_t label, co2, patmSource, count, fitted, reserved;
+  uint8_t label, co2, patmSource, count, fitted, flags; // flags: VT_FLAG_* (0 in the tests before 04/12/2026)
   float volume, patm, ambientC, fermenterC;
   char firmware[24];
   VentModel::Curve curve;
@@ -201,6 +214,86 @@ static bool appendRecord(const VentTestRecord &r) {
   bool ok = f.seek(0) && f.write((const uint8_t *)&h, sizeof(h)) == sizeof(h) &&
             f.seek(sizeof(h) + (size_t)slot * sizeof(VentTestRecord)) &&
             f.write((const uint8_t *)&r, sizeof(r)) == sizeof(r);
+  f.close();
+  return ok;
+}
+
+// ----- Long waits: a file of its own (the history format stays) -----
+struct VentLongRaw {
+  float p[VT_LONG_CHECKS];    // 10 s means at the checkpoints after closing (gauge bar)
+  float slope;                // least-squares slope of the last vtLongSlopeMs() at the end (bar/min)
+  float ambientEndC;          // ambient of the zero compensation at the end
+  float tempEndK;             // fermenter at the end
+} __attribute__((packed));
+
+struct VentLongSlot {
+  uint32_t epoch;             // of the test (0 = free)
+  uint8_t count;
+  VentLongRaw rel[VT_MAX_RELEASES];
+} __attribute__((packed));
+
+static constexpr const char *VT_LONG_FILE = "/venttestlong.bin";
+static constexpr uint32_t VT_LONG_MAGIC = 0x314C5456UL; // "VTL1"
+static constexpr uint8_t VT_LONG_SLOTS = 4;             // the last 4 tests with long waits (~6.6 KB)
+
+static void clearLong(VentLongRaw &l) {
+  for (uint8_t k = 0; k < VT_LONG_CHECKS; ++k) l.p[k] = NAN;
+  l.slope = l.ambientEndC = l.tempEndK = NAN;
+}
+
+static bool readLongHeader(File &f, uint32_t &magic, uint16_t &slotSize) {
+  return f && f.read((uint8_t *)&magic, sizeof(magic)) == sizeof(magic) &&
+         f.read((uint8_t *)&slotSize, sizeof(slotSize)) == sizeof(slotSize) && magic == VT_LONG_MAGIC &&
+         slotSize == sizeof(VentLongSlot) && f.size() >= 6 + (size_t)VT_LONG_SLOTS * sizeof(VentLongSlot);
+}
+
+// The long-wait readings of the test of this epoch; false when there are none.
+static bool readLongData(uint32_t epoch, VentLongSlot &out) {
+  File f = povotoDataFS().open(VT_LONG_FILE, "r");
+  uint32_t magic;
+  uint16_t slotSize;
+  bool ok = false;
+  if (readLongHeader(f, magic, slotSize)) {
+    for (uint8_t s = 0; s < VT_LONG_SLOTS && !ok; ++s)
+      ok = f.seek(6 + (size_t)s * sizeof(VentLongSlot)) && f.read((uint8_t *)&out, sizeof(out)) == sizeof(out) &&
+           out.epoch == epoch && epoch != 0;
+  }
+  if (f) f.close();
+  return ok;
+}
+
+// Writes the slot of this test over the oldest one (or a free one).
+static bool appendLongData(const VentLongSlot &slot) {
+  const bool exists = povotoDataFS().exists(VT_LONG_FILE);
+  File f = exists ? povotoDataFS().open(VT_LONG_FILE, "r+") : File();
+  uint32_t magic;
+  uint16_t slotSize;
+  uint8_t target = 0;
+  if (readLongHeader(f, magic, slotSize)) {
+    uint32_t oldest = UINT32_MAX;
+    for (uint8_t s = 0; s < VT_LONG_SLOTS; ++s) {
+      uint32_t epoch = 0;
+      if (!(f.seek(6 + (size_t)s * sizeof(VentLongSlot)) && f.read((uint8_t *)&epoch, sizeof(epoch)) == sizeof(epoch)))
+        epoch = 0;
+      if (epoch < oldest) { oldest = epoch; target = s; }
+    }
+  } else { // new (or another format): all the slots free
+    if (f) f.close();
+    f = povotoDataFS().open(VT_LONG_FILE, "w");
+    if (!f) return false;
+    magic = VT_LONG_MAGIC;
+    slotSize = sizeof(VentLongSlot);
+    VentLongSlot *empty = new (std::nothrow) VentLongSlot;
+    if (!empty) { f.close(); return false; }
+    memset(empty, 0, sizeof(*empty));
+    bool ok = f.write((const uint8_t *)&magic, sizeof(magic)) == sizeof(magic) &&
+              f.write((const uint8_t *)&slotSize, sizeof(slotSize)) == sizeof(slotSize);
+    for (uint8_t s = 0; s < VT_LONG_SLOTS && ok; ++s) ok = f.write((const uint8_t *)empty, sizeof(*empty)) == sizeof(*empty);
+    delete empty;
+    if (!ok) { f.close(); return false; }
+  }
+  const bool ok = f.seek(6 + (size_t)target * sizeof(VentLongSlot)) &&
+                  f.write((const uint8_t *)&slot, sizeof(slot)) == sizeof(slot);
   f.close();
   return ok;
 }
@@ -499,6 +592,8 @@ static unsigned long stageMillis = 0, openPlannedMs = 0;
 static int64_t openMicros = 0;
 static volatile float waitSlope = NAN;  // mbar/min over the last 40 s of the wait (the web task never touches `wait`)
 static volatile float stableLimit = VT_STABLE_SLOPE_MBAR_MIN; // limit of the current wait (mbar/min)
+static VentLongSlot *longSlot = nullptr; // long waits: readings of the running test (nullptr without the option)
+static bool settledTaken = false;       // long waits: the stop criterion of this wait was met (P2 taken)
 static float simulatedPressure = NAN;   // debug boards
 static char statusText[96] = "Idle";
 // Set by the web handler; the loop aborts (buffers are freed in the loop only).
@@ -517,18 +612,28 @@ static void releaseBuffers() {
   portENTER_CRITICAL(&testLock);
   VentTestRecord *oldTest = test;
   test = nullptr;
+  VentLongSlot *oldLong = longSlot;
+  longSlot = nullptr;
   portEXIT_CRITICAL(&testLock);
   delete oldTest;
+  delete oldLong;
   delete wait;
   wait = nullptr;
 }
 
-// Copy of the running test with its finished releases; false when none runs.
-static bool copyRunningTest(VentTestRecord &out) {
+// Copy of the running test with its finished releases (and its long-wait readings, when it has them); false
+// when none runs.
+static bool copyRunningTest(VentTestRecord &out, VentLongSlot &outLong, bool &hasLong) {
   bool ok = false;
+  hasLong = false;
   portENTER_CRITICAL(&testLock);
   if (stage != VT_IDLE && test) {
     memcpy(&out, test, sizeof(out));
+    if (longSlot) {
+      memcpy(&outLong, longSlot, sizeof(outLong));
+      outLong.count = out.count; // set in the slot only at the end of the test
+      hasLong = true;
+    }
     ok = true;
   }
   portEXIT_CRITICAL(&testLock);
@@ -606,9 +711,12 @@ String ventingTestProgressText() {
   }
   int n = snprintf(text, sizeof(text), "Running: stage %u of 2, level %u of %u, release %u/%u, %s for %lu s, pressure %.3f bar",
                    stageNumber, currentLevel + 1, levelCount, test->count + 1, plannedReleases,
-                   stage == VT_OPEN ? "valve open" : refillWait ? "settling after the refill" : "waiting for a stable pressure",
+                   stage == VT_OPEN ? "valve open" : refillWait ? "settling after the refill"
+                   : settledTaken ? "long wait" : "waiting for a stable pressure",
                    (millis() - stageMillis) / 1000UL, ControlData.pressure);
-  if (stage != VT_OPEN && n > 0 && n < (int)sizeof(text)) {
+  if (stage == VT_SETTLE && settledTaken && n > 0 && n < (int)sizeof(text)) {
+    snprintf(text + n, sizeof(text) - n, " (until %lu s)", vtLongCheckMs(VT_LONG_CHECKS - 1) / 1000UL);
+  } else if (stage != VT_OPEN && n > 0 && n < (int)sizeof(text)) {
     const float slope = waitSlope; // mbar/min over the last 40 s
     if (isfinite(slope))
       snprintf(text + n, sizeof(text) - n, ", slope %+.2f mbar/min (limit %.2f)", slope, (float)stableLimit);
@@ -626,6 +734,12 @@ static void finishTest(const char *outcome) {
     fitRecord(*test);
     fitPhi(*test);
     const bool saved = appendRecord(*test);
+    bool longSaved = true;
+    if (longSlot) {
+      longSlot->epoch = test->epoch;
+      longSlot->count = test->count;
+      longSaved = appendLongData(*longSlot);
+    }
     char details[400];
     char phiText[120];
     if (test->phiFitted)
@@ -633,13 +747,14 @@ static void finishTest(const char *outcome) {
                test->phi.b, test->phi.c, test->phi.seA, test->phi.seB, test->phi.seC, (unsigned)test->phi.count);
     else
       snprintf(phiText, sizeof(phiText), "phi not fitted");
-    snprintf(details, sizeof(details), "%s, %s, %u releases in %u stage(s), %s; chi2 %.2f (white %.2f%s), drift %+.2f%%, "
-             "vs reference %+.2f/%+.2f/%+.2f%%; %s, %u extra openings skipped; fit %lu ms%s",
-             ventingTestLabelName(test->label), test->co2 ? "CO2" : "air", test->count, (unsigned)test->stages, outcome,
+    snprintf(details, sizeof(details), "%s, %s, %u releases in %u stage(s)%s, %s; chi2 %.2f (white %.2f%s), drift %+.2f%%, "
+             "vs reference %+.2f/%+.2f/%+.2f%%; %s, %u extra openings skipped; fit %lu ms%s%s",
+             ventingTestLabelName(test->label), test->co2 ? "CO2" : "air", test->count, (unsigned)test->stages,
+             longSlot ? ", long waits" : "", outcome,
              test->chiSquare, test->chiSquareWhite, test->zeroCompensated ? "" : ", zero not compensated",
              test->driftPercent, 100.0f * test->vsReference[0], 100.0f * test->vsReference[1],
              100.0f * test->vsReference[2], phiText, (unsigned)test->skippedExtras, lastFitMillis,
-             saved ? "" : " (history NOT saved)");
+             saved ? "" : " (history NOT saved)", longSaved ? "" : " (long-wait readings NOT saved)");
     calibrationEventAppend("venting-test", details);
     snprintf(statusText, sizeof(statusText), "%s: %u releases%s%s%s", outcome, test->count,
              test->fitted ? ", fitted" : ", fit failed", test->phiFitted ? ", phi fitted" : ", phi not fitted",
@@ -705,7 +820,7 @@ static void beginStage(uint8_t which, float start) {
   stepNext = false;
 }
 
-bool startVentingTest(uint8_t label, bool co2, float volume, char *reason, size_t reasonSize) {
+bool startVentingTest(uint8_t label, bool co2, float volume, bool longWaits, char *reason, size_t reasonSize) {
   const char *blocked = nullptr;
   if (label >= VENTING_LABEL_COUNT) blocked = "Invalid label";
   else if (SetPointData.mode != MODE_OFF) blocked = "Mode must be OFF";
@@ -717,7 +832,8 @@ bool startVentingTest(uint8_t label, bool co2, float volume, char *reason, size_
   if (!blocked) {
     test = new (std::nothrow) VentTestRecord;
     wait = new (std::nothrow) PressureWait;
-    if (!test || !wait) {
+    longSlot = longWaits ? new (std::nothrow) VentLongSlot : nullptr;
+    if (!test || !wait || (longWaits && !longSlot)) {
       releaseBuffers();
       blocked = "Out of memory";
     }
@@ -727,6 +843,12 @@ bool startVentingTest(uint8_t label, bool co2, float volume, char *reason, size_
     return false;
   }
   memset(test, 0, sizeof(*test));
+  if (longSlot) {
+    memset(longSlot, 0, sizeof(*longSlot));
+    for (uint8_t i = 0; i < VT_MAX_RELEASES; ++i) clearLong(longSlot->rel[i]);
+    test->flags |= VT_FLAG_LONG_WAITS;
+  }
+  settledTaken = false;
   test->epoch = NTPEpoch();
   test->batch = BatchData.batchNumber;
   test->label = label;
@@ -914,13 +1036,21 @@ void processVentingTest() {
     stableLimit = (shortNow || shortNext) ? VT_STABLE_SLOPE_STRICT_MBAR_MIN : VT_STABLE_SLOPE_MBAR_MIN;
     wait->reset(closeMillis);
     waitSlope = NAN;
+    settledTaken = false;
     stageMillis = closeMillis;
     stage = VT_SETTLE;
     showProgress(true);
   } else if (stage == VT_SETTLE) {
     // P_close: the first acquisition VENT_CLOSE_READING_MS after closing, as in a fermentation vent.
     wait->sample(now, ControlData.pressure, acquisition, VENT_CLOSE_READING_MS, true);
-    if (waitDone()) {
+    // Long waits: the checkpoint means (also before the stop criterion), then the end of the wait.
+    VentLongRaw *lr = longSlot ? &longSlot->rel[test->count] : nullptr;
+    if (lr) {
+      const uint32_t last = wait->lastSampleElapsed();
+      for (uint8_t k = 0; k < VT_LONG_CHECKS; ++k)
+        if (!isfinite(lr->p[k]) && wait->count && last >= vtLongCheckMs(k)) lr->p[k] = wait->mean(VT_AVERAGE_MS);
+    }
+    if (!settledTaken && waitDone()) {
       x.pClose = wait->first;
       x.closeDelayMs = (uint16_t)std::min<uint32_t>(wait->firstDelay, 0xFFFFUL);
       x.p2 = wait->mean(VT_AVERAGE_MS);
@@ -941,6 +1071,19 @@ void processVentingTest() {
       x.ambientAgeS = ageMs == ULONG_MAX ? VT_AGE_NONE : (uint16_t)std::min<unsigned long>(ageMs / 1000UL, VT_AGE_NONE - 1);
       const float slope = waitSlope; // set by waitDone() in this same pass
       if (!(isfinite(slope) && fabsf(slope) < stableLimit)) x.kind |= VT_KIND_UNSETTLED;
+      settledTaken = true;
+    }
+    if (settledTaken && lr && wait->lastSampleElapsed() < vtLongCheckMs(VT_LONG_CHECKS - 1)) {
+      // still in the long wait
+    } else if (settledTaken) {
+      if (lr) { // the end of the long wait: the next P1 is read here
+        lr->slope = wait->slopePerMinute(vtLongSlopeMs());
+        lr->ambientEndC = pressureCompensationCelsius();
+        lr->tempEndK = 273.15f + ControlData.temperature;
+        currentP1Noise = wait->meanStandardError(VT_AVERAGE_MS);
+      }
+      const float nextP1 = lr ? wait->mean(VT_AVERAGE_MS) : x.p2;
+      settledTaken = false;
       portENTER_CRITICAL(&testLock);
       ++test->count;
       portEXIT_CRITICAL(&testLock);
@@ -954,7 +1097,7 @@ void processVentingTest() {
         stepNext = currentLevel + 1 < levelCount;
         stageDone = !stepNext;
       }
-      if (x.p2 < VT_END_PRESSURE) stageDone = true;
+      if (nextP1 < VT_END_PRESSURE) stageDone = true;
       if (test->count >= VT_MAX_RELEASES || (stageDone && stageNumber == 2)) {
         finishTest("Completed");
         return;
@@ -971,7 +1114,7 @@ void processVentingTest() {
         return;
       }
       // millis() again, not `now`: the extrapolation above takes ~0.1-0.2 s, and the opening time is counted from this instant.
-      openRelease(x.p2, millis());
+      openRelease(nextP1, millis());
       showProgress(true);
     }
   }
@@ -1043,7 +1186,14 @@ struct VentCsvExport {
   String pending;        // the row being sent: a row longer than the space the server offers goes in several calls
   size_t pendingPos = 0;
   VentTestRecord record;
+  bool hasLong;          // long-wait readings of this test (VT_FLAG_LONG_WAITS and its slot found)
+  VentLongSlot longData;
 };
+
+// Long-wait readings of the loaded test (history): from their file, when the test has them.
+static void loadLongForCsv(VentCsvExport &e) {
+  e.hasLong = (e.record.flags & VT_FLAG_LONG_WAITS) && readLongData(e.record.epoch, e.longData);
+}
 
 static bool appendCsvRow(VentCsvExport &e, String &line) {
   const VentTestRecord &r = e.record;
@@ -1130,6 +1280,15 @@ static bool appendCsvRow(VentCsvExport &e, String &line) {
   if (phiOk && r.phi.delayMs) line += String(r.phi.delayMs);
   line += ';';
   line += String(r.skippedExtras) + ';';
+  // Long waits (docs/venting-test.md, section 5): the means 3, 5 and 7 min after closing, the slope of the last
+  // 2 min and the temperatures at the end (the next P1 is the 7 min reading).
+  line += (r.flags & VT_FLAG_LONG_WAITS) ? "yes;" : "no;";
+  const bool longOk = e.hasLong && e.releaseIndex < e.longData.count;
+  const VentLongRaw *l = longOk ? &e.longData.rel[e.releaseIndex] : nullptr;
+  for (uint8_t k = 0; k < VT_LONG_CHECKS; ++k) csvNumber(line, l ? l->p[k] : NAN, 6);
+  csvNumber(line, l ? 1000.0f * l->slope : NAN, 3);
+  csvNumber(line, l ? l->ambientEndC : NAN, 2);
+  csvNumber(line, l ? l->tempEndK : NAN, 2);
   line.remove(line.length() - 1);
   line += '\n';
   return true;
@@ -1145,9 +1304,10 @@ void handleVentingTestCSV(AsyncWebServerRequest *request) {
     return;
   }
   e->live = false;
+  e->hasLong = false;
   String fileName;
   if (which == "current") {
-    if (!copyRunningTest(e->record)) {
+    if (!copyRunningTest(e->record, e->longData, e->hasLong)) {
       request->send(404, "text/plain", "No venting test is running");
       return;
     }
@@ -1201,13 +1361,15 @@ void handleVentingTestCSV(AsyncWebServerRequest *request) {
                            "zero_comp;zero_slope_mbar_C;zero_slope_se;zero_slope_se_source;"
                            "stage;close_delay_ms;n_release;phi_release;phi_in_fit;"
                            "phi_a;phi_b_per_bar;phi_c_per_s;phi_se_a;phi_se_b;phi_se_c;phi_rms;phi_count;"
-                           "phi_P_min_bar;phi_P_max_bar;phi_t_min_s;phi_t_max_s;phi_delay_ms;skipped_extras\n";
+                           "phi_P_min_bar;phi_P_max_bar;phi_t_min_s;phi_t_max_s;phi_delay_ms;skipped_extras;"
+                           "long_wait;P_3min_bar;P_5min_bar;P_7min_bar;slope_7min_mbar_min;Tamb_7min_C;temp_ferm_7min_K\n";
               e->headerSent = true;
             } else {
               bool row = false;
               while (e->testIndex >= e->lastTest) {
                 if (!e->loaded) {
                   if (!readRecord((uint8_t)e->testIndex, e->record)) e->record.count = 0;
+                  loadLongForCsv(*e);
                   e->loaded = true;
                   e->releaseIndex = 0;
                 }

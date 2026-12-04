@@ -56,6 +56,10 @@ def load(path):
                 "fw_pinf_pred_ms": number(row.get("pinf_pred_residual_ms")),
                 "stage": int(row.get("stage") or 1),
                 "close_delay_ms": number(row.get("close_delay_ms")),
+                # long waits (docs/venting-test.md, section 6): means 3, 5, 7 min after closing; NAN without them
+                "p_3min": number(row.get("P_3min_bar")), "p_5min": number(row.get("P_5min_bar")),
+                "p_7min": number(row.get("P_7min_bar")), "slope_7min": number(row.get("slope_7min_mbar_min")),
+                "tamb_7min": number(row.get("Tamb_7min_C")), "temp_7min_k": number(row.get("temp_ferm_7min_K")),
             })
     for t in tests.values():
         meta = t["meta"]
