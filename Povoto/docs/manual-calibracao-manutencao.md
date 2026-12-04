@@ -661,7 +661,8 @@ O nome ficou "Relief" por compatibilidade. Detalhes do ciclo e do modelo: docs/v
 | BeerVolume | Volume de cerveja depois da task |
 | DumpedVolume | Total retirado no lote |
 | Pressure+1min, +3min, +5min, +10min | Pressão 1, 3, 5 e 10 min depois do fim; vazia se não coletada |
-| CO2NotCounted | Dump e Gas: variação do CO2 total (mol) que não entrou na produção até o fim da task ([CO2 dissolvido](dissolved-co2.md), seção 4). Na Gas, não inclui a janela de nucleação (a linha sai antes de ela acabar); o valor completo sai no Serial `[CO2 TASK]`. Última coluna, depois das de adição |
+| CO2NotCounted | Dump e Gas: variação do CO2 total (mol) que não entrou na produção até o fim da task ([CO2 dissolvido](dissolved-co2.md), seção 4). Na Gas, não inclui a janela de nucleação (a linha sai antes de ela acabar); o valor completo sai no Serial `[CO2 TASK]`. Depois das colunas de adição |
+| DropStartToEndSeconds, DropEndToEndSeconds, PressureMin | Queda de pressão dentro da task (Dump, Gas; só registro, para estudar o expoente politrópico de uma queda lenta): segundos do início da queda (primeira leitura 3 mbar abaixo de PressureStart) até o fim da task, segundos do fim da queda (último mínimo novo, por mais de 0,5 mbar) até o fim da task, e a pressão mínima. Vazias sem queda e nas linhas que não são task. Últimas colunas |
 
 ### 10.2 CSV do ensaio de ventilação (`PovotoCalibration-Venting-FMT<n>-<hora>.csv`)
 

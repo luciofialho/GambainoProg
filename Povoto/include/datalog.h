@@ -141,6 +141,13 @@ struct TaskLogData {
   float rebaseSlopeSE;
   int rebaseVents;
   float rebaseSGAfter;     // SG right after (SGBefore: right before)
+  // Pressure fall inside the task window (Dump, Gas; logging only, for the polytropic exponent of a slow
+  // fall): seconds from its start (first reading TASK_DROP_START_BAR below PressureStart) and from its end
+  // (last new minimum, by more than TASK_DROP_MIN_STEP_BAR) to the end of the task, and the minimum. NAN
+  // without a fall and in the rows that are not tasks.
+  float dropStartToEndSeconds;
+  float dropEndToEndSeconds;
+  float pressureMin;
 };
 
 // [ADDITIONS] Empty addition columns of a task row (and the SG reading ones).
@@ -155,6 +162,7 @@ inline void clearTaskLogAdditionFields(TaskLogData &data) {
   data.volumeRefBefore = data.volumeRefAfter = data.rebaseHeadspace = data.rebaseHeadspaceSE = NAN;
   data.rebaseSlope = data.rebaseSlopeSE = data.rebaseSGAfter = NAN;
   data.rebaseVents = -1;
+  data.dropStartToEndSeconds = data.dropEndToEndSeconds = data.pressureMin = NAN;
 }
 
 void doDataLog();

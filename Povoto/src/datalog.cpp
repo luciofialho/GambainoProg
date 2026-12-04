@@ -674,6 +674,10 @@ void doTaskDataLog(const TaskLogData &data) {
     GLogAddData("RebaseSlopeSE");
     GLogAddData("RebaseVents");
     GLogAddData("RebaseSGAfter");
+    // Pressure fall inside the task (Dump, Gas): logging only
+    GLogAddData("DropStartToEndSeconds");
+    GLogAddData("DropEndToEndSeconds");
+    GLogAddData("PressureMin");
     headerWritten = sendLogHeader("Task", headerAttempts);
   }
 
@@ -741,5 +745,8 @@ void doTaskDataLog(const TaskLogData &data) {
   if (data.rebaseVents >= 0) GLogAddData(data.rebaseVents);
   else GLogAddData("");
   GLogAddData(data.rebaseSGAfter, 5);
+  GLogAddData(data.dropStartToEndSeconds, 1);
+  GLogAddData(data.dropEndToEndSeconds, 1);
+  GLogAddData(data.pressureMin, 6);
   GLogSend();
 }

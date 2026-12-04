@@ -43,6 +43,33 @@ static unsigned long taskLogStartMillis = 0;
 static unsigned long taskLogEndMillis = 0;
 static uint8_t taskLogNextSample = 0;
 static const char *taskEndOutcome = "finished"; // "timeout" while checkTaskExpiration ends it
+// Pressure fall inside the task window (logging only, datalog.h): it starts at the first reading
+// TASK_DROP_START_BAR below the start pressure and ends at the last new minimum by more than
+// TASK_DROP_MIN_STEP_BAR (the reading noise does not move it at the flat bottom).
+static constexpr float TASK_DROP_START_BAR = 0.003f;
+static constexpr float TASK_DROP_MIN_STEP_BAR = 0.0005f;
+static bool taskDropStarted = false;
+static unsigned long taskDropStartMillis = 0, taskDropEndMillis = 0;
+static float taskDropStepMin = NAN, taskDropMin = NAN;
+
+static void trackTaskDrop() {
+  if (!taskLogOpen) return;
+  const float p = ControlData.pressure;
+  if (!isfinite(p) || !isfinite(taskLog.pressureStart)) return;
+  const unsigned long now = millis();
+  if (!taskDropStarted) {
+    if (p >= taskLog.pressureStart - TASK_DROP_START_BAR) return;
+    taskDropStarted = true;
+    taskDropStartMillis = taskDropEndMillis = now;
+    taskDropStepMin = taskDropMin = p;
+    return;
+  }
+  taskDropMin = fminf(taskDropMin, p);
+  if (p < taskDropStepMin - TASK_DROP_MIN_STEP_BAR) {
+    taskDropStepMin = p;
+    taskDropEndMillis = now;
+  }
+}
 
 static void sendTaskLog() {
   if (!taskLogPending) return;
@@ -52,8 +79,14 @@ static void sendTaskLog() {
 
 static void closeTaskLog(const char *outcome, const DumpRecalcResult *dump) {
   if (!taskLogOpen) return; // finishing again during nucleation
+  trackTaskDrop(); // the reading of the end
   taskLogOpen = false;
   const unsigned long now = millis();
+  if (taskDropStarted) {
+    taskLog.dropStartToEndSeconds = (now - taskDropStartMillis) / 1000.0f;
+    taskLog.dropEndToEndSeconds = (now - taskDropEndMillis) / 1000.0f;
+    taskLog.pressureMin = taskDropMin;
+  }
   const DissolvedCO2LogData co2 = getDissolvedCO2LogData();
   taskLog.outcome = outcome;
   taskLog.endEpoch = NTPEpoch();
@@ -93,10 +126,13 @@ static void openTaskLog(byte type) {
   taskLog.co2NotCounted = NAN;
   for (uint8_t i = 0; i < TASK_LOG_PRESSURE_SAMPLES; ++i) taskLog.pressureAfter[i] = NAN;
   taskLogStartMillis = millis();
+  taskDropStarted = false;
+  taskDropStepMin = taskDropMin = NAN;
   taskLogOpen = true;
 }
 
 void collectTaskLogSamples() {
+  trackTaskDrop();
   if (!taskLogPending) return;
   const unsigned long elapsed = millis() - taskLogEndMillis;
   while (taskLogNextSample < TASK_LOG_PRESSURE_SAMPLES &&
