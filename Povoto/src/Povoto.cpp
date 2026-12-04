@@ -478,7 +478,7 @@ void setup() {
   });
 
   // Sub-routes must be registered BEFORE the parent /tasks route (ESPAsyncWebServer prefix matching)
-  server.on("/tasks/start", HTTP_GET, handleTaskStart);
+  server.on("/tasks/start", HTTP_POST, handleTaskStart); // POST only: a reload must not start a task
   server.on("/tasks/active", HTTP_GET, handleTaskActive);
   server.on("/tasks/finish", HTTP_GET, handleTaskFinish);
   server.on("/tasks/cancel", HTTP_GET, handleTaskCancel);

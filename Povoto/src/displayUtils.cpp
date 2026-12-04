@@ -1226,7 +1226,10 @@ void showActiveTaskScreen() {
 
 static void handleTaskTouch(uint16_t x, uint16_t y) {
   if (taskUIScreen == 0) {
-    // Seleção de tarefa
+    // Seleção de tarefa (aberta antes de um ensaio de calibração começar: fecha sem iniciar)
+    if (calibrationRoutineActive()) {
+      taskUIActive = false; mainScreen(); return;
+    }
     if (y >= 45 && y <= 103 && x >= 5 && x <= 475) {
       startDumpTask(); showActiveTaskScreen(); return;
     }
@@ -1498,10 +1501,14 @@ void processTouch() {
         }
 
         // Zona de toque: lado esquerdo da tela → abre UI de tarefas
+        // (não durante um ensaio de calibração, que aborta se uma tarefa começar:
+        // o toque é ignorado)
         if (touches == 1 && x < 80) {
           //Serial.println(">>> TOUCH: abrindo UI de tarefas <<<");
           if (UI_PERF_LOG) Serial.printf("[TOUCH PERF] taskUI trigger=%lums\n", (unsigned long)(millis() - touchProcessStart));
-          if (taskWindowType != 0) {
+          if (calibrationRoutineActive()) {
+            // nada
+          } else if (taskWindowType != 0) {
             showActiveTaskScreen();
           } else if (tasksAllowed()) {
             showTaskSelectionScreen();
