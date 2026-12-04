@@ -92,8 +92,9 @@ static unsigned long vtLongCheckMs(uint8_t i) {
   return debugging ? debug[i] : real[i];
 }
 static unsigned long vtLongSlopeMs() { return debugging ? 8000UL : 120000UL; }
-// Bit of VentTestRecord::flags.
+// Bits of VentTestRecord::flags.
 static constexpr uint8_t VT_FLAG_LONG_WAITS = 0x01;
+static constexpr uint8_t VT_FLAG_STAGE2_ONLY = 0x02; // started at the second stage (the first one ran in another test)
 
 static const char *const LABELS[VENTING_LABEL_COUNT] = {
   "as-is", "muffler-cleaned", "valve-cleaned", "new-valve", "after-cleaning-cycle"};
@@ -750,7 +751,8 @@ static void finishTest(const char *outcome) {
     snprintf(details, sizeof(details), "%s, %s, %u releases in %u stage(s)%s, %s; chi2 %.2f (white %.2f%s), drift %+.2f%%, "
              "vs reference %+.2f/%+.2f/%+.2f%%; %s, %u extra openings skipped; fit %lu ms%s%s",
              ventingTestLabelName(test->label), test->co2 ? "CO2" : "air", test->count, (unsigned)test->stages,
-             longSlot ? ", long waits" : "", outcome,
+             (test->flags & VT_FLAG_STAGE2_ONLY) ? (longSlot ? ", stage 2 only, long waits" : ", stage 2 only")
+                                                 : (longSlot ? ", long waits" : ""), outcome,
              test->chiSquare, test->chiSquareWhite, test->zeroCompensated ? "" : ", zero not compensated",
              test->driftPercent, 100.0f * test->vsReference[0], 100.0f * test->vsReference[1],
              100.0f * test->vsReference[2], phiText, (unsigned)test->skippedExtras, lastFitMillis,
@@ -820,7 +822,8 @@ static void beginStage(uint8_t which, float start) {
   stepNext = false;
 }
 
-bool startVentingTest(uint8_t label, bool co2, float volume, bool longWaits, char *reason, size_t reasonSize) {
+bool startVentingTest(uint8_t label, bool co2, float volume, bool longWaits, bool stage2Only, char *reason,
+                      size_t reasonSize) {
   const char *blocked = nullptr;
   if (label >= VENTING_LABEL_COUNT) blocked = "Invalid label";
   else if (SetPointData.mode != MODE_OFF) blocked = "Mode must be OFF";
@@ -828,6 +831,8 @@ bool startVentingTest(uint8_t label, bool co2, float volume, bool longWaits, cha
   else if (FMTData.pressureSensorDisabled) blocked = "Pressure sensor disabled";
   else if (!isfinite(ControlData.pressure) || ControlData.pressure < VT_MIN_START_PRESSURE)
     blocked = "Insufficient pressure (min 0.8 bar; start at ~1.9 bar)";
+  else if (stage2Only && ControlData.pressure < VT_STAGE2_MIN_START)
+    blocked = "Insufficient pressure for stage 2 (min 0.95 bar; start at ~1.9 bar)";
   else if (!(volume > 1.0f && volume <= 1000.0f)) blocked = "Invalid test volume";
   if (!blocked) {
     test = new (std::nothrow) VentTestRecord;
@@ -873,14 +878,25 @@ bool startVentingTest(uint8_t label, bool co2, float volume, bool longWaits, cha
     test->zeroSlopeError = VT_ZERO_SLOPE_ERROR_FRACTION * fabsf(FMTData.pressureDriftSlope);
     test->zeroSeSource = VT_ZERO_SE_FRACTION;
   }
-  // Stage 1 from the start pressure; stage 2 is planned from the same pressure (the refill target).
   stage1Start = ControlData.pressure;
-  levelBase = 0;
-  refillWait = false;
   continueRequested = false;
-  beginStage(1, stage1Start);
-  plannedReleases = (uint8_t)std::min<uint16_t>(VT_MAX_RELEASES,
-      (uint16_t)stageReleases(1, stage1Start) + stageReleases(2, stage1Start));
+  if (stage2Only) {
+    // Straight into the second stage, as after a refill: the 15 min settling, then its levels from the settled
+    // pressure; the levels are numbered as in a full test from this pressure.
+    test->flags |= VT_FLAG_STAGE2_ONLY;
+    float stage1Targets[VT_STAGE_MAX_LEVELS];
+    levelBase = stageLevels(1, stage1Start, stage1Targets);
+    refillWait = true;
+    beginStage(2, stage1Start);
+    plannedReleases = stageReleases(2, stage1Start);
+  } else {
+    // Stage 1 from the start pressure; stage 2 is planned from the same pressure (the refill target).
+    levelBase = 0;
+    refillWait = false;
+    beginStage(1, stage1Start);
+    plannedReleases = (uint8_t)std::min<uint16_t>(VT_MAX_RELEASES,
+        (uint16_t)stageReleases(1, stage1Start) + stageReleases(2, stage1Start));
+  }
   simulatedPressure = ControlData.pressure;
   wait->reset(millis());
   waitSlope = NAN;

@@ -1449,11 +1449,12 @@ static String ventingTestSectionHtml() {
   } else {
     const uint8_t preset = defaultVentingTestLabel();
     html += "<form action='/calibration/venting/start' method='POST' onsubmit=\"return confirm('Start the venting test (about "
-      "3 h 15 min, or about 8 h with long waits; two stages: you will pressurize again in the middle)?')\"><label>Label <select name='label'>";
+      "3 h 15 min, or about 8 h with long waits; two stages: you will pressurize again in the middle; stage 2 only: "
+      "about 1 h 45 min, or about 4 h with long waits)?')\"><label>Label <select name='label'>";
     for (uint8_t i = 0; i < VENTING_LABEL_COUNT; ++i)
       html += String("<option value='") + i + "'" + (i == preset ? " selected" : "") + ">" + ventingTestLabelName(i) + "</option>";
     html += "</select></label> <label><input type='checkbox' name='long' value='1'> Long waits (7 min, about 8 h)</label> "
-      "<button>Venting test</button></form><p>" + ventingTestProgressText() + "</p>";
+      "<label><input type='checkbox' name='stage2' value='1'> Stage 2 only</label> <button>Venting test</button></form><p>" + ventingTestProgressText() + "</p>";
   }
   const uint8_t count = ventingTestHistoryCount();
   VentingTestSummary s;
@@ -1804,8 +1805,9 @@ void handleSensorZeroStart(AsyncWebServerRequest *request) {
 void handleVentingTestStart(AsyncWebServerRequest *request) {
   const uint8_t label = request->hasParam("label", true) ? request->getParam("label", true)->value().toInt() : 0;
   const bool longWaits = request->hasParam("long", true) && request->getParam("long", true)->value() == "1";
+  const bool stage2Only = request->hasParam("stage2", true) && request->getParam("stage2", true)->value() == "1";
   char reason[100];
-  if (!startVentingTest(label, false, FMTData.FMTVolume, longWaits, reason, sizeof(reason))) {
+  if (!startVentingTest(label, false, FMTData.FMTVolume, longWaits, stage2Only, reason, sizeof(reason))) {
     sendCalibrationMessage(request, "Venting test not started", reason, CAL_TAB_VENT);
     return;
   }

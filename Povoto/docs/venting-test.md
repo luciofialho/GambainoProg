@@ -278,3 +278,12 @@ ajuste de φ depois desse ensaio.
   `temp_ferm_7min_K` (vazias nos ensaios sem a opção). Modo debug: 12, 16 e 20 s.
 - Análise: por liberação, φ com o P2 do critério e com o dos 7 min; se a pressão continua subindo em linha
   reta depois da exponencial (subida de fundo) ou encosta numa assíntota (resto); δ ajustado com cada P2.
+
+## 7. Só a etapa 2 (04/12/2026)
+
+Caixa **Stage 2 only** no formulário de início: para quando a etapa 1 rodou em outro ensaio (por exemplo, um
+ensaio abortado entre as etapas). Pressurize a ~2,0 bar (mínimo 0,95 bar) e inicie: o ensaio faz a espera de
+15 min como depois da recarga e segue com os patamares da etapa 2 a partir da pressão assentada; termina no fim
+dela. Os patamares são numerados como num ensaio completo a partir da mesma pressão. Combina com **Long waits**.
+O ensaio fica no histórico como os outros, com o ajuste só dessa etapa; a marca fica em `flags` (bit 0x02) e o
+evento diz "stage 2 only". Para juntar com a etapa 1, combine os CSVs na análise.
