@@ -1,7 +1,6 @@
 #include "PovotoFilesystem.h"
 
 #include <esp_partition.h>
-#include <nvs.h>
 
 namespace {
 fs::LittleFSFS persistentFS;
@@ -110,20 +109,6 @@ void removeDataRecord(const char *name) {
   snprintf(path, sizeof(path), "%s/%s", RECORD_DIRECTORY, name);
   fs::LittleFSFS &files = povotoDataFS();
   if (files.exists(path)) files.remove(path);
-}
-
-void eraseLegacyNvs(const char *nvsNamespace, const char *key) {
-  nvs_handle_t handle;
-  // Read-only first: opening for writing would create a namespace that is not there.
-  if (nvs_open(nvsNamespace, NVS_READONLY, &handle) != ESP_OK) return;
-  nvs_close(handle);
-  if (nvs_open(nvsNamespace, NVS_READWRITE, &handle) != ESP_OK) return;
-  const esp_err_t erased = key ? nvs_erase_key(handle, key) : nvs_erase_all(handle);
-  if (erased == ESP_OK) {
-    nvs_commit(handle);
-    Serial.printf("NVS: erased %s%s%s (now kept in a file)\n", nvsNamespace, key ? "/" : "", key ? key : "");
-  }
-  nvs_close(handle);
 }
 
 bool povotoHasSeparateDataFS() { return separateDataFS; }

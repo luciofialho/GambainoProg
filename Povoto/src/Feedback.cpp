@@ -20,7 +20,8 @@ unsigned long int NTPEpoch(); // IOTK_NTP (not #included: see AtmosphericPressur
 using namespace FeedbackMath;
 
 // 2 (2026-12-02): the measured exponent per pressure band with the predicted one (an older record is not read).
-static constexpr uint8_t FEEDBACK_STORE_VERSION = 2;
+// 3 (2026-12-05): the apparent headspace per pressure band (an older record is not read).
+static constexpr uint8_t FEEDBACK_STORE_VERSION = 3;
 // Pressure bands of the exponent diagnostic (gauge bar, upper limits; the last one is open).
 static const float BAND_LIMITS[] = {0.45f, 0.75f, 1.25f};
 static constexpr uint8_t BANDS = 4, BAND_RING = 16;
@@ -58,6 +59,10 @@ struct FeedbackStore_t {
   // Measured exponent and the one the venting test predicted for the same vent, per pressure band.
   float bandMeasured[BANDS][BAND_RING], bandPredicted[BANDS][BAND_RING];
   uint8_t bandCount[BANDS], bandNext[BANDS];
+  // Apparent headspace of the counted vents per pressure band (L): shifted by the dump, cleared by a Liquid task
+  // or an addition. Equal bands = the exponent in use holds at every pressure (docs/feedback.md, section 1).
+  float bandHeadspace[BANDS][BAND_RING];
+  uint8_t bandHsCount[BANDS], bandHsNext[BANDS];
 } __attribute__((packed));
 
 static FeedbackStore_t defaultStore() {
@@ -82,18 +87,19 @@ static bool eventSeen = false;
 static unsigned long lastEventMillis = 0, lastVentMillis = 0;
 static const char *leakWaiting = "boot";
 
-// Record file /store/feedback.bin (PovotoFilesystem.h); until 2026-11 a blob of the NVS
-// namespace pvt_feedback, which filled the NVS (not migrated: erased at boot).
+// Record file /store/feedback.bin (PovotoFilesystem.h).
 static const char FEEDBACK_RECORD[] = "feedback.bin";
 
 bool readFeedbackFromNIV() {
-  eraseLegacyNvs("pvt_feedback", NULL);
-  FeedbackStore_t loaded;
-  if (!readDataRecord(FEEDBACK_RECORD, &loaded, sizeof(loaded)) || loaded.version != FEEDBACK_STORE_VERSION) return false;
+  FeedbackStore_t loaded = defaultStore();
+  if (!readDataRecord(FEEDBACK_RECORD, &loaded, sizeof(loaded)) || loaded.version != FEEDBACK_STORE_VERSION)
+    return false;
   if (loaded.exponentCount > RING || loaded.exponentNext >= RING || loaded.ratioCount > RING || loaded.ratioNext >= RING)
     return false;
   for (uint8_t b = 0; b < BANDS; ++b)
-    if (loaded.bandCount[b] > BAND_RING || loaded.bandNext[b] >= BAND_RING) return false;
+    if (loaded.bandCount[b] > BAND_RING || loaded.bandNext[b] >= BAND_RING || loaded.bandHsCount[b] > BAND_RING ||
+        loaded.bandHsNext[b] >= BAND_RING)
+      return false;
   store = loaded;
   return true;
 }
@@ -110,6 +116,12 @@ static void push(float *ring, uint8_t &count, uint8_t &next, float value) {
   ring[next] = value;
   next = (next + 1) % RING;
   if (count < RING) ++count;
+}
+
+static uint8_t bandOf(float pOnGauge) {
+  uint8_t b = 0;
+  while (b < BANDS - 1 && pOnGauge >= BAND_LIMITS[b]) ++b;
+  return b;
 }
 
 static void resetLeakWindow() {
@@ -151,6 +163,28 @@ void feedbackVent(const FeedbackVent &vent) {
     store.lastRatio = vent.ratio;
   }
   if (isfinite(vent.apparentHeadspace)) store.lastApparent = vent.apparentHeadspace;
+  // Headspace per band: the vents that feed the 24-hour average, without air (its gamma is another).
+  if (vent.counted && air < AIR_FRACTION_LIMIT && isfinite(vent.pOnGauge) && isfinite(vent.apparentHeadspace) &&
+      vent.apparentHeadspace > 0.0f && vent.apparentHeadspace < FMTData.FMTVolume) {
+    const uint8_t b = bandOf(vent.pOnGauge);
+    store.bandHeadspace[b][store.bandHsNext[b]] = vent.apparentHeadspace;
+    store.bandHsNext[b] = (store.bandHsNext[b] + 1) % BAND_RING;
+    if (store.bandHsCount[b] < BAND_RING) ++store.bandHsCount[b];
+  }
+  dirty = true;
+}
+
+void feedbackHeadspaceShift(float deltaL) {
+  if (!isfinite(deltaL)) return;
+  for (uint8_t b = 0; b < BANDS; ++b)
+    for (uint8_t i = 0; i < store.bandHsCount[b]; ++i) store.bandHeadspace[b][i] += deltaL;
+  dirty = true;
+}
+
+void feedbackHeadspaceClear() {
+  memset(store.bandHeadspace, 0, sizeof(store.bandHeadspace));
+  memset(store.bandHsCount, 0, sizeof(store.bandHsCount));
+  memset(store.bandHsNext, 0, sizeof(store.bandHsNext));
   dirty = true;
 }
 
@@ -162,8 +196,7 @@ void feedbackExponent(float exponent, float rmseBar, uint32_t sourceRelief, floa
   push(store.exponents, store.exponentCount, store.exponentNext, exponent);
   store.lastExponent = exponent;
   if (isfinite(predicted) && isfinite(pOnGauge)) {
-    uint8_t b = 0;
-    while (b < BANDS - 1 && pOnGauge >= BAND_LIMITS[b]) ++b;
+    const uint8_t b = bandOf(pOnGauge);
     const uint8_t slot = store.bandNext[b];
     store.bandMeasured[b][slot] = exponent;
     store.bandPredicted[b][slot] = predicted;
@@ -319,7 +352,7 @@ static String useButton(const char *action, const char *label) {
 
 String feedbackTabHtml() {
   String html = "<h2>Polytropic exponent</h2><p>In use: " +
-      String(VentModel::validExponentFit(FMTData.ventPhi) ? "phi(P, t) of the venting test" : "the reserve ") +
+      String(VentModel::validExponentFit(FMTData.ventPhi) ? "phi of the venting test" : "the reserve ") +
       (VentModel::validExponentFit(FMTData.ventPhi) ? String() : num(FMTData.FMTEffectiveVentingExponent, 3)) +
       " (Calibration, Vent tab). Measured after the vents (parabola after 3 min, diagnostic only): median " +
       num(exponentMedian(), 3) + " of " + String(store.exponentCount) + " vents, last " + num(store.lastExponent, 3) +
@@ -367,6 +400,27 @@ String feedbackTabHtml() {
           String(store.ratioCount) + " vents, last " + num(store.lastRatio, 3) + ".<br>Apparent headspace: last " +
           num(store.lastApparent, 2) + " L, 24 h " + num(daily.daily, 2) + " L (" + daily.state + ", " +
           String(daily.hours) + " h), EMA " + num(daily.ema, 2) + " L.</p>";
+  html += "<table style='font-size:0.9em'><tr><th>P bar</th><th>Vents</th><th>Headspace median L (IQR)</th>"
+          "<th>Step from the band below L</th></tr>";
+  float below = NAN;
+  for (uint8_t b = 0; b < BANDS; ++b) {
+    const uint8_t n = store.bandHsCount[b];
+    html += String("<tr><td>") + BAND_NAMES[b] + "</td><td>" + String(n) + "</td><td>";
+    if (n) {
+      float sorted[BAND_RING];
+      memcpy(sorted, store.bandHeadspace[b], n * sizeof(float));
+      std::sort(sorted, sorted + n);
+      const float med = median(store.bandHeadspace[b], n);
+      html += num(med, 2) + " (" + num(sorted[(n - 1) / 4], 2) + "-" + num(sorted[(3 * (n - 1) + 3) / 4], 2) +
+              ")</td><td>" + (isfinite(below) ? (med >= below ? "+" : "") + num(med - below, 2) : String("-"));
+      below = med;
+    } else {
+      html += "-</td><td>-";
+    }
+    html += "</td></tr>";
+  }
+  html += "</table><p><small>Last " + String(BAND_RING) + " vents per band, shifted by the dumps. A step between bands "
+          "is the error of the exponent in use.</small></p>";
 
   static const char *const states[] = {"no data", "ok", "<b>possible leak</b>"};
   html += "<hr><h2>Leak</h2><p>" + String(states[store.leakState <= LEAK_POSSIBLE ? store.leakState : 0]) + ". ";

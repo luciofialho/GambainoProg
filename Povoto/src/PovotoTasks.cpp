@@ -251,23 +251,24 @@ void endGasTask() {
   endTask(FMTData.nucleationWindow);
 }
 
-// [DAILY-HS] These change the volume by an unknown amount: the stored hours
-// no longer apply, and the average restarts after 18 new hours.
+// [DAILY-HS] A Liquid task changes the volume by an unknown amount: the stored
+// hours no longer apply, and the average restarts after 18 new hours.
 void endLiquidTask() {
   clearDailyHeadspace("liquid");
   closeTaskLog(taskEndOutcome, nullptr);
   endTask(FMTData.nucleationWindow);
 }
 
+// [DAILY-HS] Hopping keeps the 24-hour average: the hops take ~0.07 L per 100 g,
+// and clearing it made the headspace follow the vents right after the hops, inflated
+// by the CO2 the beer gives back (Aimbere, 04/12/2026: +0.8 L instead of +0.2 L).
 void endDryHoppingTask() {
-  clearDailyHeadspace("dryhop");
   closeTaskLog(taskEndOutcome, nullptr);
   nucleationTaskEnded(4);
   endTask(FMTData.nucleationWindow);
 }
 
 void endDynamicHoppingTask() {
-  clearDailyHeadspace("dynhop");
   closeTaskLog(taskEndOutcome, nullptr);
   nucleationTaskEnded(5);
   endTask(FMTData.nucleationWindow);

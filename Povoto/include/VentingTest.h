@@ -10,7 +10,8 @@
 // from ~2.0 bar (the operator pressurizes again between them); the real opening
 // time of each release is measured. The fits give the flow curve of the valve and
 // its outlet (k, beta), its dispersion and the drift, and the post-relief exponent
-// phi(P, t). The last 50 tests are kept in the data filesystem with their raw releases.
+// phi = a + b P_close from the phi openings (8 s, each after 7 min of settling, at the
+// start of the levels). The last 50 tests are kept in the data filesystem with their raw releases.
 
 constexpr uint8_t VENTING_LABEL_COUNT = 5;
 const char *ventingTestLabelName(uint8_t label); // as-is, muffler-cleaned, ...
@@ -35,17 +36,17 @@ struct VentingTestSummary {
   float driftSePercent;  // its standard error (reading noise of the short releases)
   float vsReference[3];  // flow / reference flow - 1 at 1.8, 1.2, 0.8 bar (NAN = no reference)
   float vsSaved[3];      // the same against the saved curve
-  bool phiFitted;        // post-relief exponent phi(P, t) fitted (docs/venting-test.md, section 2)
+  bool phiFitted;        // post-relief exponent fitted (docs/venting-test.md, sections 2 and 8)
   VentModel::ExponentFit phi;
+  bool phiOpenings;      // the test made phi openings (since 05/12/2026: phi = a + b P_close)
   uint8_t skippedExtras; // extra openings left out to keep above the next level
+  uint8_t skippedPhi;    // phi openings left out to keep above the next level
   uint8_t stages;        // stages run (1 or 2)
 };
 
-// longWaits: every wait goes on to 7 min after closing, with readings at 3, 5 and 7 min (research option,
-// docs/venting-test.md, section 6); the fits use the usual stop criterion. stage2Only: starts at the second stage
-// (15 min settling, then its levels), for when the first one ran in another test.
-bool startVentingTest(uint8_t label, bool co2, float volume, bool longWaits, bool stage2Only, char *reason,
-                      size_t reasonSize);
+// stage2Only: starts at the second stage (15 min settling, then its levels, with phi openings at its start too),
+// for when the first one ran in another test.
+bool startVentingTest(uint8_t label, bool co2, float volume, bool stage2Only, char *reason, size_t reasonSize);
 void abortVentingTest();
 // Between the stages: true while the test waits for the operator to pressurize again.
 bool ventingTestAwaitingRefill();

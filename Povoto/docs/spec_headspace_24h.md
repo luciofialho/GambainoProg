@@ -57,11 +57,16 @@ float heldValue;   // último valor diário válido (NAN = nenhum)
 - persistir a média logo depois do rebase.
 Não mexer agora no cálculo do ΔH (ver seção 9).
 
-**Liquid (3), Dry Hopping (4), Dynamic Hopping (5):** mudam o volume sem ΔH estimado. Em `endLiquidTask/endDryHoppingTask/endDynamicHoppingTask` (PovotoTasks.cpp):
-- `clearDailyHeadspace("liquid"/"dryhop"/"dynhop")`: zerar as 24 posições e `heldValue = NAN`;
+**Liquid (3):** muda o volume sem ΔH estimado. Em `endLiquidTask` (PovotoTasks.cpp):
+- `clearDailyHeadspace("liquid")`: zerar as 24 posições e `heldValue = NAN`;
 - `headspaceFilterAlpha = 0,5`, para o EMA reconvergir rápido (ele já decai sozinho para 0,05);
 - persistir.
 O sistema volta ao estado "ema" e retoma a média depois de 18 h preenchidas.
+
+**Dry Hopping (4), Dynamic Hopping (5):** nada (desde 05/12/2026; antes, como o Liquid). O lúpulo ocupa
+~0,07 L por 100 g, abaixo da dispersão entre vents. A limpeza fazia o headspace seguir os vents logo depois do
+lúpulo, inflados pelo CO2 que a cerveja devolve: no Aimbere (04/12/2026, 100 g), +0,8 L acima do esperado com
+a limpeza, +0,2 L com a média mantida (simulação).
 
 **Gas (2):** nada.
 

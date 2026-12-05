@@ -15,9 +15,8 @@
 #include "PovotoMail.h"
 
 // Preferences writes a float or a double as a blob: 3 NVS entries for 4 or 8 bytes. This
-// one writes their bits as an integer (1 entry) under the same key and reads either form,
-// so the stored values convert at the schema 4 rewrite (docs/NVS-storage.md). The values
-// are identical bit for bit.
+// one writes their bits as an integer (1 entry) under the same key (docs/NVS-storage.md).
+// A key of another type reads as missing.
 class PovotoStore : public Preferences {
 public:
   size_t putFloat(const char *key, float value) {
@@ -31,14 +30,14 @@ public:
     return putULong64(key, bits) == sizeof(bits) ? sizeof(double) : 0;
   }
   float getFloat(const char *key, float defaultValue = NAN) {
-    if (getType(key) != PT_U32) return Preferences::getFloat(key, defaultValue); // blob or missing
+    if (getType(key) != PT_U32) return defaultValue;
     const uint32_t bits = getUInt(key, 0);
     float value;
     memcpy(&value, &bits, sizeof(value));
     return value;
   }
   double getDouble(const char *key, double defaultValue = NAN) {
-    if (getType(key) != PT_U64) return Preferences::getDouble(key, defaultValue); // blob or missing
+    if (getType(key) != PT_U64) return defaultValue;
     const uint64_t bits = getULong64(key, 0);
     double value;
     memcpy(&value, &bits, sizeof(value));
@@ -119,8 +118,7 @@ FMTData_t FMTData = {
   .adaptiveTemperature = false,
   .heater = {true, 0.5f, 2.0f},
   .coolingCycle = {{30.0f, 15.0f}, {20.0f, 10.0f}, {5.0f, 8.0f}},
-  .dallasAddress = {},
-  .fermenterThermometerOffset = 0.0f
+  .dallasAddress = {}
 };
 
 UserConfigurationData_t UserConfigurationData = {120, 6350, 10, 10};
@@ -267,11 +265,8 @@ bool readFMTDataFromEEPROM() {
   if (!isValidVentTargetDrop(FMTData.ventTargetDropPercent)) FMTData.ventTargetDropPercent = defaultFMTData.ventTargetDropPercent;
   FMTData.flowLevelFactor = store.getFloat("flowLevel", defaultFMTData.flowLevelFactor);
   if (!isValidFlowLevelFactor(FMTData.flowLevelFactor)) FMTData.flowLevelFactor = defaultFMTData.flowLevelFactor;
-  // A blob of another size or an invalid curve keeps the default (18/09) curve
-  // and no reference.
-  // Valve + outlet curve (k, beta, no t0): new keys; the cubic curve of the first versions stays in
-  // "ventCurve" / "ventRefCurve" for the fallback firmware, and the (k, beta, t0) one of the test versions in
-  // "ventFlow" / "ventFlowRef" (32 bytes of the old layout are not read).
+  // Valve + outlet curve (k, beta): a blob of another size or an invalid curve keeps the default
+  // (18/09) curve and no reference.
   if (store.getBytesLength("ventFlow2") == sizeof(FMTData.ventCurve))
     store.getBytes("ventFlow2", &FMTData.ventCurve, sizeof(FMTData.ventCurve));
   if (!VentModel::validCurve(FMTData.ventCurve)) FMTData.ventCurve = defaultFMTData.ventCurve;
@@ -307,9 +302,6 @@ bool readFMTDataFromEEPROM() {
     store.getBytes("dallasEnv", FMTData.dallasAddress[DALLAS_ROLE_ENVIRONMENT], 8);
   if (store.getBytesLength("dallasHeadspace") == 8)
     store.getBytes("dallasHeadspace", FMTData.dallasAddress[DALLAS_ROLE_HEADSPACE], 8);
-  FMTData.fermenterThermometerOffset = store.getFloat("fermOffset", defaultFMTData.fermenterThermometerOffset);
-  if (!isValidThermometerOffset(FMTData.fermenterThermometerOffset))
-    FMTData.fermenterThermometerOffset = defaultFMTData.fermenterThermometerOffset;
   store.end();
   return true;
 }
@@ -341,8 +333,6 @@ bool writeFMTDataToNIV() {
   saved = (store.putBytes("dallasFerm", FMTData.dallasAddress[DALLAS_ROLE_FERMENTER], 8) == 8) && saved;
   saved = (store.putBytes("dallasEnv", FMTData.dallasAddress[DALLAS_ROLE_ENVIRONMENT], 8) == 8) && saved;
   saved = (store.putBytes("dallasHeadspace", FMTData.dallasAddress[DALLAS_ROLE_HEADSPACE], 8) == 8) && saved;
-  saved = (store.putFloat("fermOffset", FMTData.fermenterThermometerOffset) ==
-           sizeof(FMTData.fermenterThermometerOffset)) && saved;
   saved = (store.putFloat("p0Current", FMTData.pressure0Current) == sizeof(FMTData.pressure0Current)) && saved;
   saved = (store.putFloat("p1Bar", FMTData.pressure1Bar) == sizeof(FMTData.pressure1Bar)) && saved;
   saved = (store.putFloat("p1Current", FMTData.pressure1Current) == sizeof(FMTData.pressure1Current)) && saved;
@@ -485,8 +475,7 @@ bool writeSetPointDataToNIV() {
 static const CountersData_t defaultCountersData = CountersData;
 
 // [DAILY-HS] The 24-hour headspace block lives in the record file /store/dailyhs.bin
-// (PovotoFilesystem.h); until 2026-11 it was the blob pvt_counters/dailyHs, which helped fill
-// the NVS (not migrated: erased at boot). Written only when it differs from what the file has.
+// (PovotoFilesystem.h). Written only when it differs from what the file has.
 static const char DAILY_HS_RECORD[] = "dailyhs.bin";
 static bool writeDailyHeadspaceRecord(const DailyHeadspace_t &dailyHs) {
   static DailyHeadspace_t written;
@@ -541,7 +530,6 @@ bool readCountersDataFromEEPROM() {
     CountersData.pressStableSince = defaultCountersData.pressStableSince;
   }
   // [DAILY-HS] A record of another size, or with non-finite values, restarts empty.
-  eraseLegacyNvs("pvt_counters", "dailyHs");
   bool dailyHsValid = readDataRecord(DAILY_HS_RECORD, &CountersData.dailyHs, sizeof(CountersData.dailyHs));
   for (int i = 0; dailyHsValid && i < DAILY_HS_BINS; i++)
     dailyHsValid = isfinite(CountersData.dailyHs.bins[i].sum);
@@ -654,16 +642,13 @@ bool writeCountersDataToNIV() {
 }
 
 // [ADDITIONS] and SG readings: record files /store/additions.bin and /store/sgreadings.bin
-// (PovotoFilesystem.h) holding the whole record; until 2026-11 they were the blobs
-// pvt_counters/additions and pvt_counters/sgReadings, which could take 71 NVS entries in a
-// full batch (not migrated: erased at boot). Both are cleared at a new batch.
+// (PovotoFilesystem.h) holding the whole record. Both are cleared at a new batch.
 static const char ADDITIONS_RECORD[] = "additions.bin";
 static const char SG_READINGS_RECORD[] = "sgreadings.bin";
 
 // A record of another size or with an impossible count starts empty.
 bool readAdditionsRecordFromNIV() {
   AdditionsRecord = {};
-  eraseLegacyNvs("pvt_counters", "additions");
   if (!readDataRecord(ADDITIONS_RECORD, &AdditionsRecord, sizeof(AdditionsRecord)) ||
       AdditionsRecord.count > ADDITIONS_MAX) {
     AdditionsRecord = {};
@@ -682,7 +667,6 @@ bool writeAdditionsRecordToNIV() {
 
 bool readSGReadingsRecordFromNIV() {
   SGReadingsRecord = {};
-  eraseLegacyNvs("pvt_counters", "sgReadings");
   if (!readDataRecord(SG_READINGS_RECORD, &SGReadingsRecord, sizeof(SGReadingsRecord)) ||
       SGReadingsRecord.count > SG_READINGS_MAX)
     SGReadingsRecord = {};
@@ -778,13 +762,9 @@ bool resetPovotoDataToFactoryDefaults() {
   saved = clearPovotoNamespace("pvt_user") && saved;
   saved = clearPovotoNamespace("pvt_batch") && saved;
   saved = clearPovotoNamespace("pvt_setpoint") && saved;
-  saved = clearPovotoNamespace("pvt_calib") && saved; // Retired namespace.
   saved = clearPovotoNamespace("pvt_counters") && saved;
-  eraseLegacyNvs("pvt_autosp", NULL);   // the rules live in a record file, rewritten below
-  eraseLegacyNvs("pvt_wifi", NULL);     // legacy; not opened for writing, which would create it again
   saved = clearPovotoNamespace("iotk_wifi") && saved;  // IOTK_WifiConfig
   povotoMailFactoryReset();             // mail recipients: a field of the same /wifi page
-  eraseLegacyNvs("pvt_feedback", NULL); // the feedback store too
   saved = invalidateTemperatureLearning() && saved;
   feedbackFactoryReset();
   saved = writeFeedbackToNIV() && saved;
@@ -806,63 +786,19 @@ bool resetPovotoDataToFactoryDefaults() {
   return saved;
 }
 
-// Keys of the te-final tag (expansion tank) that this firmware no longer uses.
-// They are kept in pvt_settings so that a fallback to the tag finds its
-// calibration (docs/sem-te-plano.md, section 1): a schema rewrite clears the
-// namespace, so they are copied back after it.
-static const char *const LEGACY_FLOAT_KEYS[] = {
-  "expTimeA", "expTimeB", "targetResidual", "kCO2", "kAir", "flowCO2Air",
-  "ventResidualA", "ventResidualB", "ventResidualC", "reliefVolume"};
-static constexpr size_t LEGACY_FLOAT_COUNT = sizeof(LEGACY_FLOAT_KEYS) / sizeof(LEGACY_FLOAT_KEYS[0]);
-struct LegacySettings {
-  bool hasFloat[LEGACY_FLOAT_COUNT];
-  float value[LEGACY_FLOAT_COUNT];
-  bool hasExpTank;
-  uint8_t expTank[8];
-};
-
-static void readLegacySettings(LegacySettings &legacy) {
-  legacy = {};
-  PovotoStore store;
-  if (!store.begin("pvt_settings", true)) return;
-  for (size_t i = 0; i < LEGACY_FLOAT_COUNT; ++i) {
-    legacy.hasFloat[i] = store.isKey(LEGACY_FLOAT_KEYS[i]);
-    if (legacy.hasFloat[i]) legacy.value[i] = store.getFloat(LEGACY_FLOAT_KEYS[i], 0.0f);
-  }
-  legacy.hasExpTank = store.getBytesLength("dallasExpTank") == 8 &&
-      store.getBytes("dallasExpTank", legacy.expTank, 8) == 8;
-  store.end();
-}
-
-static bool writeLegacySettings(const LegacySettings &legacy) {
-  PovotoStore store;
-  if (!store.begin("pvt_settings", false)) return false;
-  bool saved = true;
-  for (size_t i = 0; i < LEGACY_FLOAT_COUNT; ++i)
-    if (legacy.hasFloat[i])
-      saved = (store.putFloat(LEGACY_FLOAT_KEYS[i], legacy.value[i]) == sizeof(float)) && saved;
-  if (legacy.hasExpTank) saved = (store.putBytes("dallasExpTank", legacy.expTank, 8) == 8) && saved;
-  store.end();
-  return saved;
-}
-
 // All data must already be loaded in RAM. Peers, Wi-Fi and other namespaces
 // are outside this operation. Interrupted rewrites may lose unsaved values.
+// Clearing the namespaces also drops the keys no current code reads.
 static void rewriteNVSIfSchemaChanged() {
   if (FMTData.nvsSchemaVersion == PVT_NVS_SCHEMA_VERSION) return;
   Serial.printf("NVS: rewriting schema %lu -> %lu\n",
     (unsigned long)FMTData.nvsSchemaVersion, (unsigned long)PVT_NVS_SCHEMA_VERSION);
   FMTData.nvsSchemaVersion = 0; // Keep retrying until the entire rewrite succeeds.
-  LegacySettings legacy;
-  readLegacySettings(legacy);
   bool saved = clearPovotoNamespace("pvt_settings");
-  saved = writeLegacySettings(legacy) && saved;
   saved = clearPovotoNamespace("pvt_user") && saved;
   saved = clearPovotoNamespace("pvt_batch") && saved;
   saved = clearPovotoNamespace("pvt_setpoint") && saved;
-  saved = clearPovotoNamespace("pvt_calib") && saved; // Retired namespace.
   saved = clearPovotoNamespace("pvt_counters") && saved;
-  eraseLegacyNvs("pvt_autosp", NULL); // the rules live in a record file, rewritten below
   saved = invalidateTemperatureLearning() && saved;
 
   saved = writeFMTDataToNIV() && saved;
@@ -886,10 +822,6 @@ static void rewriteNVSIfSchemaChanged() {
 }
 
 void povotoDataInit() {
-  // The namespace of the storage before the pvt_* ones, read by no current code: erased to
-  // give its entries back to the NVS (docs/NVS-storage.md).
-  eraseLegacyNvs("povoto", NULL);
-
   if (!readFMTDataFromEEPROM())
     Serial.println("FMT data load failed, using defaults");
 

@@ -24,7 +24,7 @@ em uso vem do ensaio de ventilação, φ(P, t), docs/vent.md seção 1). Nada é
 |---|---|---|
 | Polytropic exponent | em uso (φ(P, t) do ensaio ou a reserva); mediana e quantidade dos expoentes válidos (até 32), último; ar residual estimado; por faixa de pressão no vent (< 0,45, 0,45–0,75, 0,75–1,25, ≥ 1,25 bar, os últimos 16 de cada): mediana e intervalo interquartil do medido ao lado da mediana do n que o ensaio previu para os mesmos vents (só os vents com φ em uso) | — |
 | Nucleation window | configurada; última estimativa (`nucleation-estimate`) com a qualidade; mediana das últimas 5 estimativas `ok` (arquivo de eventos, entre lotes) | "Use" da mediana com ≥ 3 estimativas `ok` e mediana diferente da configurada |
-| Vent | razão lado do fermentador / vazão (mediana dos últimos 32 vents em que a verificação valeu, último); Vh aparente (último, média de 24 h com estado e horas, EMA) | — |
+| Vent | razão lado do fermentador / vazão (mediana dos últimos 32 vents em que a verificação valeu, último); Vh aparente (último, média de 24 h com estado e horas, EMA); Vh aparente por faixa de pressão (as mesmas faixas do expoente, os últimos 16 de cada): mediana, intervalo interquartil e o degrau para a faixa de baixo | — |
 | Leak | estado (`no data`, `ok`, `possible leak`), última janela (inclinação ± erro, mbar/min), janelas no lote, quantas seguidas; janela em curso ou o motivo da espera | — |
 
 A seção Nucleation window da aba Physical continua lá; a Feedback só repete o valor configurado.
@@ -35,6 +35,15 @@ com o valor antigo e o novo.
 A comparação por faixa é o teste do expoente do ensaio na fermentação: o parabólico vê também a troca de
 CO2 com a cerveja (no lote de 29/11, mediana 1,266 a 1,0 bar contra 1,250 previsto). Uma diferença
 sistemática que cresça com a pressão indicaria que φ(P) do ensaio não vale para o CO2.
+
+O teste direto é o **Vh aparente por faixa** (05/12/2026): o volume do headspace não muda com a pressão, então
+um degrau entre as faixas é o erro do expoente em uso, já em litros (φ medido com ar e usado com o γ do CO2;
+o CO2 tende a reter mais o resfriamento, φ maior). Não depende da recuperação depois da leitura, que mistura o
+reaquecimento com o CO2 que a cerveja devolve. Entram os vents contados em Fermenting (fora de janela de task,
+com efeito) com ar abaixo de 5%. O Dump desloca os valores guardados pelo seu ΔH (como a média de 24 h); o
+Liquid e as adições os apagam (volume mudado por um valor desconhecido); o Dry/Dynamic Hopping não. No Aimbere
+(lote de 29/11, n fixo 1,29) o degrau de 1,0 para 1,9 bar foi +1,1 L; com o φ(P_close) dos FMTs, −0,2 L
+(replay).
 
 ## 2. Expoente: só sem ar no headspace
 
@@ -95,7 +104,7 @@ sustentada só pode ser perda de gás.
 ## 4. Persistência
 
 Arquivo `/store/feedback.bin` (até 11/2026 a NVS `pvt_feedback`): produto do ar, os últimos 32 expoentes e
-razões, os últimos valores, o estado do vazamento e os pares medido / previsto por faixa (versão 2 desde
-02/12/2026: o registro da versão 1 não é lido e a aba recomeça vazia). Gravado uma vez por hora quando mudou, no início de um OTA (`ElegantOTA.onStart`) e no novo
+razões, os últimos valores, o estado do vazamento, os pares medido / previsto por faixa e o Vh aparente por
+faixa (versão 3 desde 05/12/2026; um registro de versão anterior não é lido e a aba recomeça vazia). Gravado uma vez por hora quando mudou, no início de um OTA (`ElegantOTA.onStart`) e no novo
 lote (quando é zerado). Um flash por USB ou queda de energia perde no máximo uma hora. A janela de vazamento
 em curso fica só na RAM: um boot começa outra, depois do equilíbrio. O factory reset limpa o namespace.

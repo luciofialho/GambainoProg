@@ -32,11 +32,13 @@ atmosfera: porta P no fermentador, porta A na garrafa testemunha.
 - **Pressão assentada** (`adjustedPressureForPostRelief`): `P_s = P_on·(P_lida/P_on)^(1/n)`, com o
   **expoente pós-alívio medido no ensaio** de ventilação, como fração do adiabático:
   ```
-  φ = a + b·P + c·t        (P = média de P_on e P_s, bar manométrico; t = abertura real, s)
+  φ = a + b·P              (c = 0, ensaios desde 05/12/2026: P = P_lida, logo depois do fechamento)
+  φ = a + b·P + c·t        (c ≠ 0, ensaios antes: P = média de P_on e P_s, bar manométrico; t = abertura real, s)
   n = 1 + (γ_gás − 1)·φ     (γ do CO2, 1,29, ou da mistura ar/CO2 enquanto houver ar)
   ```
-  P e t ficam presos à faixa do ensaio (sem extrapolar; origem `curve-edge`) e φ a 0,2–1,3. Como P depende
-  de P_s, duas passadas a partir da reserva (`VentModel::postReliefExponent`). n − 1 = (γ − 1)·φ é a
+  P e t ficam presos à faixa do ensaio (sem extrapolar; origem `curve-edge`) e φ a 0,2–1,3. Com c = 0, uma
+  passada (docs/venting-test.md, seção 8); com c ≠ 0, como P depende de P_s, duas passadas a partir da reserva
+  (`VentModel::postReliefExponent`). n − 1 = (γ − 1)·φ é a
   primeira ordem do balanço de energia do gás que fica no headspace (a queda de temperatura é (γ − 1) vezes a
   fração de mols que saiu, filtrada pela troca de calor). O mesmo n entra no resfriamento da contagem
   (seção 4) e no tempo planejado (com o t de uma primeira passada). **Sem coeficientes** (curva antiga,
@@ -223,8 +225,8 @@ mols  = C_ar(P̄)·razão(P̄)/√Z(P̄)·nível · P̄/√T_gás · fator · t_
   próprio modelo de vazão; a razão só enxerga mudanças bruscas (válvula que não
   abre, obstrução súbita, líquido adicionado). A sujeira gradual não aparece
   nela: aparece no `HeadSpaceDaily` subindo e no ensaio de fim de lote. O rebase
-  da média de 24 h no Dump e a limpeza dela no Liquid / Dry Hopping / Dynamic
-  Hopping continuam valendo; sem eles, uma adição de líquido daria razão ~0,83
+  da média de 24 h no Dump e a limpeza dela no Liquid (no Dry Hopping e no Dynamic
+  Hopping não, desde 05/12/2026) continuam valendo; sem eles, uma adição de líquido daria razão ~0,83
   por até 24 h.
 - **Fora da faixa do ensaio**: o modelo é físico e vale em qualquer pressão
   (seção 3); nada é marcado. O ensaio P5 desce a 0,25 bar, o que cobre os

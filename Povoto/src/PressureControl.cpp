@@ -568,11 +568,14 @@ static void planVent(float pOnGauge) {
   const VentModel::Curve &curve = FMTData.ventCurve;
   const double air = headspaceAirFraction(pOnGauge);
   const double pTarget = pOnGauge * (1.0 - FMTData.ventTargetDropPercent / 100.0);
-  // The exponent (cooling during the opening) at the mean pressure and the opening of a first pass with the reserve.
+  // The exponent (cooling during the opening) at the pressure of the fit (the reading after closing with the reserve,
+  // or the mean pressure) and the opening of a first pass with the reserve.
   const double reserve = FMTData.FMTEffectiveVentingExponent;
   const double firstPass = VentModel::ventSeconds(curve, FMTData.flowLevelFactor, ventPlan.headspace, pOnGauge, pTarget,
       Patm, tK, reserve, air);
-  const double exponent = VentModel::exponentAt(FMTData.ventPhi, headspaceGasGamma(air), 0.5 * (pOnGauge + pTarget),
+  const double pPhi = VentModel::pressureOnlyFit(FMTData.ventPhi)
+      ? VentModel::closeReadingFor(pOnGauge, pTarget, Patm, reserve) : 0.5 * (pOnGauge + pTarget);
+  const double exponent = VentModel::exponentAt(FMTData.ventPhi, headspaceGasGamma(air), pPhi,
       isfinite(firstPass) ? fmax(firstPass, (double)VENT_MIN_SECONDS) : (double)VENT_MIN_SECONDS, reserve).n;
   ventPlan.estimatedSeconds = VentModel::ventSeconds(curve, FMTData.flowLevelFactor, ventPlan.headspace, pOnGauge,
       pTarget, Patm, tK, exponent, air);
@@ -1274,6 +1277,7 @@ void rebaseDailyHeadspace(float deltaL, const char *reason) {
   if (isfinite(daily.heldValue)) daily.heldValue += deltaL;
   // Shift the cached result too, in case the time is not valid to re-evaluate.
   if (isfinite(dailyHsValue)) dailyHsValue += deltaL;
+  feedbackHeadspaceShift(deltaL); // the headspace per pressure band of the Feedback tab
   dailyHsEvaluate();
   writeDailyHeadspaceToNIV();
   const float after = dailyHsState == DAILY_HS_VALID ? dailyHsValue : daily.heldValue;
@@ -1292,6 +1296,7 @@ void resetDailyHeadspaceTracking() {
 void clearDailyHeadspace(const char *reason) {
   const float before = dailyHsState == DAILY_HS_VALID ? dailyHsValue : CountersData.dailyHs.heldValue;
   resetDailyHeadspaceTracking();
+  feedbackHeadspaceClear();      // and the headspace per pressure band of the Feedback tab
   volumeSuggestionClear(reason); // the volume changed: the window of the suggested volume restarts
   // The volume changed by an unknown amount: let the EMA reconverge quickly
   // (it decays back to 0.05 by itself).
@@ -1361,7 +1366,6 @@ static float gasPhaseCO2Rate(unsigned long now) {
 static constexpr const char *CO2_BUFFER_FILE = "/co2buffers.bin";
 static constexpr const char *CO2_BUFFER_TMP = "/co2buffers.tmp";
 static constexpr uint32_t CO2_BUFFER_MAGIC = 0x33304243UL;    // "CB03": samples with dissolvedPerL
-static constexpr uint32_t CO2_BUFFER_MAGIC_V2 = 0x32304243UL; // "CB02": read, dissolved NAN
 // Quick boots (OTA ~1 min, power blips, crashes) are well below this; a longer
 // gap is a power cut without temperature and pressure control: start over.
 static constexpr uint32_t CO2_BUFFER_MAX_GAP_S = 600;
@@ -1386,15 +1390,14 @@ struct CO2SampleFile {
   float pressure;
   double gasMols;
   uint8_t externalStep;
-  float dissolvedPerL; // absent in CB02
+  float dissolvedPerL;
 } __attribute__((packed));
-static constexpr size_t CO2_SAMPLE_FILE_V2_SIZE = sizeof(CO2SampleFile) - sizeof(float);
 struct HenrySampleFile {
   uint32_t ageMs;
   float henryMols;
   float pressure;
 } __attribute__((packed));
-// CB03 only, after the Henry samples: the transition estimate, so that after a
+// After the Henry samples: the transition estimate, so that after a
 // quick boot (restored window) it does not wait CO2_ESTIMATE_ENTER_SAMPLES again.
 struct CO2EstimateFile {
   uint16_t okCount;
@@ -1472,15 +1475,12 @@ static void restoreCO2Buffers() {
   const unsigned long epoch = NTPEpoch();
   const char *reject = nullptr;
   const bool headerRead = f.read((uint8_t *)&h, sizeof(h)) == sizeof(h);
-  // CB02 (before the transition estimate): samples without dissolvedPerL.
-  const bool v2 = headerRead && h.magic == CO2_BUFFER_MAGIC_V2;
-  const size_t sampleSize = v2 ? CO2_SAMPLE_FILE_V2_SIZE : sizeof(CO2SampleFile);
-  const size_t trailerSize = v2 ? 0 : sizeof(CO2EstimateFile);
   if (!headerRead) reject = "invalid file";
   else if (h.magic == 0) reject = "zeroed file";
-  else if (h.magic != CO2_BUFFER_MAGIC && h.magic != CO2_BUFFER_MAGIC_V2) reject = "invalid file";
+  else if (h.magic != CO2_BUFFER_MAGIC) reject = "invalid file";
   else if (h.co2Count > CO2_EVOLUTION_HISTORY_SIZE || h.henryCount > HENRY_MEAN_SAMPLES ||
-           f.size() != sizeof(h) + h.co2Count * sampleSize + h.henryCount * sizeof(HenrySampleFile) + trailerSize)
+           f.size() != sizeof(h) + h.co2Count * sizeof(CO2SampleFile) + h.henryCount * sizeof(HenrySampleFile) +
+                       sizeof(CO2EstimateFile))
     reject = "invalid file";
   else if (h.batchNumber != BatchData.batchNumber || CountersData.totalReliefCount < h.reliefCount)
     reject = "other batch";
@@ -1496,8 +1496,7 @@ static void restoreCO2Buffers() {
   bool ok = true;
   for (uint16_t i = 0; ok && i < h.co2Count; ++i) {
     CO2SampleFile r;
-    r.dissolvedPerL = NAN;
-    ok = f.read((uint8_t *)&r, sampleSize) == sampleSize;
+    ok = f.read((uint8_t *)&r, sizeof(r)) == sizeof(r);
     co2EvolutionHistory[i] = {now - (r.ageMs + gapMs), r.pressure, r.gasMols, r.externalStep != 0,
                               r.dissolvedPerL};
   }
@@ -1507,7 +1506,7 @@ static void restoreCO2Buffers() {
     henryBuffer[i] = {now - (r.ageMs + gapMs), r.henryMols, r.pressure};
   }
   CO2EstimateFile e = {0, NAN, NAN};
-  if (ok && trailerSize) ok = f.read((uint8_t *)&e, sizeof(e)) == sizeof(e);
+  if (ok) ok = f.read((uint8_t *)&e, sizeof(e)) == sizeof(e);
   f.close();
   if (!ok) {
     resetBeerCO2Evolution();
@@ -3700,7 +3699,11 @@ String getVentStatusHtml() {
   html += "<h3>Parameters</h3><p>Target drop " + num(FMTData.ventTargetDropPercent, 2) + "%, minimum opening " +
           num(VENT_MIN_SECONDS, 2) + " s, safety drop " + num(VENT_SAFETY_DROP_FACTOR * FMTData.ventTargetDropPercent, 1) +
           "%, level factor " + num(FMTData.flowLevelFactor, 4) + ", last vapor fraction " +
-          num(100.0f * ventResult.vaporFraction, 2) + "%, exponent: " + (VentModel::validExponentFit(FMTData.ventPhi)
+          num(100.0f * ventResult.vaporFraction, 2) + "%, exponent: " +
+          (VentModel::validExponentFit(FMTData.ventPhi) && VentModel::pressureOnlyFit(FMTData.ventPhi)
+              ? "phi = " + num(FMTData.ventPhi.a, 4) + " " + num(FMTData.ventPhi.b, 4) + " P_close (P " +
+                num(FMTData.ventPhi.pMin, 2) + "-" + num(FMTData.ventPhi.pMax, 2) + " bar), reserve "
+           : VentModel::validExponentFit(FMTData.ventPhi)
               ? "phi(P, t) = " + num(FMTData.ventPhi.a, 4) + " " + num(FMTData.ventPhi.b, 4) + " P " +
                 num(FMTData.ventPhi.c, 4) + " t (P " + num(FMTData.ventPhi.pMin, 2) + "-" + num(FMTData.ventPhi.pMax, 2) +
                 " bar, t " + num(FMTData.ventPhi.tMin, 1) + "-" + num(FMTData.ventPhi.tMax, 1) + " s), reserve "

@@ -13,9 +13,7 @@
 #include "AutoSetpoints.h"
 
 // One record file (PovotoFilesystem.h, /store/autosp.bin) with the rules and their trigger
-// times; until 2026-11 they were blobs of the NVS namespace pvt_autosp, which filled the NVS
-// (not migrated: that namespace is erased at boot). Saving definitions writes the trigger
-// times as they are in RAM, so it never re-arms a rule.
+// times. Saving definitions writes the trigger times as they are in RAM, so it never re-arms a rule.
 static const char RULES_RECORD[] = "autosp.bin";
 struct RulesRecord_t {
   AutoSetpointRule_t rules[AUTO_SETPOINT_RULE_COUNT];
@@ -201,7 +199,6 @@ bool resetAllAutoSetpointTriggers() {
 
 bool readAutoSetpointsFromEEPROM() {
   resetAutoSetpointsToDefaults();
-  eraseLegacyNvs("pvt_autosp", NULL);
   // A record of another size (older rule layout) reads as missing: rules and times dropped.
   static RulesRecord_t record;
   if (!readDataRecord(RULES_RECORD, &record, sizeof(record))) return false;

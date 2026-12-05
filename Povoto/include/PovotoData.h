@@ -39,12 +39,9 @@ struct HeaterCycle_t {
 
 // Increment to clear/rewrite the active Povoto namespaces after loading them.
 // 4 (2026-11-12): floats and doubles stored as integers (1 NVS entry instead of 3).
-constexpr uint32_t PVT_NVS_SCHEMA_VERSION = 4;
+// 5 (2026-12-05): the rewrite drops the keys no longer read (te-final tag, old vent curves, fermOffset).
+constexpr uint32_t PVT_NVS_SCHEMA_VERSION = 5;
 
-// FMT data struct. The expansion-tank fields of the te-final tag (keys
-// expTimeA, expTimeB, targetResidual, kCO2, kAir, flowCO2Air, ventResidualA..C,
-// reliefVolume, dallasExpTank) are no longer read or written: they stay in NVS
-// for a fallback to the tag (docs/sem-te-plano.md, section 1).
 struct FMTData_t {
   uint32_t nvsSchemaVersion;
   byte PovotoNum;
@@ -56,8 +53,7 @@ struct FMTData_t {
   float FMTEffectiveVentingExponent;
   // Direct vent (docs/vent.md): drop of the gauge pressure aimed at by each
   // vent. The minimum opening (VENT_MIN_SECONDS) and the safety drop
-  // (VENT_SAFETY_DROP_FACTOR x target) are fixed; the NVS keys ventMinSec,
-  // ventSafeDrop and liquidGasMass of earlier versions stay in NVS, unused.
+  // (VENT_SAFETY_DROP_FACTOR x target) are fixed.
   float ventTargetDropPercent;
   // Level of the flow curve converted to CO2, adjusted between batches by the
   // degassed SG (manual P7).
@@ -94,15 +90,13 @@ struct FMTData_t {
   // ROM address of the Dallas thermometer of each role (DALLAS_ROLE_*),
   // all zeros = not assigned; one NVS key per role (docs/thermometers.md).
   uint8_t dallasAddress[3][8];
-  // Added to the fermenter thermometer reading (-6 to 6 C); zeroed when its ROM changes.
-  float fermenterThermometerOffset;
+  // The fermenter thermometer offset is kept by IOTK_DallasMgr, by ROM (page /dallas).
 } __attribute__((packed));
 
 // Thermometer roles on the Dallas bus. Unassigned: the fermenter has no
 // reading (never chosen automatically), the environment comes from the
 // ESP-NOW broadcast and the gas temperature is the fermenter's (no headspace
-// thermometer). The expansion-tank role of the te-final tag is gone; its key
-// dallasExpTank stays in NVS, unused.
+// thermometer).
 constexpr uint8_t DALLAS_ROLE_FERMENTER = 0;
 constexpr uint8_t DALLAS_ROLE_ENVIRONMENT = 1;
 constexpr uint8_t DALLAS_ROLE_HEADSPACE = 2; // gas in the headspace (docs/thermometers.md)

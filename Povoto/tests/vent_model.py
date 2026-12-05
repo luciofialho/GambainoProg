@@ -225,7 +225,13 @@ def apparent_headspace(moles, p_on_gauge, p_after_iso_gauge, patm, t_gas_kelvin,
 PHI_MIN, PHI_MAX = 0.2, 1.3
 EXPONENT_RESERVE, EXPONENT_CURVE, EXPONENT_EDGE = 0, 1, 2
 PHI_FIT_MIN_SECONDS, PHI_FIT_MAX_SECONDS, PHI_FIT_MIN_P1 = 1.5, 8.5, 0.35
-PHI_FIT_MIN_COUNT, PHI_FIT_MIN_LEVELS, PHI_FIT_MIN_SPAN = 12, 3, 0.6
+PHI_FIT_MIN_COUNT, PHI_FIT_MIN_LEVELS, PHI_FIT_MIN_SPAN = 8, 3, 0.6       # the phi openings (since 05/12/2026)
+PHI_FIT_MIN_COUNT_OLD = 12                                                  # the tests before (a + b P + c t)
+
+
+def pressure_only_fit(f):
+    """c = 0: phi = a + b P_close (the reading right after closing), t ignored (pressureOnlyFit)."""
+    return f["c"] == 0.0
 
 
 def valid_exponent_fit(f):
@@ -234,29 +240,41 @@ def valid_exponent_fit(f):
         return False
     if not (f["p_min"] >= 0 and f["p_max"] > f["p_min"] + 0.05 and f["p_max"] <= 4.0):
         return False
-    if not (f["t_min"] > 0 and f["t_max"] > f["t_min"] + 0.5 and f["t_max"] <= 120.0):
+    p_only = pressure_only_fit(f)
+    if not p_only and not (f["t_min"] > 0 and f["t_max"] > f["t_min"] + 0.5 and f["t_max"] <= 120.0):
         return False
-    mid = f["a"] + f["b"] * 0.5 * (f["p_min"] + f["p_max"]) + f["c"] * 0.5 * (f["t_min"] + f["t_max"])
+    mid = f["a"] + f["b"] * 0.5 * (f["p_min"] + f["p_max"]) + (0.0 if p_only else f["c"] * 0.5 * (f["t_min"] + f["t_max"]))
     return PHI_MIN < mid < PHI_MAX
 
 
 def exponent_at(f, gamma, p_gauge, seconds, reserve):
     """(n, phi, source) at P of the fit and the opening (exponentAt)."""
-    if not valid_exponent_fit(f) or not (math.isfinite(p_gauge) and math.isfinite(seconds)) or not gamma > 1.0:
+    p_only = valid_exponent_fit(f) and pressure_only_fit(f)
+    if (not valid_exponent_fit(f) or not math.isfinite(p_gauge) or (not p_only and not math.isfinite(seconds))
+            or not gamma > 1.0):
         return reserve, float("nan"), EXPONENT_RESERVE
     p = min(max(p_gauge, f["p_min"]), f["p_max"])
-    t = min(max(seconds, f["t_min"]), f["t_max"])
-    raw = f["a"] + f["b"] * p + f["c"] * t
+    t = 0.0 if p_only else min(max(seconds, f["t_min"]), f["t_max"])
+    raw = f["a"] + f["b"] * p + (0.0 if p_only else f["c"] * t)
     phi = min(max(raw, PHI_MIN), PHI_MAX)
-    edge = p != p_gauge or t != seconds or phi != raw
+    edge = p != p_gauge or (not p_only and t != seconds) or phi != raw
     return 1.0 + (gamma - 1.0) * phi, phi, EXPONENT_EDGE if edge else EXPONENT_CURVE
 
 
+def close_reading_for(p_on_gauge, p_target_gauge, patm, n):
+    """Reading right after closing of a vent from p_on to the settled p_target with the exponent n (closeReadingFor)."""
+    on = p_on_gauge + patm
+    return on * ((p_target_gauge + patm) / on) ** n - patm
+
+
 def post_relief_exponent(f, gamma, p_on_gauge, p_read_gauge, seconds, patm, reserve):
-    """P of the fit = mean of P_on and the settled pressure, two passes from the reserve (postReliefExponent)."""
+    """Pressure-only fit: P = the reading after closing, one pass. Otherwise P of the fit = mean of P_on and the
+    settled pressure, two passes from the reserve (postReliefExponent)."""
     out = (reserve, float("nan"), EXPONENT_RESERVE)
     if not valid_exponent_fit(f):
         return out
+    if pressure_only_fit(f):
+        return exponent_at(f, gamma, p_read_gauge, seconds, reserve)
     settled = isothermal_after(p_on_gauge, p_read_gauge, patm, reserve)
     for _ in range(2):
         out = exponent_at(f, gamma, 0.5 * (p_on_gauge + settled), seconds, reserve)
@@ -272,8 +290,31 @@ def raw_release_exponent(p1_gauge, p_close_gauge, p2_gauge, patm):
         return float("nan")
 
 
+def fit_exponent_pressure(samples):
+    """Unweighted least squares of phi = a + b P, P = the reading right after closing (VentModel::fitExponent since
+    05/12/2026). samples: dicts p_close, t, phi. Returns a dict (a, b, c = 0, se_*, rms, ranges, count) or None."""
+    n = len(samples)
+    if n < 4:
+        return None
+    sx = sum(s["p_close"] for s in samples)
+    sxx = sum(s["p_close"] ** 2 for s in samples)
+    sy = sum(s["phi"] for s in samples)
+    sxy = sum(s["p_close"] * s["phi"] for s in samples)
+    det = n * sxx - sx * sx
+    if not abs(det) > 1e-9:
+        return None
+    b = (n * sxy - sx * sy) / det
+    a = (sy - b * sx) / n
+    sse = sum((s["phi"] - (a + b * s["p_close"])) ** 2 for s in samples)
+    s2 = sse / (n - 2)
+    return {"a": a, "b": b, "c": 0.0, "se_a": math.sqrt(max(0.0, s2 * sxx / det)),
+            "se_b": math.sqrt(max(0.0, s2 * n / det)), "se_c": float("nan"), "rms": math.sqrt(sse / n),
+            "p_min": min(s["p_close"] for s in samples), "p_max": max(s["p_close"] for s in samples),
+            "t_min": min(s["t"] for s in samples), "t_max": max(s["t"] for s in samples), "count": n}
+
+
 def fit_exponent(samples):
-    """Unweighted least squares of phi = a + b P + c t, P = (p1 + p2) / 2 (fitExponent).
+    """Unweighted least squares of phi = a + b P + c t, P = (p1 + p2) / 2 (the fit of the tests before 05/12/2026).
     samples: dicts p1, p2, t, phi. Returns a dict (a, b, c, se_*, rms, ranges, count) or None."""
     n = len(samples)
     if n < 4:

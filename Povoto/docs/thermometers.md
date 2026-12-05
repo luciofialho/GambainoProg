@@ -32,9 +32,6 @@ Código: `DallasSensors.cpp`; resolução das temperaturas em
   ambiente), `environmentTemp` fica inválido e as colunas ficam vazias.
   `environmentTemp` vai para os logs (EnvironmentTemperature) e para o
   Brewfather (`ext_temp`).
-- O papel "tanque de expansão" da tag `te-final` saiu com o TE: a chave
-  `dallasExpTank` fica gravada, sem uso (no fallback, religar o Dallas junto com
-  o TE).
 - **Headspace** (opcional; por ora só no FMT1: sonda de 15 cm em poço longo pela
   porta tri-clamp, ponta no gás, sem tocar o líquido nem o krausen alto): a
   temperatura do gás, `gasTemperature()`. Sem chave de configuração: atribuído e
@@ -70,8 +67,7 @@ já vem corrigida. "Set offset" digita o valor; "Calibrate" pede a temperatura d
 referência onde o sensor está (gelo: 0) e usa a média de pelo menos 5 leituras em
 30 s, abortando se variarem mais de 0,3 °C. Segue o sensor: trocar o ROM do
 fermentador traz o offset do novo sensor. Mudar o offset do sensor do fermentador
-invalida o aprendizado do controle adaptativo. O antigo campo `fermOffset` do
-FMTData é migrado uma vez no boot para o sensor do fermentador e zerado. O backup
+invalida o aprendizado do controle adaptativo. O backup
 continua exportando `fermenterThermometerOffset` (o do sensor do fermentador) e,
 ao carregar, grava-o no sensor do fermentador restaurado. A tabela e as opções do
 seletor mostram a leitura crua; o rótulo do papel ("now"), a corrigida.

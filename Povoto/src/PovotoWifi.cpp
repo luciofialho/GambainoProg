@@ -6,8 +6,6 @@
 
 #include "IOTK_ESPAsyncServer.h"
 #include "IOTK_WifiConfig.h"
-#include <Preferences.h>
-#include "PovotoFilesystem.h"
 #include "GambainoCommon.h"
 #include "PovotoCommon.h"
 #include "PovotoData.h"
@@ -115,16 +113,7 @@ void povotoWiFiInit() {
   config.homePath = "/menu";
   config.setupServer = false;   // Povoto.cpp sets up the server; routes in povotoWiFiRegisterRoutes()
   config.onStationUp = updateDebugModeFromWiFi;
-  config.legacyNamespace = "pvt_wifi";
-  config.legacyPasswordKey = "password";
   iotkWifiBegin(config);
-  { // The legacy network is erased once iotk_wifi holds a network: the NVS has no room to
-    // keep both (docs/NVS-storage.md). An older firmware flashed back needs Wi-Fi set up again.
-    Preferences current;
-    const bool copied = current.begin("iotk_wifi", true) && current.isKey("ssid");
-    current.end();
-    if (copied) eraseLegacyNvs("pvt_wifi", NULL);
-  }
   refreshInfo();
 }
 

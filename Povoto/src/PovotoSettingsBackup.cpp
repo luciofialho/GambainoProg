@@ -352,7 +352,6 @@ bool loadPovotoSettingsBackup(const String &settings) {
   float restoredOffset = dallasMgrOffset(loadedFmt.dallasAddress[DALLAS_ROLE_FERMENTER]);
   READ_BACKUP_FLOAT("fermenterThermometerOffset", restoredOffset);
   if (!isValidThermometerOffset(restoredOffset)) return false;
-  loadedFmt.fermenterThermometerOffset = 0.0f;
   const bool fermenterOffsetChanged = restoredOffset != dallasMgrOffset(FMTData.dallasAddress[DALLAS_ROLE_FERMENTER]);
 
 #undef READ_BACKUP_FLOAT

@@ -37,15 +37,6 @@ the last gCO2/L/d from a mature window and its NTP time; see docs/gco2-rate.md.
 CountersData.co2DissolvedMode (key `co2Mode`, 0..3; other values read as 2)
 and co2ArmedAt (key `co2ArmedAt`) keep the dissolved-CO2 state; see
 docs/dissolved-co2.md.
-FMTData.co2TransferTime and the supersaturation fields were removed without a
-schema change: their keys (`co2TransferTime`, `supersatTauD`, `supersatTauA`,
-`co2Supersat`) may stay unused in NVS.
-The expansion-tank fields of the te-final tag were removed without a schema
-change: their keys (`expTimeA`, `expTimeB`, `targetResidual`, `kCO2`, `kAir`,
-`flowCO2Air`, `ventResidualA`..`C`, `reliefVolume`, `dallasExpTank`) stay in
-pvt_settings, unused, for a fallback to the tag (docs/sem-te-plano.md, section 1).
-A schema rewrite copies them back after clearing the namespace. Never reuse
-these keys with another meaning.
 Pressure limits (Settings page): `maxPressure` (security pressure, above 2.0 and up to 2.3 bar; an invalid value
 falls back to 2.3) and `maxSetPress` (highest pressure set point, default and limit 2.0, always below
 `maxPressure`; a missing or invalid value falls back to the default kept below `maxPressure`). `number`
@@ -53,23 +44,20 @@ falls back to 2.3) and `maxSetPress` (highest pressure set point, default and li
 fermenter volume routine (initial value of its field).
 pvt_user: `brightness` (display) and `ledBrightness` (RGB status LED), 1 to 10; a missing or invalid
 `ledBrightness` falls back to 10 (full brightness).
-Direct vent (docs/vent.md): `ventDrop`, `flowLevel` (floats; `ventMinSec`, `ventSafeDrop` and
-`liquidGasMass` are no longer read or written and stay in NVS, unused) and the blobs `ventFlow2` / `ventFlowRef2`
+Direct vent (docs/vent.md): `ventDrop`, `flowLevel` (floats) and the blobs `ventFlow2` / `ventFlowRef2`
 (VentModel::Curve, 20 bytes: k, beta, pMin, pMax, epoch); a blob of another
 size or an invalid curve keeps the default curve (fit of the 22/10/2026 tests, after the leak repair) and no reference.
 The blobs `ventPhi` / `ventPhiRef` (VentModel::ExponentFit, 52 bytes, 02/12/2026: the post-relief exponent
-phi = a + b P + c t of a venting test with its standard errors, rms, P and t ranges, reading delay, count and
+phi = a + b P + c t of a venting test (c = 0 since 05/12/2026: P is the reading right after closing) with its
+standard errors, rms, P and t ranges, reading delay, count and
 date) are saved with the curve and its reference; a missing key, another size or an invalid fit = none (the
 reserve `ventExponent` is used).
-The blobs `ventCurve` / `ventRefCurve` of the cubic curve (32 bytes) and `ventFlow` / `ventFlowRef` of the (k, beta, t0)
-curve (24 bytes) are no longer read or written and stay in NVS, unused, for the fallback firmware.
 FMTData.dallasAddress holds the Dallas ROM address of each thermometer role,
 one 8-byte blob per role: `dallasFerm` (fermenter), `dallasEnv` (environment),
-`dallasHeadspace` (headspace); zeros = not assigned (`dallasExpTank` is kept, unused). A missing key or a
+`dallasHeadspace` (headspace); zeros = not assigned. A missing key or a
 different size reads as not assigned, so roles can be added or retired without
-touching the others. FMTData.fermenterThermometerOffset (key `fermOffset`,
-float, -6 to 6 C, missing or invalid = 0) is added to the fermenter reading and
-zeroed when its ROM changes. See docs/thermometers.md.
+touching the others. The thermometer offsets are kept by IOTK_DallasMgr, by ROM
+(not in these namespaces). See docs/thermometers.md.
 CountersData.co2CorrectionDebt (key `co2Debt`, double) keeps the debt of the
 produced-CO2 integral across reboots; see docs/gco2-rate.md.
 CountersData.co2TransStart / co2TransDir / co2TransHenryRef / co2TransRate /
@@ -98,14 +86,10 @@ namespaces are cleared and rewritten using those RAM values. The new version
 is persisted in pvt_settings/schemaVersion only after all writes succeed.
 Equal versions cause no clear/rewrite. Failed rewrites are retried next boot.
 Power loss may leave some fields at defaults; this operation is not atomic.
-Peers is not cleared. The old povoto namespace, read by no current code, is
-erased at every boot (2026-11-12, to give its entries back to the full NVS).
+Peers is not cleared.
 Wi-Fi settings are stored separately in `iotk_wifi` (library IOTK_WifiConfig:
 `ssid`, `pass`, `channel`, `ipfixed`, `ip`, `prefix`, `gw`, `dns1`, `dns2`) and
-are not touched by schema rewrites. While `iotk_wifi` has no `ssid`, the network
-of the legacy `pvt_wifi` (`ssid`, `password`) is copied into it once; once
-`iotk_wifi` has an `ssid`, `pvt_wifi` is erased too (PovotoWifi.cpp), so an
-older firmware flashed back needs its Wi-Fi set up again.
+are not touched by schema rewrites.
 Write functions return bool so the rewrite can detect storage failures.
 
 The previous type/version-wrapped records are not migrated. Incompatible or
@@ -113,7 +97,7 @@ missing records use defaults. Group blobs are checked for size and valid times.
 Namespaces remain pvt_settings, pvt_user, pvt_batch, pvt_setpoint
 and pvt_counters. The local Wi-Fi configuration uses iotk_wifi.
 
-`POST /factoryreset` clears every Povoto namespace, including iotk_wifi and pvt_wifi, then
+`POST /factoryreset` clears every Povoto namespace, including iotk_wifi, then
 persists the factory defaults for the data namespaces.
 
 Run structural checks with: python tests/check_storage_schema.py
@@ -124,27 +108,28 @@ refuses every changed value, and it was full (seen on FMT1: the thermometer
 offset did not persist). The large blocks therefore left the NVS for fixed-size
 binary files in `/store` of the data filesystem (`readDataRecord()` /
 `writeDataRecord()` in PovotoFilesystem.cpp: written under a temporary name and
-renamed; a file of another size reads as missing). Nothing was migrated: what
-the older firmware left in the NVS is erased at boot (`eraseLegacyNvs()`), so
-the first boot of this version starts with no rules, an empty feedback store
-and an empty daily headspace. The filesystems are mounted before
-`povotoDataInit()` for this.
+renamed; a file of another size reads as missing). The filesystems are mounted
+before `povotoDataInit()` for this.
 
-| Record | File | Before |
-|---|---|---|
-| Triggered action rules and trigger times | `/store/autosp.bin` | namespace `pvt_autosp` |
-| Feedback store | `/store/feedback.bin` | namespace `pvt_feedback` |
-| Daily headspace (24 h) | `/store/dailyhs.bin` | `pvt_counters/dailyHs` |
-| Material additions | `/store/additions.bin` | `pvt_counters/additions` |
-| SG readings | `/store/sgreadings.bin` | `pvt_counters/sgReadings` |
-| Volume rebases (2026-12) | `/store/rebases.bin` | (new) |
+| Record | File |
+|---|---|
+| Triggered action rules and trigger times | `/store/autosp.bin` |
+| Feedback store | `/store/feedback.bin` |
+| Daily headspace (24 h) | `/store/dailyhs.bin` |
+| Material additions | `/store/additions.bin` |
+| SG readings | `/store/sgreadings.bin` |
+| Volume rebases (2026-12) | `/store/rebases.bin` |
 
 Schema 4 (2026-11-12): floats and doubles of the five data namespaces are stored
 as integers holding their bits (`putUInt` / `putULong64`, 1 entry) instead of
-the Preferences blob (3 entries), through `PovotoStore` in PovotoData.cpp; key
-names are unchanged and the values are identical bit for bit. The reader takes
-either form, so the schema 3 blobs load and the schema rewrite converts them.
-About 45 keys: some 90 entries freed.
+the Preferences blob (3 entries), through `PovotoStore` in PovotoData.cpp. A key
+of another type (the blob of schema 3 and earlier) reads as missing.
+
+Schema 5 (2026-12-05): the code that carried data of earlier versions was removed (blob floats, the erasing of
+the namespaces `povoto`, `pvt_wifi`, `pvt_autosp`, `pvt_feedback`, `pvt_calib` and of the old blobs of
+pvt_counters, the keys kept for the te-final tag, `fermOffset`). The firmware is updated only between batches and
+any calibration can be run again. The schema 5 rewrite clears the namespaces, which drops every key no longer
+read (te-final keys, old vent curves, `fermOffset`, `p2Bar`, `correctPlato` and the like).
 
 Rule (2026-11-12): the NVS keeps numbers and short keys only. A blob or string
 larger than a few entries (more than ~64 bytes), or one that grows with use,
@@ -171,6 +156,10 @@ in the background, from the TFT or applied later by the main loop. `/getstatus`
 shows the failure line and the NVS occupancy (`formatNvsStatus()` of
 IOTK_ESPAsyncServer, also in the SideKick and BrewCore status pages): entries
 used, free beyond the reserve page, and "NVS FULL" when only the reserve is left.
+The line "Partitions" of `/getstatus` lists the partition table the board really has (label, offset, size):
+OTA never rewrites it, so a board keeps its table until a USB migration. `nvs` of 20 KB (504 entries) is the old
+table, 200 KB the one of `partitions.csv` (scripts/migrate_nvs_200k.sh); a board without `persist` keeps the
+graph history and the records in the web filesystem ("shared with web" on the FS data line).
 
 Triggered action rules (internally "automatic set points", AutoSetpoints.cpp):
 one record with the eight rules (NAN = empty field) and their trigger times
@@ -189,10 +178,7 @@ in `pvt_cloud` (CloudLog.cpp):
 debug-only setting, outside the schema rewrite, factory reset and
 `povoto-settings.json`. See docs/cloud-log.md.
 
-Schema 2 merges calibration fields into FMTData/pvt_settings. The retired
-pvt_calib namespace is cleared on schema change, with no migration. The
-pressure conversion is a straight line through points A and B; the keys `p2Bar` and `p2Current` of the former third
-point are no longer read or written and stay in NVS, unused.
+The pressure conversion is a straight line through points A and B.
 The zero drift compensation adds `p0Celsius` and `p1Celsius` (reference
 temperatures of points A and B, NAN = unknown) and `driftSlope` (mbar/C, 0 =
 off); missing keys read as unknown and off (docs/pressure-sensor-zero.md).
@@ -206,10 +192,7 @@ Material additions (docs/additions.md) add doubles to pvt_counters: `addDilution
 83-byte `AdditionEntry_t` per addition, up to 16) is the record file
 `/store/additions.bin` (the whole `AdditionsRecord_t`, 1329 bytes; another size
 or a count above 16 reads as empty), written only when an addition is
-registered or undone and emptied at a new batch and at a factory reset. Until
-2026-11-12 it was the blob `additions` of pvt_counters (up to 44 NVS entries),
-erased at boot without migration. The former `addedPlato`
-key of pvt_batch is no longer read or written.
+registered or undone and emptied at a new batch and at a factory reset.
 
 Air and reference volume (docs/vent.md section 4, docs/volume-rebase.md, 2026-12-02) add to
 pvt_counters the floats `airRef` (partial pressure of the air of the filling at the batch's start
@@ -226,10 +209,6 @@ keys read as no adjustment). The readings (one 50-byte `SGReadingEntry_t` per
 reading, up to 16) are the record file `/store/sgreadings.bin` (the whole
 `SGReadingsRecord_t`; another size or a count above 16 reads as empty), written
 at each step of a reading and emptied at a new batch and at a factory reset.
-Until 2026-11-12 they were the blob `sgReadings` of pvt_counters (up to 27 NVS
-entries), erased at boot without migration.
-`CountersData.correctionPlato` was removed (it never entered a calculation):
-its key `correctPlato` is no longer read or written and stays in NVS, unused.
 
 External health monitoring uses the separate namespace `pvt_health`: `boot`
 (uint32) is incremented once per startup and is never reset by ordinary mode

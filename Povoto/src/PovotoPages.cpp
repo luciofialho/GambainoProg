@@ -1213,9 +1213,11 @@ static String flowCurveFieldsHtml() {
     return String("<input type='number' id='") + name + "' name='" + name + "' form='calForm' step='any' value='" +
       (phiStored && isfinite(value) ? String(value, decimals) : String()) + "' style='width:" + width + "px;padding:6px'>";
   };
+  const bool pOnly = VentModel::pressureOnlyFit(f);
   html += "<div style='" + row + "'>Post-relief exponent: phi = a " + phiInput("phiA", f.a, 4, 80) + " + b " +
     phiInput("phiB", f.b, 4, 80) + " P + c " + phiInput("phiC", f.c, 4, 80) + " t" +
-    (phiStored ? " (P " + num(f.pMin, 2) + "-" + num(f.pMax, 2) + " bar, t " + num(f.tMin, 1) + "-" + num(f.tMax, 1) + " s)"
+    (phiStored ? " (P " + num(f.pMin, 2) + "-" + num(f.pMax, 2) + " bar" +
+                 (pOnly ? String(")") : ", t " + num(f.tMin, 1) + "-" + num(f.tMax, 1) + " s)")
                : String()) + "</div>";
   if (last) {
     String fill = "document.getElementById('ventK').value='" + num(s.curve.k, 3) + "';" +
@@ -1228,7 +1230,8 @@ static String flowCurveFieldsHtml() {
     }
     html += "<div style='" + row + "'><small>Last test (" + (when[0] ? when : "no time") + "): k " + num(s.curve.k, 3) +
       " s, beta " + num(s.curve.beta, 4) + ", " + num(s.curve.pMin, 3) + "-" + num(s.curve.pMax, 3) + " bar" +
-      (s.phiFitted ? "; phi " + num(s.phi.a, 4) + " " + num(s.phi.b, 4) + " P " + num(s.phi.c, 4) + " t" : String("; no phi")) +
+      (s.phiFitted ? "; phi " + num(s.phi.a, 4) + " " + num(s.phi.b, 4) + " P" +
+                     (VentModel::pressureOnlyFit(s.phi) ? String() : " " + num(s.phi.c, 4) + " t") : String("; no phi")) +
       "</small><button type='button' class='btn-use' onclick=\"" + fill + "\">Use last test curve</button></div>";
   }
   html += "</div><ul>"
@@ -1238,10 +1241,12 @@ static String flowCurveFieldsHtml() {
     "<li>Curve now in use: " + (c.epoch ? String("dated ") + source : String("default (tests of 22/10/2026)")) +
     ". Changes are saved with Save, between batches only.</li>"
     "<li>Post-relief exponent: the settled pressure after a vent is the reading 0.5 s after closing through "
-    "n = 1 + (gamma - 1) phi (gamma of CO2, or of the air/CO2 mixture); P and t are held at the range of the test. "
-    "Empty: the reserve exponent of the Physical tab." +
+    "n = 1 + (gamma - 1) phi (gamma of CO2, or of the air/CO2 mixture). c = 0: P is the reading right after closing "
+    "(tests since 05/12/2026); otherwise P is the mean of the settled pressures before and after, and t the opening. "
+    "P and t are held at the range of the test. Empty: the reserve exponent of the Physical tab." +
     (phiStored ? " In use: " + String(f.count) + " releases" + (isfinite(f.seA) ? ", standard errors " + num(f.seA, 3) + " / " +
-       num(f.seB, 3) + " / " + num(f.seC, 4) : String(", typed")) + "." : String(" None in use.")) + "</li></ul>";
+       num(f.seB, 3) + (pOnly ? String() : " / " + num(f.seC, 4)) : String(", typed")) + "." : String(" None in use.")) +
+    "</li></ul>";
   return html;
 }
 
@@ -1252,7 +1257,7 @@ static String physicalParametersHtml() {
                            "min='0.5' max='1.5'");
   html += calibrationField("FMTEffectiveVentingExponent", "Reserve venting exponent", FMTData.FMTEffectiveVentingExponent, 3,
                            "min='1' max='1.3'",
-                           "Polytropic exponent of a vent when there is no post-relief exponent phi(P, t) from a venting test "
+                           "Polytropic exponent of a vent when there is no post-relief exponent phi from a venting test "
                            "(Vent tab); also used by the dump and the Valve Open of the Control page.");
   return html;
 }
@@ -1287,8 +1292,10 @@ static String ventSettingsHtml() {
       const double seconds = VentModel::ventSeconds(FMTData.ventCurve, FMTData.flowLevelFactor, headspace, p, pTarget,
                                                     Patm, tK, FMTData.FMTEffectiveVentingExponent);
       const double t = isfinite(seconds) ? fmax(seconds, (double)VENT_MIN_SECONDS) : (double)VENT_MIN_SECONDS;
-      const VentModel::ExponentValue v = VentModel::exponentAt(FMTData.ventPhi, VentModel::GAMMA_CO2, 0.5 * (p + pTarget),
-                                                               t, FMTData.FMTEffectiveVentingExponent);
+      const double pPhi = VentModel::pressureOnlyFit(FMTData.ventPhi)
+          ? VentModel::closeReadingFor(p, pTarget, Patm, FMTData.FMTEffectiveVentingExponent) : 0.5 * (p + pTarget);
+      const VentModel::ExponentValue v = VentModel::exponentAt(FMTData.ventPhi, VentModel::GAMMA_CO2, pPhi, t,
+                                                               FMTData.FMTEffectiveVentingExponent);
       html += " " + String(p, 2) + " bar " + String(v.n, 3) + " (" + String(t, 1) + " s" +
         (v.source == VentModel::EXPONENT_EDGE ? ", edge" : "") + ");";
     }
@@ -1432,12 +1439,13 @@ static String ventingTestSectionHtml() {
     "<li>Empty fermenter with air.</li>"
     "<li>Valve outlet in its working assembly.</li>"
     "<li>Pressurize above the highest fermentation pressure + ~3% (e.g. 2.05&ndash;2.10 bar for 1.9) and wait ~15 min.</li>"
-    "<li>Two stages. Stage 1: the start pressure, 1.1, 0.5 and 0.25 bar. Then pressurize again to the start pressure "
+    "<li>Two stages. Stage 1: the start pressure, 1.1, 0.5 and 0.2 bar. Then pressurize again to the start pressure "
     "and press Continue. Stage 2: the start pressure, 1.5 and 0.8 bar.</li>"
-    "<li>At each level: openings of 2, 0.5, 8, 3, 1, 6, 4, 5 and 2 s (no 3, 6, 5 s at 0.25 bar, or when they would "
-    "go below the next level); a long opening steps down between levels.</li>"
-    "<li>It takes about 3 h 15 min, plus the refill.</li>"
-    "<li>Result: flow curve of the valve and its outlet (k, beta) and the post-relief exponent phi(P, t).</li></ul>";
+    "<li>At the start of a level: phi openings of 8 s, each after 7 min of settling (3 at the start and 1.1 bar, "
+    "2 at 0.5, 1.5 and 0.8 bar). Then openings of 0.5, 2, 8, 3, 1, 6, 4, 5 and 2 s (no 3, 6, 5 s at 0.2 bar, or "
+    "when they would go below the next level); a long opening steps down between levels.</li>"
+    "<li>It takes about 5 h, plus the refill.</li>"
+    "<li>Result: flow curve of the valve and its outlet (k, beta) and the post-relief exponent phi = a + b P.</li></ul>";
   if (ventingTestActive()) {
     html += "<p><b>" + ventingTestProgressText() + "</b></p>";
     if (ventingTestAwaitingRefill())
@@ -1449,11 +1457,11 @@ static String ventingTestSectionHtml() {
   } else {
     const uint8_t preset = defaultVentingTestLabel();
     html += "<form action='/calibration/venting/start' method='POST' onsubmit=\"return confirm('Start the venting test (about "
-      "3 h 15 min, or about 8 h with long waits; two stages: you will pressurize again in the middle; stage 2 only: "
-      "about 1 h 45 min, or about 4 h with long waits)?')\"><label>Label <select name='label'>";
+      "5 h; two stages: you will pressurize again in the middle; stage 2 only: about 2 h 45 min)?')\"><label>Label "
+      "<select name='label'>";
     for (uint8_t i = 0; i < VENTING_LABEL_COUNT; ++i)
       html += String("<option value='") + i + "'" + (i == preset ? " selected" : "") + ">" + ventingTestLabelName(i) + "</option>";
-    html += "</select></label> <label><input type='checkbox' name='long' value='1'> Long waits (7 min, about 8 h)</label> "
+    html += "</select></label> "
       "<label><input type='checkbox' name='stage2' value='1'> Stage 2 only</label> <button>Venting test</button></form><p>" + ventingTestProgressText() + "</p>";
   }
   const uint8_t count = ventingTestHistoryCount();
@@ -1476,16 +1484,24 @@ static String ventingTestSectionHtml() {
         " / " + pct(s.vsReference[2]) + "; against the saved curve: " + pct(s.vsSaved[0]) + " / " + pct(s.vsSaved[1]) +
         " / " + pct(s.vsSaved[2]) + ".</p>";
       html += "<p>Post-relief exponent: ";
-      if (s.phiFitted)
+      if (s.phiFitted && VentModel::pressureOnlyFit(s.phi))
+        html += "phi = " + num(s.phi.a, 4) + " " + (s.phi.b < 0 ? "&minus; " : "+ ") + num(fabsf(s.phi.b), 4) +
+          " P, P right after closing (standard errors " + num(s.phi.seA, 3) + " / " + num(s.phi.seB, 3) + "; rms " +
+          num(s.phi.rms, 3) + "; " + String(s.phi.count) + " phi openings, P " + num(s.phi.pMin, 2) + "-" +
+          num(s.phi.pMax, 2) + " bar, reading " + String(s.phi.delayMs) + " ms after closing)";
+      else if (s.phiFitted)
         html += "phi = " + num(s.phi.a, 4) + " " + (s.phi.b < 0 ? "&minus; " : "+ ") + num(fabsf(s.phi.b), 4) + " P " +
           (s.phi.c < 0 ? "&minus; " : "+ ") + num(fabsf(s.phi.c), 4) + " t (standard errors " + num(s.phi.seA, 3) + " / " +
           num(s.phi.seB, 3) + " / " + num(s.phi.seC, 4) + "; rms " + num(s.phi.rms, 3) + "; " + String(s.phi.count) +
           " releases, P " + num(s.phi.pMin, 2) + "-" + num(s.phi.pMax, 2) + " bar, t " + num(s.phi.tMin, 1) + "-" +
           num(s.phi.tMax, 1) + " s, reading " + String(s.phi.delayMs) + " ms after closing)";
       else
-        html += "not fitted (fewer than 12 releases of 1.5-8 s from 3 levels)";
-      html += "; " + String(s.stages) + " stage(s), " + String(s.skippedExtras) + " extra openings skipped." +
-        (s.phiFitted && s.phi.count < 30 ? " <b>Few releases for phi: repeat the test from a higher start.</b>" : "") +
+        html += s.phiOpenings ? "not fitted (fewer than 8 phi openings from 3 levels over 0.6 bar, or phi outside 0.2-1.3)"
+                              : "not fitted (fewer than 12 releases of 1.5-8 s from 3 levels, or phi outside 0.2-1.3)";
+      html += "; " + String(s.stages) + " stage(s), " + String(s.skippedExtras) + " extra openings skipped" +
+        (s.phiOpenings ? ", " + String(s.skippedPhi) + " phi openings skipped." : String(".")) +
+        (s.phiFitted && s.phi.count < (s.phiOpenings ? 10 : 30)
+           ? " <b>Few releases for phi: repeat the test from a higher start.</b>" : "") +
         "</p>" + ventingTestPhiTableHtml(0);
       if (!ventingTestActive())
         html += "<form action='/calibration/venting/save' method='POST'><input type='hidden' name='test' value='0'>"
@@ -1804,10 +1820,9 @@ void handleSensorZeroStart(AsyncWebServerRequest *request) {
 // Always air, in the fermenter with the configured FMT volume.
 void handleVentingTestStart(AsyncWebServerRequest *request) {
   const uint8_t label = request->hasParam("label", true) ? request->getParam("label", true)->value().toInt() : 0;
-  const bool longWaits = request->hasParam("long", true) && request->getParam("long", true)->value() == "1";
   const bool stage2Only = request->hasParam("stage2", true) && request->getParam("stage2", true)->value() == "1";
   char reason[100];
-  if (!startVentingTest(label, false, FMTData.FMTVolume, longWaits, stage2Only, reason, sizeof(reason))) {
+  if (!startVentingTest(label, false, FMTData.FMTVolume, stage2Only, reason, sizeof(reason))) {
     sendCalibrationMessage(request, "Venting test not started", reason, CAL_TAB_VENT);
     return;
   }
@@ -2161,9 +2176,10 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
       curve.epoch = NTPEpoch() ? NTPEpoch() : 1;
     }
   }
-  // Post-relief exponent phi(P, t) typed on the page (or taken from the last venting test): a, b and c, or an empty
-  // "a" for none (the reserve exponent). A field within the rounding of the page keeps the stored value. The values
-  // of the last test bring its P and t range; typed ones get the range of the test protocol.
+  // Post-relief exponent typed on the page (or taken from the last venting test): a, b and c (c = 0: phi of the
+  // pressure right after closing), or an empty "a" for none (the reserve exponent). A field within the rounding of
+  // the page keeps the stored value. The values of the last test bring its P and t range; typed ones get the range
+  // of the test protocol.
   VentModel::ExponentFit phi = FMTData.ventPhi;
   bool phiChanged = false;
   if (request->hasParam("phiA", true)) {
@@ -2177,7 +2193,7 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
       }
     } else {
       const auto moved = [](float stored, float posted, float tolerance) { return !(fabsf(posted - stored) <= tolerance); };
-      const float posted[3] = {value("phiA", NAN), value("phiB", NAN), value("phiC", NAN)};
+      const float posted[3] = {value("phiA", NAN), value("phiB", NAN), value("phiC", 0.0f)};
       const float now[3] = {phi.a, phi.b, phi.c};
       constexpr float tolerance = 6e-5f; // 4 decimals on the page
       for (uint8_t i = 0; i < 3; ++i) phiChanged = phiChanged || !stored || moved(now[i], posted[i], tolerance);
@@ -2239,7 +2255,10 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
   if (phiChanged) {
     FMTData.ventPhi = phi;
     char details[160];
-    if (VentModel::validExponentFit(phi))
+    if (VentModel::validExponentFit(phi) && VentModel::pressureOnlyFit(phi))
+      snprintf(details, sizeof(details), "phi %.4f %+.4f P_close, P %.3f-%.3f bar (%s)", phi.a, phi.b, phi.pMin, phi.pMax,
+               phi.count ? "from the last venting test" : "typed");
+    else if (VentModel::validExponentFit(phi))
       snprintf(details, sizeof(details), "phi %.4f %+.4f P %+.4f t, P %.3f-%.3f bar, t %.2f-%.2f s (%s)", phi.a, phi.b,
                phi.c, phi.pMin, phi.pMax, phi.tMin, phi.tMax, phi.count ? "from the last venting test" : "typed");
     else

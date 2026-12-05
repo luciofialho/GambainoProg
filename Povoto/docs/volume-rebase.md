@@ -45,7 +45,7 @@ Página **Beer volume** (`/volume`, link na página Batch). Manual: o firmware n
 docs/vent.md, seção 5). Entram os vents que alimentam a média de 24 h, em Fermenting. A janela recomeça
 (volta a zero) quando um vent chega com: pressão fora de STABLE, task aberta ou terminada há menos de 80 min,
 ar ≥ 1%, setpoint de pressão diferente do da janela, ou fora de Fermenting; e em todo início de task, dump,
-adição, fim de Liquid/Dry/Dynamic Hopping e lote novo. Só na RAM: um reboot recomeça a janela. Até 24 h.
+adição, fim de Liquid e lote novo (fim de Dry/Dynamic Hopping até 05/12/2026). Só na RAM: um reboot recomeça a janela. Até 24 h.
 
 Estatísticas: compartimentos horários com as somas de uma reta de mínimos quadrados.
 

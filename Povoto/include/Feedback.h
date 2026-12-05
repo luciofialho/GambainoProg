@@ -21,6 +21,9 @@ struct FeedbackVent {
   float apparentHeadspace; // L
 };
 void feedbackVent(const FeedbackVent &vent);
+// Apparent headspace per pressure band: the dump shifts it by its dH, a Liquid task or an addition clears it.
+void feedbackHeadspaceShift(float deltaL);
+void feedbackHeadspaceClear();
 // Polytropic exponent of relief sourceRelief, estimated when the next one opens, with the exponent the venting
 // test predicted for that vent (NAN = reserve in use) and its pressure at opening (gauge bar).
 void feedbackExponent(float exponent, float rmseBar, uint32_t sourceRelief, float predicted, float pOnGauge);
