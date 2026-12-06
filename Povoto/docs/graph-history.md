@@ -31,8 +31,8 @@ Firmware and LittleFS uploads remain separate operations.
 - The boot log reports restored point count, reserved PSRAM, and LittleFS
   used/total bytes. The board's actual free LittleFS space should be checked
   before relying on the full 62-day capacity.
-- `/getstatus` reports web and data LittleFS used/total/free separately (or
-  marks them shared on the legacy layout), PSRAM usage, and point count.
+- `/getstatus` reports web and data LittleFS used/total/free separately, the
+  partition table of the board (line "Partitions"), PSRAM usage, and point count.
 - `/graphs` serves `data/www/graphs.html` from LittleFS. `data/www/graphs.js`
   reads the existing `/graphs/data.csv`, removes duplicate timestamps left by
   old exports, and draws Evolution (SG, temperature, pressure, gCO2/L/d, four
@@ -97,13 +97,15 @@ Firmware and LittleFS uploads remain separate operations.
   of 3 MB (`app0` `0x10000`, `app1` `0x310000`, `0x300000` each; the firmware
   used 1.50 MB in October 2026), `spiffs` (web assets, `0x610000` +
   `0x400000` = 4 MB), `persist` (graph history and CO2 buffers, `0xa10000` +
-  `0x5e0000` = 6,160,384 B) and the coredump at `0xff0000`. The previous
-  layout (default 8 MB table: 3.19 MB slots and one shared `0x180000`
-  filesystem at `0x670000`) is still on boards not yet migrated.
-  Firmware detects whether `persist` exists in the *device's* partition table:
-  old devices continue using their single shared LittleFS; migrated devices
-  use separate mounts. No failed mount formats existing data. A fully erased
-  new `persist` partition is formatted once on first boot.
+  `0x5e0000` = 6,160,384 B) and the coredump at `0xff0000`. Since 2026-11-15
+  `partitions.csv` also has a 200 KB NVS (`app0` moved to `0x40000`; USB only,
+  scripts/migrate_nvs_200k.sh, docs/NVS-storage.md). Every board has the
+  16 MB layout with `persist` (checked 2026-12-05: FMT1, FMT2, bench and
+  Aimbere, all still with the 20 KB NVS). Since 2026-12-05 the firmware
+  requires `persist`: on the previous layout (default 8 MB table, one shared
+  filesystem) it does not mount the filesystems, and the board needs the
+  migration below. No failed mount formats existing data. A fully erased
+  `persist` partition is formatted once on first boot.
 - ElegantOTA filesystem upload selects the first `spiffs` partition, which is
   intentionally the web partition. PlatformIO normally selects the last one;
   `scripts/webfs_partition.py` redirects its `buildfs`/`uploadfs` image size

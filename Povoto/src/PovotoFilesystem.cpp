@@ -4,7 +4,6 @@
 
 namespace {
 fs::LittleFSFS persistentFS;
-bool separateDataFS = false;
 
 bool partitionIsBlank(const esp_partition_t *partition) {
   uint8_t block[256];
@@ -21,14 +20,15 @@ bool partitionIsBlank(const esp_partition_t *partition) {
 }
 
 static bool mountFilesystems() {
+  // Web pages in "spiffs", data in "persist" (16 MB table, every board since 2026-11).
   const esp_partition_t *dataPartition = esp_partition_find_first(
       ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "persist");
-  separateDataFS = dataPartition != nullptr;
+  if (!dataPartition) return false;
 
   // Never format on mount failure: an interrupted update or damaged partition
   // must not silently erase live fermentation history.
   if (!LittleFS.begin(false, "/webfs", 10, "spiffs")) return false;
-  if (separateDataFS && !persistentFS.begin(false, "/persistfs", 10, "persist")) {
+  if (!persistentFS.begin(false, "/persistfs", 10, "persist")) {
     // Only a fully erased partition may be initialized automatically. Never
     // format an existing filesystem merely because a mount failed.
     if (!partitionIsBlank(dataPartition) ||
@@ -111,10 +111,8 @@ void removeDataRecord(const char *name) {
   if (files.exists(path)) files.remove(path);
 }
 
-bool povotoHasSeparateDataFS() { return separateDataFS; }
-
 fs::LittleFSFS &povotoWebFS() { return LittleFS; }
 
 fs::LittleFSFS &povotoDataFS() {
-  return separateDataFS ? persistentFS : LittleFS;
+  return persistentFS;
 }

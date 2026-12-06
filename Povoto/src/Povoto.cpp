@@ -153,12 +153,11 @@ static char *appendPovotoStatus(char *st, size_t size) {
   const size_t dataUsed = povotoDataFS().usedBytes();
   snprintf(buf, sizeof(buf),
            "FS web: %u / %u B used (%u free)<br>"
-           "FS data: %u / %u B used (%u free)%s<br>"
+           "FS data: %u / %u B used (%u free)<br>"
            "PSRAM: %u / %u B used (%u free; largest block %u)<br>"
            "Graph: %u points<br>",
            unsigned(webUsed), unsigned(webTotal), unsigned(webTotal >= webUsed ? webTotal - webUsed : 0),
            unsigned(dataUsed), unsigned(dataTotal), unsigned(dataTotal >= dataUsed ? dataTotal - dataUsed : 0),
-           povotoHasSeparateDataFS() ? "" : " (shared with web)",
            unsigned(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) -
                     heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
            unsigned(heap_caps_get_total_size(MALLOC_CAP_SPIRAM)),
@@ -512,14 +511,11 @@ void setup() {
   registerPeerSetupRoute();
   ElegantOTA.begin(&server);
 
-  // Legacy devices mount the original shared partition; migrated devices
-  // mount independent web and persistent-data partitions. Never autoformat.
+  // Web and persistent-data partitions. Never autoformat.
   if (!povotoFilesystemBegin()) {
     Serial.println("Erro ao montar o LittleFS (web ou dados)");
     return;
   }
-  Serial.printf("LittleFS montado: %s\n",
-                povotoHasSeparateDataFS() ? "web + persist" : "legado compartilhado");
   graphHistoryBegin();
   server.begin();
 

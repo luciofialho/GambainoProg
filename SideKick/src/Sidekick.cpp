@@ -389,7 +389,6 @@ void setup() {
   IotkWifiConfig wifiConfig;   // open AP
   wifiConfig.apName = "SideKick";
   wifiConfig.onStationUp = updateDebugModeFromWiFi;
-  wifiConfig.legacyNamespace = "gmb_wifi";
   iotkWifiBegin(wifiConfig);
   loadLogSettings();
   iotkWifiAddSettingsField({"mode", "Mode (operational or debug)", 12, getDebugModeSetting, setDebugModeSetting});

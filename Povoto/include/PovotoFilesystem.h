@@ -3,10 +3,9 @@
 
 #include <LittleFS.h>
 
-// The old partition table has only "spiffs". In that case both functions
-// return the same filesystem, so one firmware can run on unmigrated devices.
+// Web pages in the "spiffs" partition, persistent data in "persist". A board without "persist"
+// (the old 8 MB table) does not mount: it needs the USB migration (docs/graph-history.md).
 bool povotoFilesystemBegin();
-bool povotoHasSeparateDataFS();
 fs::LittleFSFS &povotoWebFS();
 fs::LittleFSFS &povotoDataFS();
 

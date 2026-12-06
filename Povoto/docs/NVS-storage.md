@@ -158,8 +158,10 @@ IOTK_ESPAsyncServer, also in the SideKick and BrewCore status pages): entries
 used, free beyond the reserve page, and "NVS FULL" when only the reserve is left.
 The line "Partitions" of `/getstatus` lists the partition table the board really has (label, offset, size):
 OTA never rewrites it, so a board keeps its table until a USB migration. `nvs` of 20 KB (504 entries) is the old
-table, 200 KB the one of `partitions.csv` (scripts/migrate_nvs_200k.sh); a board without `persist` keeps the
-graph history and the records in the web filesystem ("shared with web" on the FS data line).
+table, 200 KB the one of `partitions.csv` (scripts/migrate_nvs_200k.sh; done on the bench 2026-12-05, FMT1,
+FMT2 and Aimbere still 20 KB). A USB upload writes app0 and otadata at the offsets of `partitions.csv` only
+through `scripts/app_offset.py` (the espressif32 6.4.0 builder uses 0x10000 and 0xe000, inside the 200 KB
+NVS). A board without `persist` does not mount the filesystems (docs/graph-history.md).
 
 Triggered action rules (internally "automatic set points", AutoSetpoints.cpp):
 one record with the eight rules (NAN = empty field) and their trigger times
