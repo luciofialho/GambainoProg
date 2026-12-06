@@ -23,7 +23,7 @@ enum class Reset : uint8_t { None, Target, Disabled, NotAllowed, SensorFault, Co
 enum class Break : uint8_t { None, Sensor, Gap, Jump, Suspended };
 inline const char *resetName(Reset r) {
   switch (r) {
-    case Reset::Target: return "target change";
+    case Reset::Target: return "target change (drop kept)";
     case Reset::Disabled: return "option disabled";
     case Reset::NotAllowed: return "mode, ramp or no target";
     case Reset::SensorFault: return "sensor fault over 60 s";
@@ -75,6 +75,16 @@ inline bool validLearning(const Learned &v) {
       (v.regulated || (v.center == 0 && v.riseSamples == 0)) &&
       !v.reserved[0] && !v.reserved[1] && !v.reserved[2];
 }
+// A direct target change. The estimates are deltas from the target: the drop
+// (and its recovery time) carries over as a single observation, so the next
+// response at the new target weighs half. Center (heat load against the
+// ambient) and rise belong to the old target; the approach starts over.
+inline Learned retargeted(Learned v) {
+  v.center = v.rise = 0; v.riseSamples = v.risePositive = v.regulated = 0;
+  if (v.dropSamples) v.dropSamples = 1;
+  else v.recoveryMs = 0;
+  return v;
+}
 
 class Controller {
  public:
@@ -95,21 +105,22 @@ class Controller {
     const bool guard = keepRecovery && guard_;
     const uint32_t guardSince = guardSince_;
     const uint32_t guardDuration = guardDuration_;
-    const bool faulty = faulty_, suspended = suspended_;
+    const bool faulty = faulty_, suspended = suspended_, ramp = ramp_;
     const uint32_t faultSince = faultSince_, now = now_;
     *this = Controller();
     targetKnown_ = known; target_ = target; state_ = state;
     guard_ = guard; guardSince_ = guardSince; guardDuration_ = guardDuration;
     faulty_ = faulty; faultSince_ = faultSince; suspended_ = suspended;
-    events_ = events; now_ = now;
+    events_ = events; now_ = now; ramp_ = ramp;
   }
 
-  // eligible: mode, constant target (no ramp). suspended: overrides or debug,
-  // estimates kept but not used. sensorValid: Dallas reading of this call.
+  // eligible: mode and a target. suspended: overrides or debug, estimates kept
+  // but not used. sensorValid: Dallas reading of this call. ramp: a slow target
+  // is active; rampStep: this call's target change came from the ramp itself.
   void observe(uint32_t now, float temperature, float target, bool enabled,
                bool eligible, State state, bool timedPause, bool suspended = false,
-               bool sensorValid = true) {
-    now_ = now;
+               bool sensorValid = true, bool ramp = false, bool rampStep = false) {
+    now_ = now; ramp_ = ramp;
     if (!enabled) {
       // An unchecked Settings option is a complete bypass, including pending
       // recovery gates. It may not affect the legacy controller.
@@ -118,8 +129,12 @@ class Controller {
     if (!isfinite(target)) {
       reset(Reset::NotAllowed, true); available_ = false; state_ = state; return;
     }
-    if (!targetKnown_ || target != target_) {
-      reset(Reset::Target); targetKnown_ = true; target_ = target; state_ = state;
+    if (!targetKnown_) { targetKnown_ = true; target_ = target; }
+    else if (target != target_) {
+      // The thresholds are deltas from the target: a ramp step only moves the
+      // reference. Any other change keeps the drop, with reduced confidence.
+      if (rampStep) target_ = target;
+      else retarget(target, state);
     }
     if (!eligible) {
       reset(Reset::NotAllowed, true);
@@ -180,7 +195,9 @@ class Controller {
     if (cycle_) {
       integral_ += double(0.5f * (lastTemperature_ + temperature)) * elapsed;
       duration_ += elapsed;
-      if (state == Heating) cycleValid_ = false;
+      // A mean against a moving target measures the ramp's lag, not a
+      // regulation offset: the center is applied but frozen in a ramp.
+      if (state == Heating || ramp_) cycleValid_ = false;
       if (duration_ > 24 * 60 * Minute) cycle_ = false;
     }
     lastSample_ = now; lastTemperature_ = temperature;
@@ -317,6 +334,12 @@ class Controller {
   }
 
  private:
+  void retarget(float target, State state) {
+    const Learned kept = retargeted(learned());
+    reset(Reset::Target);
+    targetKnown_ = true; target_ = target; state_ = state;
+    drop_ = kept.drop; dropSamples_ = kept.dropSamples; recoveryMs_ = kept.recoveryMs;
+  }
   // Drops the observations in progress (peak, valley, cycle mean, trend) and
   // the pulse being followed; the estimates stay. resume() re-anchors.
   void interrupt(Break reason) {
@@ -389,7 +412,7 @@ class Controller {
       interruptCoast(now);
       const bool fresh = ready_ && !lastTimedPause_;
       if (fresh) {
-        if (cycle_ && cycleValid_ && duration_ >= 10 * Minute) {
+        if (cycle_ && cycleValid_ && !ramp_ && duration_ >= 10 * Minute) {
           const float error = target_ - float(integral_ / duration_);
           center_ = bound(center_ + bound(0.25f * error, -0.05f, 0.05f), -0.2f, 0.2f);
         }
@@ -429,7 +452,7 @@ class Controller {
   }
 
   bool targetKnown_ = false, available_ = false, tracking_ = false, ready_ = false;
-  bool paused_ = false, suspended_ = false, faulty_ = false;
+  bool paused_ = false, suspended_ = false, faulty_ = false, ramp_ = false;
   uint32_t faultSince_ = 0, now_ = 0;
   Events events_;
   float target_ = 0, lastTemperature_ = 0;

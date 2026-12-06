@@ -11,10 +11,12 @@ struct Rig {
   float temperature = 13, target = 13;
   State state = Idle;
   bool enabled = true, eligible = true, timed = false, suspended = false, sensor = true;
+  bool slow = false, step = false;   // slow target active; target moved by the ramp
   void tick(float t) {
     now += 1000; temperature = t;
-    c.observe(now, t, target, enabled, eligible, state, timed, suspended, sensor);
+    c.observe(now, t, target, enabled, eligible, state, timed, suspended, sensor, slow, step);
   }
+  void rampStep(float to) { target = to; step = true; tick(temperature); step = false; }
   void hold(unsigned seconds, float t) { for (unsigned i = 0; i < seconds; ++i) tick(t); }
   void ramp(unsigned seconds, float to) {
     const float from = temperature;
@@ -223,7 +225,9 @@ int main() {
     r.ramp(120, 13.0f);
     assert(r.c.riseSamples() == 1 && r.c.center() == 0);
     r.target = 8; r.tick(13.0f);
-    assert(!r.c.active() && r.c.dropSamples() == 0 && r.c.drop() == 0);
+    // A direct change keeps the drop as one sample; rise and center are dropped.
+    assert(!r.c.active() && r.c.dropSamples() == 1 && r.c.drop() == learned);
+    assert(r.c.riseSamples() == 0 && r.c.center() == 0);
   }
   {
     Rig r; r.state = Cooling; r.tick(15); r.hold(30, 15);
@@ -283,12 +287,16 @@ int main() {
         if (t <= lo) assert(t <= cut);
     }
     assert(r.c.offThreshold(12.7f, 13.3f) > 12.7f);
+    const float drop = r.c.drop();
     r.target = 8; r.tick(13.25f);
-    assert(!r.c.active() && r.c.drop() == 0 && r.c.rise() == 0 && r.c.center() == 0);
+    assert(!r.c.active() && r.c.drop() == drop && r.c.rise() == 0 && r.c.center() == 0);
+    assert(r.c.events().lastReset == Reset::Target);
     assert(r.c.onThreshold(8.3f, 7.7f) == 8.3f);
     assert(r.c.offThreshold(7.7f, 8.3f) == 7.7f);
     r.ramp(900, 8.2f); assert(r.c.active());
-    assert(r.c.dropSamples() == 0); // Approach did not train an old-target pulse.
+    assert(r.c.dropSamples() == 1 && r.c.drop() == drop); // Approach did not train an old-target pulse.
+    // The kept drop anticipates the cut on arrival, from the new target.
+    assert(fabsf(r.c.offThreshold(7.7f, 8.3f) - fminf(7.7f + drop, 8.3f - 2 * Controller::Quantum)) < 1e-4f);
   }
   {
     Rig r; r.cycle(); r.eligible = false; r.hold(300, 13);
@@ -446,5 +454,67 @@ int main() {
       else assert(fabsf(on2 - 6.3f) < 1e-5f && fabsf(off2 - 5.75f) < 1e-5f);
     }
   }
-  puts("Adaptive temperature: cutoffs, learning, noise, state changes, recovery and rollover passed.");
+  {
+    // Slow ramp (06/12: 21 C, about 5 C/day down): the estimates are deltas
+    // from the target and follow it step by step.
+    Rig r; r.cycle(); r.cycle();
+    const float drop = r.c.drop(), center = r.c.center();
+    const uint16_t drops = r.c.dropSamples();
+    const uint8_t rises = r.c.riseSamples();
+    const float off = r.c.offThreshold(12.7f, 13.3f) - 13, on = r.c.onThreshold(13.3f, 12.7f) - 13;
+    r.state = Idle; r.tick(13.1f); r.c.coolingStopped(r.now, true);
+    r.slow = true;
+    for (float t = 12.9f; t > 12.45f; t -= .1f) { r.rampStep(t); r.hold(60, r.temperature); }
+    const float target = r.target;
+    assert(r.c.active() && r.c.events().resets == 0);
+    assert(r.c.drop() == drop && r.c.center() == center && r.c.dropSamples() == drops);
+    assert(r.c.riseSamples() == rises);
+    assert(fabsf(r.c.offThreshold(target - .3f, target + .3f) - target - off) < 1e-4f);
+    assert(fabsf(r.c.onThreshold(target + .3f, target - .3f) - target - on) < 1e-4f);
+    // The legacy cut widened by the descent does not pull the adaptive one down.
+    assert(fabsf(r.c.offThreshold(target - .6f, target + .3f) - target - off) < 1e-4f);
+    // The recovery gate follows the moving target instead of ending at a step.
+    assert(!r.c.allowHeat(r.now, target - .4f, target));
+    // The ramp's end is its last step: nothing is discarded.
+    r.slow = false; r.rampStep(target - .05f);
+    assert(r.c.active() && r.c.dropSamples() == drops && r.c.center() == center);
+    // A direct change cancelling a ramp reduces the estimates.
+    r.slow = true; r.tick(r.temperature); r.slow = false; r.target = 12; r.tick(r.temperature);
+    assert(r.c.dropSamples() == 1 && r.c.drop() == drop && r.c.center() == 0 && r.c.riseSamples() == 0);
+    assert(r.c.events().resets == 1 && r.c.events().lastReset == Reset::Target);
+  }
+  {
+    // In a ramp the center is applied but frozen; drop and rise keep learning.
+    Rig r; r.cycle(); r.cycle();
+    const float center = r.c.center();
+    const uint16_t drops = r.c.dropSamples();
+    assert(center > 0);
+    r.slow = true;
+    for (unsigned i = 0; i < 3; ++i) r.cycle();
+    assert(r.c.center() == center && r.c.dropSamples() == drops + 3);
+    // After the ramp the cycle that included ramp time is not counted; the
+    // next complete one corrects the center again.
+    r.slow = false; r.cycle();
+    assert(r.c.center() == center);
+    r.cycle();
+    assert(r.c.center() != center);
+  }
+  {
+    // After a direct change the next observed drop weighs half.
+    Learned v; v.drop = .6f; v.dropSamples = 20; v.center = .1f; v.regulated = 1;
+    v.rise = .05f; v.riseSamples = 5; v.risePositive = 3; v.recoveryMs = 600000;
+    const Learned k = retargeted(v);
+    assert(validLearning(k) && k.drop == .6f && k.dropSamples == 1 && k.recoveryMs == 600000);
+    assert(k.center == 0 && k.rise == 0 && k.riseSamples == 0 && k.risePositive == 0 && !k.regulated);
+    Learned none; none.recoveryMs = 600000;
+    assert(!hasLearning(retargeted(none)) && retargeted(none).recoveryMs == 0);
+    Field f; f.target = 18.5f;
+    f.c.observe(f.now, 18.25f, 18.5f, true, true, Idle, false);
+    assert(f.c.restore(v, f.now, 18.25f, 18.5f, Idle));
+    f.target = 18; f.now += 1000; f.c.observe(f.now, 18.25f, 18, true, true, Idle, false);
+    assert(f.c.dropSamples() == 1 && f.c.drop() == .6f && f.c.center() == 0);
+    f.temperature = 18.25f; f.pulse(35 * 60);
+    assert(f.c.dropSamples() == 2);
+  }
+  puts("Adaptive temperature: cutoffs, learning, noise, state changes, ramps, recovery and rollover passed.");
 }

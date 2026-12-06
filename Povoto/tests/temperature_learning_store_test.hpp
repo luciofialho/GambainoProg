@@ -30,9 +30,10 @@ struct Rig {
   MemoryStorage storage;
   Controller c;
   Input in;
+  bool slow = false;
   Rig() {
     in.allowed = in.sensorValid = true; in.temperature = 12.5f;
-    in.context.target = 13; in.context.mode = 2; in.context.batch = 42;
+    in.target = 13; in.context.mode = 2; in.context.batch = 42;
     in.context.vesselVolume = 200;
     in.context.sensor[0] = 0x28; in.context.cooling[0] = 15;
     in.epoch = 1700000000;
@@ -46,9 +47,13 @@ struct Rig {
   void tick(uint32_t step = 1000) {
     in.now += step;
     if (in.epoch) in.epoch += step / 1000;
-    c.observe(in.now, in.temperature, in.context.target, in.allowed, in.allowed,
-              in.state, in.timedPause, in.suspended, in.sensorValid);
+    c.observe(in.now, in.temperature, in.target, in.allowed, in.allowed,
+              in.state, in.timedPause, in.suspended, in.sensorValid, slow, in.rampStep);
     keeper.update(storage, c, in);
+  }
+  // A target change by the ramp (step) or a direct one.
+  void retarget(float target, bool step) {
+    in.target = target; in.rampStep = step; tick(); in.rampStep = false;
   }
   void hold(unsigned seconds) { for (unsigned i = 0; i < seconds; ++i) tick(); }
 };
@@ -98,7 +103,7 @@ int main() {
     Rig r; const Snapshot original = r.storage.saved;
     r.in.epoch = 0; r.hold(120);
     auto fresh = original.learned; fresh.drop = .3f; fresh.dropSamples = 5;
-    assert(r.c.restore(fresh, r.in.now, r.in.temperature, r.in.context.target, Idle));
+    assert(r.c.restore(fresh, r.in.now, r.in.temperature, r.in.target, Idle));
     r.hold(3600);
     assert(r.c.dropSamples() == 5 && r.storage.writes == 0 && r.storage.clears == 0);
     assert(!memcmp(&original, &r.storage.saved, sizeof(original)));
@@ -114,8 +119,38 @@ int main() {
     assert(r.c.dropSamples() == 1 && r.c.center() == 0); // Undated saved records remain a separate case.
   }
   {
-    Rig r; r.in.epoch = 0; r.hold(120); r.in.context.target = 8; r.tick();
+    Rig r; r.in.epoch = 0; r.hold(120); ++r.in.context.batch; r.tick();
     assert(!r.storage.present); // Context invalidation must not wait for NTP.
+  }
+  {
+    // A direct target change while the checkpoint waits for NTP reduces it as
+    // the controller reduces its own estimates.
+    Rig r; r.in.epoch = 0; r.hold(120); r.retarget(12.8f, false);
+    assert(r.storage.present && !strcmp(r.keeper.status(), "pending restore"));
+    r.in.epoch = 1700000200; r.tick();
+    assert(r.c.dropSamples() == 1 && r.c.drop() == .22f && r.c.center() == 0);
+    assert(r.c.riseSamples() == 0 && r.c.learning());
+    assert(r.storage.writes == 1 && r.storage.saved.learned.dropSamples == 1);
+  }
+  {
+    // Ramp steps (target and slow target in NVS) keep it whole.
+    Rig r; r.slow = true; r.in.epoch = 0; r.hold(120);
+    r.retarget(12.9f, true); r.hold(30); r.retarget(12.8f, true);
+    r.in.epoch = 1700000200; r.tick();
+    assert(r.c.dropSamples() == 4 && r.c.center() == .03f && r.c.riseSamples() == 3);
+    assert(!strcmp(r.keeper.status(), "restored"));
+  }
+  {
+    // After the restore: a ramp step changes nothing stored; a direct change
+    // rewrites the reduced estimates.
+    Rig r; r.hold(11); assert(r.c.dropSamples() == 4);
+    r.slow = true; r.retarget(12.9f, true); r.hold(30);
+    assert(r.storage.present && r.storage.writes == 0 && r.storage.clears == 0);
+    assert(r.c.dropSamples() == 4 && r.c.center() == .03f);
+    r.slow = false; r.retarget(12.5f, false);
+    assert(r.storage.present && r.storage.writes == 1 && r.storage.clears == 0);
+    assert(r.storage.saved.learned.dropSamples == 1 && r.storage.saved.learned.center == 0);
+    assert(r.storage.saved.valid());
   }
   {
     Rig r; r.in.epoch = 0; r.hold(120); r.in.sensorValid = false; r.tick();
@@ -148,9 +183,8 @@ int main() {
     r.storage.saved.seal(); r.hold(11);
     assert(r.c.dropSamples() == 0 && !r.storage.present);
   }
-  for (unsigned field = 0; field < 7; ++field) {
+  for (unsigned field = 1; field < 7; ++field) {
     Rig r; r.hold(11); assert(r.c.dropSamples() == 4);
-    if (field == 0) r.in.context.target = 8;
     if (field == 1) ++r.in.context.batch;
     if (field == 2) ++r.in.context.sensor[0];
     if (field == 3) r.in.context.cooling[0] = 20;
@@ -160,9 +194,10 @@ int main() {
     r.tick(); assert(!r.storage.present && r.c.dropSamples() == 0);
   }
   {
-    Rig r; r.in.context.target = 8; r.tick();
-    r.in.context.target = 13; r.hold(11);
-    assert(r.c.dropSamples() == 0 && !r.storage.present); // No resurrection on return to target.
+    Rig r; r.in.temperature = 12.8f; r.in.target = 8; r.tick();
+    r.in.target = 13; r.hold(11);
+    // No full resurrection on return to the target: the change reduced it.
+    assert(r.c.dropSamples() == 1 && r.c.center() == 0 && r.c.riseSamples() == 0);
   }
   {
     Rig r; r.in.sensorValid = false; r.hold(5);
@@ -193,7 +228,7 @@ int main() {
   }
   {
     Rig r; r.in.allowed = false; r.tick(); r.in.allowed = true; r.hold(11);
-    assert(!r.storage.present && r.c.dropSamples() == 0); // Off/ramp/disabled bypass.
+    assert(!r.storage.present && r.c.dropSamples() == 0); // Off/disabled bypass.
   }
   {
     Rig r; r.hold(11);

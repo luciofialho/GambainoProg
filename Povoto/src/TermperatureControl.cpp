@@ -379,7 +379,9 @@ void temperatureControl() {
   }
 
 
-  // Process slow target changes
+  // Process slow target changes. rampStep tells the adaptive control that the
+  // target moved by the ramp (estimates kept), not by a direct change.
+  bool rampStep = false;
   if (SetPointData.setPointSlowTemp != NOTaTEMP) {
     if (lastTargetChange==0)
       lastTargetChange = millis();
@@ -394,6 +396,7 @@ void temperatureControl() {
             SetPointData.setPointSlowTemp = NOTaTEMP;
           }
           lastTargetChange = millis();
+          rampStep = true;
         }
         else if (SetPointData.setPointSlowTemp > SetPointData.setPointTemp) {
           if (SetPointData.setPointSlowTemp > SetPointData.setPointTemp+0.1)
@@ -403,6 +406,7 @@ void temperatureControl() {
             SetPointData.setPointSlowTemp = NOTaTEMP;
           }
           lastTargetChange = millis();
+          rampStep = true;
         }
 
         needsToWriteNIV = true;
@@ -420,10 +424,10 @@ void temperatureControl() {
   updateTemperatureStability();
 
 
+  // Ramps included: the learned deltas follow the moving target.
   const bool adaptiveAllowed =
       (SetPointData.mode == MODE_FERMENTING || SetPointData.mode == MODE_CONDITIONING ||
-       SetPointData.mode == MODE_MANUAL) && SetPointData.setPointSlowTemp == NOTaTEMP &&
-      SetPointData.setPointTemp != NOTaTEMP;
+       SetPointData.mode == MODE_MANUAL) && SetPointData.setPointTemp != NOTaTEMP;
   // Overrides and debug suspend the adaptive control; the estimates are kept.
   const bool adaptiveSuspended = debugging || debugTemperatureOverride ||
       ControlData.chillerOverride != 0 || ControlData.heaterOverride != 0;
@@ -433,9 +437,9 @@ void temperatureControl() {
       digitalRead(PINCHILLER) ? AdaptiveTemperature::Cooling : AdaptiveTemperature::Idle;
   adaptiveTemperature.observe(millis(), ControlData.temperature, SetPointData.setPointTemp,
       FMTData.adaptiveTemperature, adaptiveAllowed, relayState, interruptedCooling,
-      adaptiveSuspended, adaptiveSensorValid);
+      adaptiveSuspended, adaptiveSensorValid, SetPointData.setPointSlowTemp != NOTaTEMP, rampStep);
   updateTemperatureLearning(adaptiveTemperature, FMTData.adaptiveTemperature && adaptiveAllowed,
-      adaptiveSuspended, adaptiveSensorValid, relayState, interruptedCooling);
+      adaptiveSuspended, adaptiveSensorValid, relayState, interruptedCooling, rampStep);
   bool anticipatedStop = false;
   lastChillOn = lastChillOff = lastLegacyOn = lastLegacyOff = NAN;
   lastHeatBlocked = false;

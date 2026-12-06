@@ -124,11 +124,37 @@ em malha fechada desses ganhos. Quando o centro encontra os limites originais,
 a correção fica limitada; não autoriza resfriamento adicional para eliminar o
 erro restante.
 
-## Mudança de alvo e situações sem aprendizado
+## Mudança de alvo, rampas e situações sem aprendizado
 
-Qualquer mudança efetiva do alvo apaga subida, queda, centro, contagens e janela
-de velocidade. Não há transferência parcial entre 19 °C e 13 °C. Rampas não
-geram aprendizado. Na aproximação a um alvo constante, começa a observar a
+Queda, subida e centro são deltas em relação ao alvo: os limiares são sempre
+calculados sobre o alvo do momento.
+
+**Rampa (alvo lento).** Os degraus de 0,1 °C e o ajuste final para o alvo lento
+só movem a referência: nada é descartado e os limiares acompanham o alvo. Queda
+e subida continuam aprendendo (são excursões da temperatura depois do corte ou
+da partida). O centro continua aplicado, mas não é atualizado: a média de um
+ciclo contra um alvo que se move mede o atraso da rampa, não um desvio da
+regulação. Um ciclo que incluiu tempo de rampa não corrige o centro; volta a
+corrigir no ciclo completo seguinte ao fim da rampa. A regra original alarga em
+FMTOFFSET o lado para onde o alvo anda (corte em alvo − 0,6 na descida, partida
+em alvo + 0,6 na subida); com o adaptativo o controle continua centrado no alvo
+do momento, dentro dos limites originais. Na descida o corte adaptativo fica
+acima do alargado; na subida o frio parte em alvo + 0,3 em vez de + 0,6. No
+lote de 06/12/2026 (FMT1, 21 °C, rampa de ~5 °C/dia) o descarte na rampa levou
+o corte para alvo − 0,5 e o vale a cerca de 1 °C abaixo do alvo.
+
+**Mudança direta** (qualquer tamanho; inclui a que cancela uma rampa e o alvo
+atual que muda junto com o início de uma rampa). Mantém a queda e o tempo de
+recuperação com confiança de uma observação: a primeira resposta no alvo novo
+pesa metade, depois vale a média simples até três. Zera centro (carga térmica
+contra o ambiente, própria do alvo; 0,188 em 18 °C e 0,054 em 21 °C no mesmo
+lote) e subida, cancela a espera de recuperação e recomeça a aproximação. A
+queda é a que menos muda com o alvo (0,386 em 18 °C; primeira observação em
+21 °C, 0,375). Uma queda herdada maior que a real corta cedo (temperatura acima
+do alvo e mais partidas até a revisão); menor, corta mais tarde, no máximo no
+corte original.
+
+Na aproximação a um alvo constante, começa a observar a
 partir de 2,5 °C acima dele (inclusive). Nessa fase aprende **somente a queda
 residual em pausas temporizadas do frio**, não em um IDLE comum. O desligamento
 precisa ser observado entre o alvo e alvo + 2,5 °C; entrar nessa faixa já durante
@@ -175,7 +201,7 @@ aprendizado. Ao final, o acompanhamento recomeça como depois de uma
 interrupção. `/temperaturestatus` informa `suspended (debug)` ou
 `paused (estimates kept)`.
 
-Modo Off, transferência, rampas e opção desabilitada descartam aprendizado e
+Modo Off, transferência e opção desabilitada descartam aprendizado e
 observações, inclusive na NVS. Retomar o automático começa pela regra anterior.
 Fermenting, Conditioning e Manual control podem usar o adaptativo. Não modifica
 pressão, headspace, CO2 ou SG. Um reinício pode recuperar as estimativas
@@ -216,19 +242,23 @@ aprendizado de inércia do aquecedor.
 A opção `FMTData.adaptiveTemperature` continua na chave booleana `adaptiveTemp`
 em `pvt_settings`, ausente = false. Backup JSON inclui `adaptiveTemperature`;
 arquivos antigos mantêm a opção atual. O aprendizado tem um registro separado,
-`pvt_temp/learn`, de 96 bytes, com versão (2) e checksum; um registro da
-versão 1 (104 bytes) é descartado. Não faz parte do backup
+`pvt_temp/learn`, de 92 bytes, com versão (3) e checksum; registros de versões
+anteriores são descartados (um reaprendizado). Não faz parte do backup
 de Settings, não muda schema, partições nem arquivos da partição persist.
 
 O registro guarda queda, subida, centro, contagens, confirmações da subida,
-tempo estimado de recuperação e se já entrou em regulação. Também guarda alvo,
+tempo estimado de recuperação e se já entrou em regulação. Também guarda
 modo, identidade do lote (número, data e nome), volume do tanque, ROM do
 termômetro do fermentador e configurações dos ciclos de frio/calor. Qualquer
 diferença nesse contexto descarta a cópia e o aprendizado em RAM. Volume inicial
 e volume removido por Dump não fazem parte: um Dump ou a correção do volume
-inicial não alteram a resposta o bastante para reaprender. Novo lote, reset do ciclo de controle, factory reset e
-reescrita de schema também invalidam o registro. Voltar ao alvo anterior não
-recupera um aprendizado já descartado.
+inicial não alteram a resposta o bastante para reaprender. O alvo também não:
+um degrau de rampa não muda o registro, e uma mudança direta reduz as
+estimativas em RAM, que regravam o registro. Uma mudança direta antes da
+recuperação do boot (por exemplo, esperando o NTP) reduz o registro do mesmo
+modo ao recuperá-lo; degraus de rampa nesse intervalo não. Novo lote, reset do
+ciclo de controle, factory reset e reescrita de schema também invalidam o
+registro. Voltar ao alvo anterior não recupera o que foi descartado.
 
 Após reiniciar, lê o registro **uma única vez** e exige dez segundos de leituras
 válidas, sem saltos maiores que 0,5 °C ou lacunas maiores que cinco segundos.
@@ -277,8 +307,8 @@ reaprende normalmente.
 `restored`, `restored (drop only)`, `saved`, `empty` ou `invalidating`.
 
 Também informa quantas vezes as estimativas foram descartadas desde o boot, com
-o último motivo e há quanto tempo (`Learning discarded`: mudança de alvo, opção
-desabilitada, modo/rampa/sem alvo, falha de sensor acima de 60 s, mudança de
+o último motivo e há quanto tempo (`Learning discarded`: mudança direta de alvo,
+com a queda mantida, opção desabilitada, modo/sem alvo, falha de sensor acima de 60 s, mudança de
 lote ou Settings, reset de lote ou ciclo), e quantas vezes as observações foram
 interrompidas mantendo as estimativas (`Observations interrupted`: leitura
 inválida, intervalo do controle acima de 5 s, salto acima de 0,5 °C, override
@@ -336,7 +366,8 @@ No Windows sem compilador nativo, `pip install ziglang` e
 otimização (`-O1` ou mais) o zig define `NDEBUG` e os `assert` somem, e o teste
 "passa" sem verificar nada.
 
-O teste verifica limites originais, aprendizado e centro, mudanças de alvo,
+O teste verifica limites originais, aprendizado e centro, mudanças de alvo e
+rampas,
 suspensão, oscilação de um degrau, tendência em todos os estados, dados
 interrompidos, recuperação com saída do modo adaptativo, falhas e rollover de
 millis. Também verifica pausas na aproximação até 2,5 °C acima do alvo,
