@@ -453,76 +453,105 @@ void doReliefDataLog(const ReliefLogData &data) {
   snprintf(batchStr, sizeof(batchStr), "%03d", batchNum);
 
   if (!headerWritten) {
+    // Bytes of the header as IOTK_GLog builds it, against the packet limit (MAXPACKETSIZE): the JSON
+    // of GLogBegin, the quoted time stamp, each name quoted after a comma and the closing "]}".
+    size_t headerBytes = strlen("{\"folderName\":\"\",\"spreadsheetName\":\"\",\"sheetName\":\"\",\"values\":[") +
+                         strlen(datalogFolderNameInUse) + strlen(batchStr) + strlen("Relief") +
+                         strlen("\"2026-12-06T00:00:00\"") + strlen("]}");
+    auto column = [&headerBytes](const char *name) {
+      GLogAddData(name);
+      headerBytes += strlen(name) + 3;
+    };
     GLogBegin(datalogFolderNameInUse, batchStr, "Relief");
     GLogAddTimeStamp();
-    GLogAddData("FMT");
-    GLogAddData("ReliefNumber");
-    GLogAddData("ValveOpenedMillis");
-    GLogAddData("Temperature");
-    GLogAddData("PressureTarget");
-    GLogAddData("AtmosphericPressure");
-    GLogAddData("AtmosphericPressureSource");
-    GLogAddData("EnvironmentTemperature");
-    GLogAddData("GasTemperature");        // flow and headspace moles (docs/vent.md)
-    GLogAddData("GasTemperatureSource");  // headspace or liquid
-    GLogAddData("EffectiveVentingExponent");
-    GLogAddData("PressureOnReliefMeasured");
-    GLogAddData("CurrentOnReliefMeasured");
-    GLogAddData("PressureReachedTarget");
-    GLogAddData("PressureReachedTargetMillis");
-    GLogAddData("PressureOnReliefExtrapolated");
-    GLogAddData("PressureAfterRelief");
-    GLogAddData("PressureAfterReliefMillis");
-    GLogAddData("CurrentAfterRelief");
-    GLogAddData("AdjustedPressureAfterRelief");
-    GLogAddData("VentEstimatedSeconds");
-    GLogAddData("VentSafetySeconds");
-    GLogAddData("VentPlannedSeconds");
-    GLogAddData("VentLimit");             // estimate, minimum or safety
-    GLogAddData("VentHeadspaceForTime");
-    GLogAddData("VentRealSeconds");
-    GLogAddData("VentMeanPressure");
-    GLogAddData("VentCoolingFactor");
-    GLogAddData("VentFlowConstant");
-    GLogAddData("FlowLevelFactor");
-    GLogAddData("VentFlowMols");
-    GLogAddData("VentFermenterSideMols"); // settled drop x reference headspace / RT
-    GLogAddData("VentCounted");           // flow, fermenter-side or none
-    GLogAddData("VentDropPercent");
-    GLogAddData("VentTargetDropPercent");
-    GLogAddData("VentVaporFraction");
-    GLogAddData("EjectedMolsWithVaporAtLog");
-    GLogAddData("InstantPressureDropFactor");
-    GLogAddData("HeadSpaceVolume");
-    GLogAddData("BeerVolume");
-    GLogAddData("EjectedMolsAtLog");
-    GLogAddData("TotalEjectedMols");
-    GLogAddData("HeadSpaceCO2Mols");
-    GLogAddData("DissolvedCO2Mols");
-    GLogAddData("TotalCO2Mols");
-    GLogAddData("CO2AdjustMols"); // SG readings, not in TotalCO2Mols
-    GLogAddData("BeerSG");
-    GLogAddData("GasHeadspaceUpdateStatus");
-    GLogAddData("PolytropicEstimatedExponent");
-    GLogAddData("PolytropicSampleCount");
-    GLogAddData("PolytropicFitRMSEBar");
-    GLogAddData("PolytropicBackExtrapolatedPressure"); // parabola at the post-relief reading (bar)
-    GLogAddData("PolytropicFitSlopeBarPerMinute");
-    GLogAddData("PolytropicFitCurvature");             // bar/min^2
+    column("FMT");
+    column("ReliefNumber");
+    column("ValveOpenedMillis");
+    column("Temperature");
+    column("PressureTarget");
+    column("AtmosphericPressure");
+    column("AtmosphericPressureSource");
+    column("EnvironmentTemperature");
+    column("GasTemperature");        // flow and headspace moles (docs/vent.md)
+    column("GasTemperatureSource");  // headspace or liquid
+    column("EffectiveVentingExponent");
+    column("PressureOnReliefMeasured");
+    column("CurrentOnReliefMeasured");
+    column("PressureReachedTarget");
+    column("PressureReachedTargetMillis");
+    column("PressureOnReliefExtrapolated");
+    column("PressureAfterRelief");
+    column("PressureAfterReliefMillis");
+    column("CurrentAfterRelief");
+    column("AdjustedPressureAfterRelief");
+    column("VentEstimatedSeconds");
+    column("VentSafetySeconds");
+    column("VentPlannedSeconds");
+    column("VentLimit");             // estimate, minimum or safety
+    column("VentHeadspaceForTime");
+    column("VentRealSeconds");
+    column("VentMeanPressure");
+    column("VentCoolingFactor");
+    column("VentFlowConstant");
+    column("FlowLevelFactor");
+    column("VentFlowMols");
+    column("VentFermenterSideMols"); // settled drop x reference headspace / RT
+    column("VentCounted");           // flow, fermenter-side or none
+    column("VentDropPercent");
+    column("VentTargetDropPercent");
+    column("VentVaporFraction");
+    column("EjectedMolsWithVaporAtLog");
+    column("InstantPressureDropFactor");
+    column("HeadSpaceVolume");
+    column("BeerVolume");
+    column("EjectedMolsAtLog");
+    column("TotalEjectedMols");
+    column("HeadSpaceCO2Mols");
+    column("DissolvedCO2Mols");
+    column("TotalCO2Mols");
+    column("CO2AdjustMols"); // SG readings, not in TotalCO2Mols
+    column("BeerSG");
+    column("GasHeadspaceUpdateStatus");
+    column("PolytropicEstimatedExponent");
+    column("PolytropicSampleCount");
+    column("PolytropicFitRMSEBar");
+    column("PolytropicBackExtrapolatedPressure"); // parabola at the post-relief reading (bar)
+    column("PolytropicFitSlopeBarPerMinute");
+    column("PolytropicFitCurvature");             // bar/min^2
     // [DAILY-HS] HeadSpaceVolume above is the applied value.
-    GLogAddData("HeadSpaceMeasured");     // apparent headspace that fed the 24-hour average
-    GLogAddData("HeadSpaceApparent");     // flow moles / settled drop (passive dirt monitor)
-    GLogAddData("HeadSpaceEMA");
-    GLogAddData("HeadSpaceDaily");
-    GLogAddData("DailyHours");
-    GLogAddData("DailyState");
-    GLogAddData("ReliefDropRatio"); // fermenter side / flow model (docs/alarms.md)
-    GLogAddData("ReliefCheck");     // ok, partial, no-effect or empty (not checked)
-    GLogAddData("VentAirFraction"); // air of the filling in the vented gas (docs/vent.md, section 4)
-    GLogAddData("VentAirMols");     // counted moles x VentAirFraction (not CO2)
-    GLogAddData("VentExponentPhi");    // EffectiveVentingExponent = 1 + (gamma - 1) phi (docs/vent.md, section 1)
-    GLogAddData("VentExponentSource"); // curve, curve-edge (P or t held at the test range) or reserve
-    GLogAddData("VentReadingDelayMs"); // reading after closing (VENT_CLOSE_READING_MS)
+    column("HeadSpaceMeasured");     // apparent headspace that fed the 24-hour average
+    column("HeadSpaceApparent");     // flow moles / settled drop (passive dirt monitor)
+    column("HeadSpaceEMA");
+    column("HeadSpaceDaily");
+    column("DailyHours");
+    column("DailyState");
+    column("ReliefDropRatio"); // fermenter side / flow model (docs/alarms.md)
+    column("ReliefCheck");     // ok, partial, no-effect or empty (not checked)
+    column("VentAirFraction"); // air of the filling in the vented gas (docs/vent.md, section 4)
+    column("VentAirMols");     // counted moles x VentAirFraction (not CO2)
+    column("VentExponentPhi");    // EffectiveVentingExponent = 1 + (gamma - 1) phi (docs/vent.md, section 1)
+    column("VentExponentSource"); // curve, curve-edge (P or t held at the test range) or reserve
+    column("VentReadingDelayMs"); // reading after closing (VENT_CLOSE_READING_MS)
+    // Log only (docs/vent.md, section 9), from here on.
+    column("PolytropicSourceRelief"); // the vent of the Polytropic* and PostVent* columns (the previous one)
+    column("FMTVolume");
+    column("VRef");
+    column("PhiA");
+    column("PhiB");
+    column("PhiC");
+    column("FlowCurveK");
+    column("FlowCurveBeta");
+    column("ZeroShiftBar");        // zero compensation at the P_on current, bar
+    column("ZeroDriftSlope");      // mbar/C
+    column("ZeroCompTemperature"); // Tc at P_on
+    for (uint8_t i = 0; i < RELIEF_POST_VENT_SAMPLES; ++i) {
+      char name[20];
+      snprintf(name, sizeof(name), "PostVentP_%us", (unsigned)RELIEF_POST_VENT_SECONDS[i]);
+      column(name);
+    }
+    column("PostVentMaxLateMs");
+    Serial.printf("[LOG] Relief header: %u bytes of %u (%d free)\n", (unsigned)headerBytes,
+                  (unsigned)MAXPACKETSIZE, (int)MAXPACKETSIZE - (int)headerBytes);
     headerWritten = sendLogHeader("Relief", headerAttempts);
   }
 
@@ -597,6 +626,22 @@ void doReliefDataLog(const ReliefLogData &data) {
   GLogAddData(data.ventExponentPhi, 4);
   GLogAddData(data.ventExponentSource ? data.ventExponentSource : "");
   GLogAddData((int)data.ventReadingDelayMs);
+  // Log only (docs/vent.md, section 9).
+  if (data.polytropicSourceReliefNumber) GLogAddData(data.polytropicSourceReliefNumber);
+  else GLogAddData("");
+  GLogAddData(data.fmtVolume, 3);
+  GLogAddData(data.vRef, 3);
+  GLogAddData(data.phiA, 5);
+  GLogAddData(data.phiB, 5);
+  GLogAddData(data.phiC, 6);
+  GLogAddData(data.flowCurveK, 3);
+  GLogAddData(data.flowCurveBeta, 4);
+  GLogAddData(data.zeroShiftBar, 6);
+  GLogAddData(data.zeroDriftSlope, 4);
+  GLogAddData(data.zeroCompTemperature, 2);
+  for (uint8_t i = 0; i < RELIEF_POST_VENT_SAMPLES; ++i) GLogAddData(data.postVentPressure[i], 6);
+  if (data.postVentMaxLateMs >= 0) GLogAddData(data.postVentMaxLateMs);
+  else GLogAddData("");
   GLogSend();
 }
 

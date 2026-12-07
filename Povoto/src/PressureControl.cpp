@@ -204,6 +204,26 @@ static float polytropicFitSlopeBarPerMinute = NAN, polytropicEstimatedExponent =
 static float polytropicFitCurvature = NAN; // bar/min^2
 static float polytropicFitRMSEBar = NAN;
 static float currentOnReliefMeasured = 0.0f;
+// Log only (docs/vent.md, section 9): nothing below is read by a calculation or the control.
+static float compensationCelsiusOnRelief = NAN; // Tc of the zero compensation at P_on
+static unsigned long reliefCloseToggleMillis = 0; // lastSolenoidToggleMillis at the valve closing
+static unsigned long reliefCloseTaskMillis = 0;   // lastTaskMillis at the valve closing
+// Pressure after the last registered vent at RELIEF_POST_VENT_SECONDS from its closing, written in the
+// row of the next vent. Each instant takes the first acquisition at or after it (one acquisition may fill
+// several after a stalled loop). The collection stops for good when the valve moves, a calibration routine
+// runs, a task starts or ends, or the pressure turns invalid; the missing samples stay empty.
+struct PostVentRecovery {
+  unsigned long reliefNumber;  // the vent (0 = none since the boot)
+  unsigned long closeMillis;   // its valve closing
+  unsigned long toggleMillis;  // lastSolenoidToggleMillis at the closing
+  unsigned long taskMillis;    // lastTaskMillis at the closing
+  float pressure[RELIEF_POST_VENT_SAMPLES];
+  long maxLateMs;              // -1 = no sample
+  uint8_t next;                // next instant to fill
+  bool collecting;
+};
+static PostVentRecovery postVentRecovery = {0, 0, 0, 0, {NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN},
+                                            -1, 0, false};
 
 
 float  adjustedPressureAfterRelief;
@@ -3154,7 +3174,39 @@ void processPressure(bool afterRelief) {
     reliefLog.dailyState = dailyHsStateLabel();
     reliefLog.reliefDropRatio = ventResult.ratio; // logged also when the check does not apply
     reliefLog.reliefCheck = reliefCheckLabel(reliefCheckResult);
+    // Log only (docs/vent.md, section 9).
+    reliefLog.fmtVolume = FMTData.FMTVolume;
+    reliefLog.vRef = co2BeerVolume();
+    reliefLog.phiA = FMTData.ventPhi.a;
+    reliefLog.phiB = FMTData.ventPhi.b;
+    reliefLog.phiC = FMTData.ventPhi.c;
+    reliefLog.flowCurveK = FMTData.ventCurve.k;
+    reliefLog.flowCurveBeta = FMTData.ventCurve.beta;
+    const bool compensated = pressureCompensationConfigured();
+    reliefLog.zeroDriftSlope = compensated ? FMTData.pressureDriftSlope : NAN;
+    reliefLog.zeroCompTemperature = compensated ? compensationCelsiusOnRelief : NAN;
+    reliefLog.zeroShiftBar = compensated
+        ? convertCurrentToPressureAt(currentOnReliefMeasured, compensationCelsiusOnRelief) -
+          convertCurrentToPressureAt(currentOnReliefMeasured, NAN)
+        : NAN;
+    // The recovery of the vent of the Polytropic* columns; the collection was already stopped by the
+    // opening of this vent.
+    const bool postVentOfSource = postVentRecovery.reliefNumber != 0 &&
+                                  postVentRecovery.reliefNumber == polytropicSourceReliefNumber;
+    for (uint8_t i = 0; i < RELIEF_POST_VENT_SAMPLES; ++i)
+      reliefLog.postVentPressure[i] = postVentOfSource ? postVentRecovery.pressure[i] : NAN;
+    reliefLog.postVentMaxLateMs = postVentOfSource ? postVentRecovery.maxLateMs : -1;
     doReliefDataLog(reliefLog);
+
+    // This vent's recovery, for the row of the next one.
+    postVentRecovery.reliefNumber = CountersData.totalReliefCount;
+    postVentRecovery.closeMillis = reliefValveClosedMillis;
+    postVentRecovery.toggleMillis = reliefCloseToggleMillis;
+    postVentRecovery.taskMillis = reliefCloseTaskMillis;
+    for (uint8_t i = 0; i < RELIEF_POST_VENT_SAMPLES; ++i) postVentRecovery.pressure[i] = NAN;
+    postVentRecovery.maxLateMs = -1;
+    postVentRecovery.next = 0;
+    postVentRecovery.collecting = true;
 
     // The third vent was logged using the configured initial volume. Its
     // value completes the geometric initialization of the filter, which is
@@ -3192,6 +3244,7 @@ bool processReliefCycle() {
         pressureOnReliefMeas = ControlData.pressure;
         pressureOnReliefMeasuredMillis = pressureAcquiredMillis;
         currentOnReliefMeasured = currentReading;
+        compensationCelsiusOnRelief = compensationCelsius; // log only
         planVent(pressureOnReliefMeas);
         digitalWrite(PINVENTINGLED, LOW);
         digitalWrite(PINTRANSFERVALVE, HIGH); ventOpenMicros = esp_timer_get_time();
@@ -3224,6 +3277,8 @@ bool processReliefCycle() {
         markSolenoidToggle();
         ControlData.transferValve = false;
         reliefValveClosedMillis = millis();
+        reliefCloseToggleMillis = lastSolenoidToggleMillis; // log only (post-vent recovery)
+        reliefCloseTaskMillis = lastTaskMillis;
         pressureAcquisitionValid = false;
         clearPolytropicSamples();
         resetCurrentMedianFilter();
@@ -3469,6 +3524,27 @@ static void updatePressureStability() {
   writePressureStabilityToNIV();
 }
 
+// Log only (PostVentRecovery above): reads the pressure state, writes nothing but postVentRecovery.
+// Called before the early return of a valve routine, so that a routine always ends the collection.
+static void collectPostVentRecovery() {
+  PostVentRecovery &r = postVentRecovery;
+  if (!r.collecting) return;
+  if (lastSolenoidToggleMillis != r.toggleMillis || ControlData.transferValve || calibrationRoutineActive() ||
+      lastTaskMillis != r.taskMillis || !pressureAcquisitionValid || !isfinite(ControlData.pressure)) {
+    r.collecting = false;
+    return;
+  }
+  const unsigned long elapsed = pressureAcquiredMillis - r.closeMillis;
+  if ((long)elapsed < 0) return;
+  while (r.next < RELIEF_POST_VENT_SAMPLES) {
+    const unsigned long nominal = RELIEF_POST_VENT_SECONDS[r.next] * 1000UL;
+    if (elapsed < nominal) break;
+    r.pressure[r.next++] = ControlData.pressure;
+    if ((long)(elapsed - nominal) > r.maxLateMs) r.maxLateMs = (long)(elapsed - nominal);
+  }
+  if (r.next >= RELIEF_POST_VENT_SAMPLES) r.collecting = false;
+}
+
 void pressureControl() {
   if (beerSG == 0) {
     beerSG = BatchData.batchOG;
@@ -3477,6 +3553,7 @@ void pressureControl() {
   // A debug board's routine simulates the pressure itself (the zero drift test reads the sensor).
   if (!(debugging && valveRoutineActive() && !zeroDriftActive())) readPressure();
   pressureDropFactor = 1.0f - FMTData.ventTargetDropPercent / 100.0f;
+  collectPostVentRecovery(); // log only
   if (valveRoutineActive()) {
     // The routine drives the valve itself: the Control page override is cancelled.
     ControlData.transferOverride = VALVE_OVERRIDE_AUTO;

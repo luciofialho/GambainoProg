@@ -350,6 +350,35 @@ O nome da planilha continua **Relief**. Colunas novas: `GasTemperature`,
 ser o expoente usado em cada vent, com 4 casas). `EjectedMolsWithVaporAtLog` são os mols contados
 do vent com o vapor (`EjectedMolsAtLog` é só o CO2). A coluna `VentOutOfRange` saiu em 27/10/2026.
 
+**Colunas só de log (06/12/2026, no fim, depois de `VentReadingDelayMs`).** Nenhum cálculo, decisão ou
+calibração as lê; servem à análise de volume por trecho.
+
+- `PolytropicSourceRelief`: o vent a que se referem os `Polytropic*` e os `PostVentP_*` da linha, que é
+  o anterior (o ajuste e a recuperação usam as leituras depois dele). Vazio no primeiro vent depois de um
+  boot.
+- `FMTVolume` e `VRef` (`co2BeerVolume()`, o divisor do CO2 produzido; muda com dumps e com o ajuste do
+  volume de referência).
+- `PhiA`, `PhiB`, `PhiC` (`FMTData.ventPhi`) e `FlowCurveK`, `FlowCurveBeta` (`FMTData.ventCurve`): a
+  calibração em uso.
+- Compensação do zero pela temperatura ambiente: `ZeroShiftBar` = pressão compensada − sem compensação na
+  corrente de P_on (bar; não é um offset puro, porque o zero e o ponto B se deslocam), `ZeroDriftSlope`
+  (mbar/°C) e `ZeroCompTemperature` (a Tc guardada em P_on). As três ficam vazias sem compensação
+  configurada; configurada mas sem Tc válida, `ZeroShiftBar` = 0 e a Tc fica vazia.
+- `PostVentP_2s` … `PostVentP_180s`: pressão filtrada a 2, 5, 10, 20, 30, 45, 60, 90, 120, 150 e 180 s do
+  fechamento da válvula do vent de `PolytropicSourceRelief`, escrita na linha do vent seguinte. Cada instante
+  recebe a primeira aquisição feita nele ou depois dele (`pressureAcquiredMillis`; depois de um loop travado,
+  uma aquisição pode preencher mais de um instante). `PostVentMaxLateMs` é o maior atraso entre a aquisição
+  e o instante nominal (vazio sem amostra; normalmente < 0,5 s, pela janela de ruído de 400 ms). A coleta
+  para de vez quando a válvula se move (vent, Valve da página Control ou rotina), quando uma rotina de
+  calibração está ativa (também o Sensor zero), quando uma task começa ou termina, ou quando a pressão fica
+  inválida; as amostras que faltam ficam vazias. Um vent que fecha com task em andamento é coletado (filtrar
+  pelo `GasHeadspaceUpdateStatus` da linha de origem). Perdas aceitas: o último vent do lote e a coleta em
+  andamento num reboot.
+- O cabeçalho do Relief tem de caber num pacote (2048 bytes, `MAXPACKETSIZE`; acima disso o IOTK_GLog corta o
+  JSON sem aviso e o cabeçalho se perde). O tamanho vai para o Serial a cada envio:
+  `[LOG] Relief header: N bytes of 2048 (M free)`; com estas colunas, ~1844 bytes com nome de pasta de 19
+  caracteres.
+
 ## 10. Válvula: Valve da página Control e Relief once
 
 - **Valve** (Auto / Open / Closed; não é gravado, um boot volta para Auto):

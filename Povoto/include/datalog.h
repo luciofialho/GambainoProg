@@ -7,6 +7,10 @@
 // them nothing is sent while in Conditioning.
 void requestConditioningFinalRecord();
 
+// Pressure after a vent at fixed instants from the valve closing (log only, docs/vent.md, section 9).
+constexpr uint8_t RELIEF_POST_VENT_SAMPLES = 11;
+constexpr uint16_t RELIEF_POST_VENT_SECONDS[RELIEF_POST_VENT_SAMPLES] = {2, 5, 10, 20, 30, 45, 60, 90, 120, 150, 180};
+
 // Snapshot captured after the post-vent pressure reading and its calculations.
 // Keeping this separate from the live globals preserves values that are reset
 // when the next vent cycle starts. The sheet keeps its name, Relief.
@@ -81,6 +85,17 @@ struct ReliefLogData {
   float ventExponentPhi;     // phi(P, t) of the post-relief exponent (NAN with the reserve)
   const char *ventExponentSource; // curve, curve-edge or reserve
   long ventReadingDelayMs;   // reading after closing - closing (ms)
+  // Log only (docs/vent.md, section 9): the calibration in use and the recovery after the source vent.
+  float fmtVolume;           // FMTData.FMTVolume, L
+  float vRef;                // co2BeerVolume(), L
+  float phiA, phiB, phiC;    // FMTData.ventPhi
+  float flowCurveK, flowCurveBeta; // FMTData.ventCurve
+  float zeroShiftBar;        // compensated - uncompensated pressure at the P_on current (NAN = no compensation configured)
+  float zeroDriftSlope;      // mbar/C (NAN = no compensation configured)
+  float zeroCompTemperature; // Tc of the compensation at P_on, C (NAN = none)
+  // Vent polytropicSourceReliefNumber, at RELIEF_POST_VENT_SECONDS after its closing (NAN = not collected).
+  float postVentPressure[RELIEF_POST_VENT_SAMPLES];
+  long postVentMaxLateMs;    // largest acquisition - nominal instant of the samples (-1 = no sample)
 };
 
 // One row of the Task log per finished or cancelled task, sent after the

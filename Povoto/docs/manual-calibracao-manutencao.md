@@ -642,6 +642,15 @@ O nome ficou "Relief" por compatibilidade. Detalhes do ciclo e do modelo: docs/v
 | HeadSpaceEMA / HeadSpaceDaily / DailyHours / DailyState | Como na aba Cold |
 | ReliefDropRatio | Mols pelo lado do fermentador ÷ mols pelo modelo (= queda medida ÷ esperada) |
 | ReliefCheck | Resultado da verificação: `ok`, `partial` (razão < 0,8), `no-effect` (< 0,25) ou vazio (não avaliado) |
+| PolytropicSourceRelief | Vent a que se referem os `Polytropic*` e os `PostVentP_*` desta linha (o anterior); vazio no primeiro vent depois de um boot |
+| FMTVolume / VRef | Volume do fermentador e volume de referência da cerveja em uso (L) |
+| PhiA / PhiB / PhiC | Coeficientes de φ do expoente pós-alívio em uso |
+| FlowCurveK / FlowCurveBeta | Curva de vazão da válvula em uso |
+| ZeroShiftBar / ZeroDriftSlope / ZeroCompTemperature | Compensação do zero pela temperatura ambiente na pressão de abertura: correção (bar), inclinação (mbar/°C) e temperatura usada; vazias sem compensação configurada |
+| PostVentP_2s … PostVentP_180s | Pressão a 2, 5, 10, 20, 30, 45, 60, 90, 120, 150 e 180 s depois do fechamento do vent de `PolytropicSourceRelief`; vazias quando a coleta parou (válvula, rotina de calibração, task ou pressão inválida) |
+| PostVentMaxLateMs | Maior atraso entre a leitura e o instante nominal dessas amostras (ms); vazio sem amostra |
+
+Essas últimas colunas são só de log (detalhes em docs/vent.md, seção 9).
 
 #### Aba Task: uma linha por task terminada ou cancelada
 
