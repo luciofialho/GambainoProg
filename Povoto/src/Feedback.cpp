@@ -352,8 +352,8 @@ static String useButton(const char *action, const char *label) {
 
 String feedbackTabHtml() {
   String html = "<h2>Polytropic exponent</h2><p>In use: " +
-      String(VentModel::validExponentFit(FMTData.ventPhi) ? "phi of the venting test" : "the reserve ") +
-      (VentModel::validExponentFit(FMTData.ventPhi) ? String() : num(FMTData.FMTEffectiveVentingExponent, 3)) +
+      String(VentModel::validPhiTable(FMTData.ventPhi) ? "the phi table of the venting test" : "the reserve ") +
+      (VentModel::validPhiTable(FMTData.ventPhi) ? String() : num(FMTData.FMTEffectiveVentingExponent, 3)) +
       " (Calibration, Vent tab). Measured after the vents (parabola after 3 min, diagnostic only): median " +
       num(exponentMedian(), 3) + " of " + String(store.exponentCount) + " vents, last " + num(store.lastExponent, 3) +
       ". Air in the headspace " + num(100.0f * store.lastAirFraction, 1) + "%.</p>";

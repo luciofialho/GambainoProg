@@ -15,10 +15,10 @@ chi-squares without each term, the correlation of the residuals with the ones
 the P_inf would predict, the drift and the comparison with the firmware's own fit.
 The first release of each stage and the first opening after each step (or after the phi
 openings) are left out of the fit, as in the firmware (--keep-first keeps them); the phi
-openings are not in it. Also fits the post-relief exponent like the firmware and compares it
-with the board's: phi = a + b P_close from the phi openings (VentModel::fitExponent, tests
-since 05/12/2026; kind "phi", P1 > 0.35 bar); in the tests before, phi = a + b P + c t from
-the level releases of 1.5-8 s (P1 > 0.35 bar, not the first of a stage nor right after a step).
+openings are not in it. Also builds the phi table like the firmware (VentingTest.cpp fitPhi;
+tests since 07/12/2026, column phi_node_bar) and compares it with the board's: per node, the
+mean reading after closing and the mean phi of its phi openings with phi inside 0.2-1.3, the
+nodes with 2 of them or more, at least 3 nodes.
 --selftest builds a synthetic test (known curve, cooling and noise) and
 checks that the fit recovers it.
 """
@@ -57,6 +57,8 @@ def load(path):
                 "fw_pinf_pred_ms": number(row.get("pinf_pred_residual_ms")),
                 "stage": int(row.get("stage") or 1),
                 "close_delay_ms": number(row.get("close_delay_ms")),
+                # set point of the node of a phi opening (tests since 07/12/2026); NAN otherwise
+                "node": number(row.get("phi_node_bar")),
                 # long waits (docs/venting-test.md, section 6): means 3, 5, 7 min after closing; NAN without them
                 "p_3min": number(row.get("P_3min_bar")), "p_5min": number(row.get("P_5min_bar")),
                 "p_7min": number(row.get("P_7min_bar")), "slope_7min": number(row.get("slope_7min_mbar_min")),
@@ -149,54 +151,57 @@ def summary(result, valid, volume=None, patm=None, co2=False, settle_mbar=None):
 
 
 def phi_samples(releases, patm, gamma=vm.GAMMA_AIR):
-    """Releases of the fit of phi (VentingTest.cpp phiOfRelease): dicts p1, p2, p_close, t, phi, level. The phi
-    openings when the test has them, else the level releases of 1.5-8 s."""
-    openings = any(r["kind"] == "phi" for r in releases)
-    out = []
+    """The phi openings that enter the table (VentingTest.cpp phiOfRelease): kind "phi" with a node and phi inside
+    PHI_MIN-PHI_MAX. Dicts node (its set point), p1, p2, p_close, t, phi. Also returns the openings made per node."""
+    out, made = [], {}
     for r in releases:
-        if openings and r["kind"] != "phi":
+        if r["kind"] != "phi" or not math.isfinite(r["node"]):
             continue
-        if not openings and (r["stage_start"] or r.get("after_step") or r["kind"] != "level"
-                             or not (vm.PHI_FIT_MIN_SECONDS <= r["t"] <= vm.PHI_FIT_MAX_SECONDS)):
-            continue
-        if not (r["p1"] > vm.PHI_FIT_MIN_P1 and math.isfinite(r["p_close"]) and r["p1"] > r["p2"] + 0.001):
+        made[r["node"]] = made.get(r["node"], 0) + 1
+        if not (math.isfinite(r["p_close"]) and r["p1"] > r["p2"] + 0.001):
             continue
         n = vm.raw_release_exponent(r["p1"], r["p_close"], r["p2"], patm)
-        if math.isfinite(n):
-            out.append({"p1": r["p1"], "p2": r["p2"], "p_close": r["p_close"], "t": r["t"],
-                        "phi": (n - 1.0) / (gamma - 1.0), "level": r["level"], "opening": openings})
-    return out
+        phi = (n - 1.0) / (gamma - 1.0) if math.isfinite(n) else float("nan")
+        if vm.PHI_MIN <= phi <= vm.PHI_MAX:
+            out.append({"node": r["node"], "p1": r["p1"], "p2": r["p2"], "p_close": r["p_close"], "t": r["t"],
+                        "phi": phi})
+    return out, made
+
+
+def node_target_close(setpoint, patm, drop_percent=6.0):
+    """Reading after closing of a fermentation vent at the set point (VentingTest.cpp nodeTargetCloseAt)."""
+    f = math.sqrt(1.0 - drop_percent / 100.0)
+    return vm.close_reading_for(setpoint / f, setpoint * f, patm, 1.22)
 
 
 def phi_report(test, patm):
-    samples = phi_samples(test["releases"], patm)
-    openings = bool(samples) and samples[0]["opening"]
-    levels = {s["level"] for s in samples}
-    pressure = (lambda s: s["p_close"]) if openings else (lambda s: 0.5 * (s["p1"] + s["p2"]))
-    span = max(map(pressure, samples)) - min(map(pressure, samples)) if samples else 0.0
-    minimum = vm.PHI_FIT_MIN_COUNT if openings else vm.PHI_FIT_MIN_COUNT_OLD
-    enough = len(samples) >= minimum and len(levels) >= vm.PHI_FIT_MIN_LEVELS and span >= vm.PHI_FIT_MIN_SPAN
-    f = (vm.fit_exponent_pressure(samples) if openings else vm.fit_exponent(samples)) if enough else None
-    if f is None:
-        print("post-relief exponent: not fitted (%d releases from %d levels over %.2f bar)" % (len(samples), len(levels), span))
+    if not any(math.isfinite(r["node"]) for r in test["releases"]):
+        print("phi table: no phi nodes in the CSV (tests before 07/12/2026)")
         return
-    if openings:
-        print("post-relief exponent phi = %.4f %+.4f P_close (se %.4f / %.4f, rms %.3f, %d phi openings, P %.2f-%.2f bar)"
-              % (f["a"], f["b"], f["se_a"], f["se_b"], f["rms"], f["count"], f["p_min"], f["p_max"]))
-    else:
-        print("post-relief exponent phi = %.4f %+.4f P %+.4f t (se %.4f / %.4f / %.4f, rms %.3f, %d releases, "
-              "P %.2f-%.2f bar, t %.1f-%.1f s)" % (f["a"], f["b"], f["c"], f["se_a"], f["se_b"], f["se_c"], f["rms"],
-                                                   f["count"], f["p_min"], f["p_max"], f["t_min"], f["t_max"]))
-    print("  n of CO2 at 0.5 / 1.0 / 1.5 / 2.0 bar, 5 s: " + " / ".join(
-        "%.3f" % vm.exponent_at(f, vm.GAMMA_CO2, p, 5.0, 1.29)[0] for p in (0.5, 1.0, 1.5, 2.0)))
-    delays = [r["close_delay_ms"] for r in test["releases"] if math.isfinite(r["close_delay_ms"])]
-    if delays:
-        print("  P_close read %.0f ms after closing (median; %.0f-%.0f)" % (statistics.median(delays), min(delays), max(delays)))
+    samples, made = phi_samples(test["releases"], patm)
+    table = vm.fit_phi_table(samples)
     meta = test["meta"]
-    fw = [number(meta.get(k)) for k in ("phi_a", "phi_b_per_bar", "phi_c_per_s")]
-    if all(math.isfinite(x) for x in fw):
-        print("  firmware: phi %.4f %+.4f P %+.4f t (%s releases); difference %.1e / %.1e / %.1e"
-              % (fw[0], fw[1], fw[2], meta.get("phi_count", "?"), fw[0] - f["a"], fw[1] - f["b"], fw[2] - f["c"]))
+    print("phi table%s:" % ("" if table else " NOT VALID (fewer than %d nodes with %d phi openings)"
+                            % (vm.PHI_TABLE_MIN_TEST_NODES, vm.NODE_MIN_OPENINGS)))
+    print("  node  aimed  P_close    phi     sd  used/made | firmware P_close    phi  count")
+    for node in sorted(made):
+        g = [s for s in samples if s["node"] == node]
+        p = sum(s["p_close"] for s in g) / len(g) if g else float("nan")
+        phi = sum(s["phi"] for s in g) / len(g) if g else float("nan")
+        sd = statistics.stdev([s["phi"] for s in g]) if len(g) > 1 else float("nan")
+        name = "phi%d" % round(10 * node)
+        fw = [number(meta.get(name + "_P_close_bar")), number(meta.get(name)), meta.get(name + "_count", "")]
+        print("  %4.1f %6.3f %8.4f %6.3f %6.3f %4d/%d%s | %16.4f %6.3f %6s" % (
+            node, node_target_close(node, patm), p, phi, sd, len(g), made[node],
+            "" if len(g) >= vm.NODE_MIN_OPENINGS else " (out)", fw[0], fw[1], fw[2]))
+    if table:
+        print("  n of CO2 at the reading after closing of the set points: " + "  ".join(
+            "%.1f: %.3f" % (sp, vm.exponent_at(table, vm.GAMMA_CO2, node_target_close(sp, patm), 1.29)[0])
+            for sp in (0.3, 0.5, 0.8, 1.0, 1.3, 1.9)))
+    delays = [r["close_delay_ms"] for r in test["releases"] if r["kind"] == "phi" and math.isfinite(r["close_delay_ms"])]
+    if delays:
+        print("  P_close read %.0f ms after closing (median of the phi openings; %.0f-%.0f; firmware %s)"
+              % (statistics.median(delays), min(delays), max(delays), meta.get("phi_delay_ms", "?")))
 
 
 def report(name, test):
@@ -325,19 +330,17 @@ def selftest():
           f"tau error at 1.8/1.2/0.8/0.5/0.3 bar: " + " / ".join(f"{e:+.3f}%" for e in errors) +
           f"; shape {s['shape_rms_pct']:.3f}% rms; "
           f"drift {s['drift_pct']:+.3f}% +- {s['drift_se_pct']:.3f}%; reduced chi-square {s['chi2']:.2f}")
-    # A constant exponent of 1.35 in air: phi = 0.875 everywhere (the fit of the tests before and the pressure-only one).
-    samples = phi_samples(releases, patm)
-    f = vm.fit_exponent(samples)
-    phi_mid = f["a"] + f["b"] * 1.0 + f["c"] * 4.0 if f else float("nan")
-    print("selftest phi: %.4f %+.4f P %+.4f t (%d releases); at 1.0 bar, 4 s: %.3f (truth 0.875)"
-          % (f["a"], f["b"], f["c"], f["count"], phi_mid) if f else "selftest phi: not fitted")
-    g = vm.fit_exponent_pressure(samples)
-    phi_close = g["a"] + g["b"] * 1.0 if g else float("nan")
-    n_close = vm.post_relief_exponent(g, vm.GAMMA_AIR, 1.0, 0.95, 4.0, patm, 1.29)[0] if g else float("nan")
-    print("selftest phi(P_close): %.4f %+.4f P; at 1.0 bar: %.3f (truth 0.875), n %.3f (truth 1.350)"
-          % (g["a"], g["b"], phi_close, n_close) if g else "selftest phi(P_close): not fitted")
+    # A constant exponent of 1.35 in air: phi = 0.875 everywhere. The 8 s and 4 s releases of each level stand in
+    # for the phi openings of a node (copies: the phi openings are not in the flow fit).
+    nodes = [dict(r, kind="phi", node=float(r["level"])) for r in releases if r["requested"] in (8, 4)]
+    samples, _ = phi_samples(nodes, patm)
+    table = vm.fit_phi_table(samples)
+    n_mid, phi_mid, source = vm.exponent_at(table, vm.GAMMA_AIR, 1.0, 1.29) if table else (float("nan"),) * 3
+    print("selftest phi table: %d nodes, phi %.3f-%.3f; at 1.0 bar phi %.3f (truth 0.875), n %.3f (truth 1.350), "
+          "source %s" % (len(table), min(n["phi"] for n in table), max(n["phi"] for n in table), phi_mid, n_mid,
+                         source) if table else "selftest phi table: not built")
     ok = (max(abs(e) for e in errors) < 0.6 and 0.3 < s["chi2"] < CHI_SQUARE_LIMIT and abs(phi_mid - 0.875) < 0.05
-          and abs(phi_close - 0.875) < 0.05 and abs(n_close - 1.35) < 0.02)
+          and abs(n_mid - 1.35) < 0.02 and source == vm.EXPONENT_TABLE)
     print("RESULT:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

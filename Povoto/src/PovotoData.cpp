@@ -48,7 +48,7 @@ public:
 // Largest size of each blob and string in the NVS, as tests/check_storage_schema.py counts
 // them for the NVS budget (docs/NVS-storage.md). A change here must be made there too.
 static_assert(sizeof(VentModel::Curve) == 20, "ventFlow2/ventFlowRef2: update NVS_ITEM_BYTES");
-static_assert(sizeof(VentModel::ExponentFit) == 52, "ventPhi/ventPhiRef: update NVS_ITEM_BYTES");
+static_assert(sizeof(VentModel::PhiTable) == 85, "ventPhi/ventPhiRef: update NVS_ITEM_BYTES");
 static_assert(sizeof(FMTData.coolingCycle) == 24, "cooling: update NVS_ITEM_BYTES");
 static_assert(sizeof(FMTData.heater) == 9, "heater: update NVS_ITEM_BYTES");
 static_assert(sizeof(BatchData.batchName) == 32, "name: update NVS_ITEM_BYTES");
@@ -273,14 +273,14 @@ bool readFMTDataFromEEPROM() {
   if (store.getBytesLength("ventFlowRef2") == sizeof(FMTData.ventReferenceCurve))
     store.getBytes("ventFlowRef2", &FMTData.ventReferenceCurve, sizeof(FMTData.ventReferenceCurve));
   if (!VentModel::validCurve(FMTData.ventReferenceCurve)) FMTData.ventReferenceCurve = defaultFMTData.ventReferenceCurve;
-  // Post-relief exponent phi(P, t) (docs/vent.md, section 1): a missing key, another size or an invalid fit = none
-  // (the reserve ventExponent is used).
+  // Table of the post-relief exponent phi (docs/vent.md, section 1): a missing key, another size (the line
+  // phi = a + b P + c t of the firmware before 07/12/2026) or an invalid table = none (the reserve ventExponent).
   if (store.getBytesLength("ventPhi") == sizeof(FMTData.ventPhi))
     store.getBytes("ventPhi", &FMTData.ventPhi, sizeof(FMTData.ventPhi));
-  if (!VentModel::validExponentFit(FMTData.ventPhi)) FMTData.ventPhi = defaultFMTData.ventPhi;
+  if (!VentModel::validPhiTable(FMTData.ventPhi)) FMTData.ventPhi = defaultFMTData.ventPhi;
   if (store.getBytesLength("ventPhiRef") == sizeof(FMTData.ventPhiRef))
     store.getBytes("ventPhiRef", &FMTData.ventPhiRef, sizeof(FMTData.ventPhiRef));
-  if (!VentModel::validExponentFit(FMTData.ventPhiRef)) FMTData.ventPhiRef = defaultFMTData.ventPhiRef;
+  if (!VentModel::validPhiTable(FMTData.ventPhiRef)) FMTData.ventPhiRef = defaultFMTData.ventPhiRef;
   if (store.getBytesLength("cooling") == sizeof(FMTData.coolingCycle))
     store.getBytes("cooling", &FMTData.coolingCycle, sizeof(FMTData.coolingCycle));
   if (!validCoolingCycle(FMTData.coolingCycle))

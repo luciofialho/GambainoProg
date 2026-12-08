@@ -6,38 +6,42 @@ Código: `src/VentingTest.cpp`; ajuste em `include/VentModel.h`
 
 ## 1. Sequência
 
-- Só em OFF, sem task nem outra rotina, a partir de ≥ 0,8 bar. Para calibrar,
-  comece **acima da maior pressão de fermentação + ~3%** (dente de serra):
-  ~2,05–2,10 bar para setpoint de 1,9, depois de ~15 min de espera (o sensor é
-  certificado até 2 bar, mas mede razoavelmente um pouco acima). Escolhas: **etiqueta** (`as-is`,
+- Só em OFF, sem task nem outra rotina, a partir de ≥ 0,8 bar. Para calibrar, comece na **partida do nó de
+  1,9 bar** (seção 8), que a página mostra calculada com a curva em uso e o FMT volume, **limitada a 2,00 bar**
+  (o sensor é certificado até 2 bar; um pouco acima ainda mede bem, mas o ensaio não deve ir além):
+  "Pressurize to X–Y bar" (Y = X + 0,05; com as curvas de 07/12/2026, 2,00 no FMT1, onde o nó pediria
+  2,016, e 1,98 no FMT2), depois de ~15 min de espera. Acima de Y o ensaio começa com um passo até X; abaixo
+  de X o nó de 1,9 fica mais baixo (partindo de 1,85 bar no FMT1, P_close médio ~145 mbar abaixo do alvo); em
+  Y, ~40 mbar acima. Escolhas: **etiqueta** (`as-is`,
   `muffler-cleaned`, `valve-cleaned`, `new-valve`, `after-cleaning-cycle`; depois
   de um ciclo de limpeza ela já vem em `after-cleaning-cycle`), gás (ar; CO2
   opcional) e volume do ensaio (padrão: o FMT volume; outro valor com água ou
   garrafas dentro do fermentador).
-- **Duas etapas** (02/12/2026), cada uma partindo de ~2,0 bar:
-  - etapa 1: a pressão de partida, **1,1 / 0,5 / 0,2** bar (0,25 até 04/12/2026);
+- **Duas etapas** (02/12/2026; patamares de 07/12/2026, seção 8), cada uma partindo da mesma pressão:
+  - etapa 1: o **nó de 1,9 bar** na partida (com um passo até a partida dele antes, se a partida estiver mais
+    de 0,05 bar acima), o **nó de 1,0**, o **nó de 0,5** e o patamar de **0,2 bar** (só vazão);
   - entre as etapas a válvula fica fechada e a página pede para pressurizar de novo até a pressão de
-    partida (no mínimo 0,95 bar) e apertar **Continue**; a etapa 2 começa depois de 15 min de
+    partida, no máximo 2,00 bar (no mínimo 0,95 bar), e apertar **Continue**; a etapa 2 começa depois de 15 min de
     assentamento e do critério de inclinação de sempre (sem Continue em 2 h, o ensaio termina com a etapa 1);
-  - etapa 2: a nova partida, **1,5 / 0,8** bar.
+  - etapa 2: a nova partida (só vazão: a etapa 1 já mediu o nó de 1,9), o **nó de 1,3**, o **nó de 0,8** e o
+    **nó de 0,3** (só φ, sem as aberturas de vazão).
 
-  Em cada etapa só entram os patamares pelo menos 0,15 bar abaixo da partida. O de 0,2 bar cobre as
-  fermentações a 0,3 bar: abaixo de ~0,4 bar (subsônico) o τ cresce rápido e o valor da ponta superestimaria
-  a vazão. O espaçamento de 0,6–0,9 bar entre patamares (antes 0,3–0,4 bar, com o 1,9 a só 0,15–0,2 bar da
-  partida) deixa lugar para as 9 aberturas de cada patamar sem passar do seguinte. Menos patamares não
-  ajudaria: a abertura total de uma descida de ~2,0 a 0,35 bar é fixa (~0,79·τ), e com menos patamares
-  entrariam menos liberações para o expoente e menos pontos em P. A primeira liberação de cada etapa e a
-  primeira depois de cada passo ficam fora dos ajustes (seção 2).
-- No início de cada patamar, as **aberturas de φ** (seção 8, desde 05/12/2026). Depois delas, as aberturas de
+  O patamar de um nó começa na pressão calculada para o nó (seção 8), ~0,07–0,15 bar acima do setpoint. Em
+  cada etapa só entram os patamares pelo menos 0,15 bar abaixo da partida e 0,05 abaixo do anterior (partindo
+  de ~1,0 bar na etapa 2, só o nó de 0,3). O de 0,2 bar cobre as fermentações a 0,3 bar: abaixo de ~0,4 bar
+  (subsônico) o τ cresce rápido e o valor da ponta superestimaria a vazão. A primeira liberação de cada etapa
+  e a primeira depois de cada passo ficam fora dos ajustes (seção 2).
+- No início de um patamar de nó, as **aberturas de φ** (seção 8). Depois delas, as aberturas de
   **0,5; 2; 8; 3; 1; 6; 4; 5; 2 s** (alternadas, para a duração não andar
   junto com a pressão). A de 0,5 s condiciona o patamar: vem logo depois do passo (ou da partida), quando o
   gás ainda se recupera da abertura longa, e fica fora dos ajustes; a espera depois do passo usa o critério
   estrito (`VT_STABLE_SLOPE_STRICT_MBAR_MIN`, a de antes de uma abertura curta). Os dois 2 s (o segundo e o
   último) dão a deriva. Até 02/12 a ordem era 2; 0,5; 8; … e o 2 s logo depois do passo saía ~150 ms lento
   (9 de 10 casos nos ensaios do FMT1 e do FMT2 de 03/12): a deriva media o passo, e φ subia ~0,05. As de **3, 6 e 5 s** existem para o expoente
-  pós-alívio (seção 2): não são feitas no patamar de 0,25 bar (fora do ajuste) e são **puladas** quando a
-  pressão, depois delas e das aberturas que faltam no patamar, ficaria a menos de 0,05 bar do patamar
-  seguinte da etapa (previsão pela queda exponencial com o τ da curva em uso em P1, conservadora). O
+  curva de vazão: não são feitas no patamar de 0,2 bar e são **puladas** quando a
+  pressão assentada, depois delas e das aberturas que faltam no patamar, ficaria a menos de 0,05 bar do patamar
+  seguinte da etapa (previsão P1·exp(−t/τ) com o τ da curva em uso em P1, conservadora: a massa cai assim
+  qualquer que seja o expoente, ~1 mbar nas aberturas de 8 s de 07/12/2026). O
   número de puladas vai para o evento de calibração, a página e o CSV (`skipped_extras`).
 - Entre patamares: uma abertura longa (3–240 s) que leva o P **assentado** ao patamar seguinte, calculada
   com o **próprio modelo do ajuste**: t = k·S(β; P1, P_alvo, e), a mesma integral da seção 2, com a curva em
@@ -61,10 +65,10 @@ Código: `src/VentingTest.cpp`; ajuste em `include/VentModel.h`
   4 s e os passos — terminaram assim; por isso o teto subiu para 300 s).
 - **Tempo real** de cada abertura: `esp_timer_get_time()` na linha do
   `digitalWrite` de abrir e de fechar (o fechamento é feito no loop).
-- Fim: depois do último patamar da etapa 2 ou com 66 liberações; abaixo de 0,1 bar a etapa termina. Com
-  partida em ~2,0 bar nas duas etapas: na etapa 1, três patamares de 9 aberturas, o de 0,25 bar com 6 e 3
-  passos (36); na etapa 2, três patamares de 9 e 2 passos (29). Sem aberturas puladas, ~65 liberações,
-  ~3 h mais a recarga e os 15 min de assentamento (~2,7 min por liberação). A 0,25 bar
+- Fim: depois do último patamar da etapa 2 ou com 90 liberações; abaixo de 0,1 bar a etapa termina. Com
+  partida na do nó de 1,9 nas duas etapas (simulação com as curvas e os φ do FMT1 e do FMT2 de 07/12/2026):
+  ~80 liberações, ~2,7 h na etapa 1 e ~2,1 h na etapa 2, ~5 h mais a recarga e os 15 min de assentamento;
+  nenhuma abertura de φ pulada. A 0,25 bar
   (τ ≈ 330 s com 130 L) a abertura de 0,5 s derruba só ~1,8 mbar: o ruído pesa
   mais nas aberturas curtas desse patamar, e os pesos P_abs² já as tratam
   com menos peso. A espera é a mesma (estável em 0,3 mbar/30 s, 45–300 s);
@@ -112,8 +116,8 @@ mede o ruído da leitura: ele aparece só no script.
 
 ### Expoente pós-alívio φ(P, t) (02/12/2026)
 
-**Desde 05/12/2026 o ajuste é φ = a + b·P_close, só com as aberturas de φ (seção 8).** O que segue vale para
-os ensaios anteriores (a tabela e o CSV deles continuam assim).
+**Desde 07/12/2026 o resultado é a tabela de φ dos nós (seção 8); de 05/12 a 07/12, φ = a + b·P_close das
+aberturas de φ.** O que segue é o histórico da reta φ = a + b·P + c·t, dos ensaios antes de 05/12.
 
 O expoente de cada liberação, `n = ln(P_close/P1)/ln(P2/P1)` (P2 assentado), como fração do adiabático do
 ar, `φ = (n − 1)/(1,40 − 1)`, é ajustado por mínimos quadrados sem peso a
@@ -215,11 +219,14 @@ Para fermentadores com headspace pequeno (10–30 L) a vazão da válvula é alt
 
 ## 3. Histórico e gravação
 
-- `/venttest9.bin` na partição `persist` (magic `VTHB`, 05/12/2026): como o `VTHA` abaixo, com até 80
+- `/venttest10.bin` na partição `persist` (magic `VTHC`, 07/12/2026): até 90 liberações, cada uma com o nó
+  da abertura de φ, e a tabela de φ no lugar da reta; ~9,2 KB por ensaio, ~460 KB no total. Começa vazio: o
+  histórico dos arquivos anteriores não é lido (as atualizações são feitas entre lotes e os ensaios podem ser
+  refeitos). Os arquivos antigos (`/venttests.bin`, `/venttest2.bin` a `/venttest9.bin`, `/venttestlong.bin`)
+  ficam no sistema de arquivos, sem uso.
+- `/venttest9.bin` (magic `VTHB`, 05/12/2026–07/12/2026): como o `VTHA` abaixo, com até 80
   liberações, as leituras da espera longa em cada liberação (antes em `/venttestlong.bin`) e as aberturas de φ
-  puladas; ~8,3 KB por ensaio, ~415 KB no total. Começa vazio: o histórico dos arquivos anteriores não é lido
-  (as atualizações são feitas entre lotes e os ensaios podem ser refeitos). Os arquivos antigos (`/venttests.bin`,
-  `/venttest2.bin` a `/venttest8.bin`, `/venttestlong.bin`) ficam no sistema de arquivos, sem uso.
+  puladas; ~8,3 KB por ensaio.
 - `/venttest8.bin` (magic `VTHA`, 02/12/2026–04/12/2026): os últimos **50
   ensaios**, cada um com os dados brutos de cada liberação (tempo pedido e real,
   P1, P_close e o atraso dele, P2 e o ruído de P1 e P2, Tferm, espera, etapa, patamar, tipo, P∞, inclinação final,
@@ -237,20 +244,25 @@ Para fermentadores com headspace pequeno (10–30 L) a vazão da válvula é alt
   concluídas, de uma cópia tirada sob trava (sem escrita na flash).
 - CSV: `/calibration/venting.csv?test=0` (o último), `?test=N` ou `?test=all`
   (todos, do mais antigo ao mais novo); `;` e vírgula decimal. Colunas de 02/12/2026, no fim: `stage`,
-  `close_delay_ms`, `n_release` e `phi_release` (de cada liberação), `phi_in_fit`, os coeficientes e erros
-  (`phi_a`, `phi_b_per_bar`, `phi_c_per_s`, `phi_se_*`, `phi_rms`, `phi_count`), as faixas (`phi_P_min_bar`,
-  `phi_P_max_bar`, `phi_t_min_s`, `phi_t_max_s`), `phi_delay_ms` e `skipped_extras`.
+  `close_delay_ms`, `n_release` e `phi_release` (de cada liberação), `phi_in_fit` (a abertura entra no nó),
+  `phi_node_bar` (o setpoint do nó de uma abertura de φ), por nó `phiN_P_close_bar`, `phiN`, `phiN_sd` e
+  `phiN_count` (N = 3, 5, 8, 10, 13, 19; vazios sem abertura válida, fora da tabela com menos de 2), `phi_table_nodes`, `phi_delay_ms` e
+  `skipped_extras` (até 05/12/2026 os coeficientes `phi_a`, `phi_b_per_bar`, `phi_c_per_s`, os erros e as faixas
+  da reta).
 - `python tests/venting_fit.py arquivo.csv` refaz o ajuste fora da placa
   (mesmas equações, `tests/vent_model.py`) e compara com o da placa.
 - **Nada é gravado sem botão**: "Save curve" (a curva de vazão usada
-  pelo vent) e "Save as reference curve" (a curva fixa das comparações), cada um com o φ do mesmo ensaio
-  (`ventPhi` / `ventPhiRef`; um ensaio sem φ deixa o gravado como está). Só
+  pelo vent) e "Save as reference curve" (a curva fixa das comparações), cada um com a tabela de φ do mesmo
+  ensaio (`ventPhi` / `ventPhiRef`; um ensaio sem tabela válida deixa a gravada como está). Só
   fora de Fermenting. Cada gravação vira um evento de calibração.
 
 ## 4. Modo debug
 
-Sem válvula: a pressão é simulada (exponencial com a curva atual e o volume
-do ensaio), com as mesmas esperas (5–10 s).
+Sem válvula: a pressão é simulada com a curva atual e o volume do ensaio, com as mesmas esperas (5–10 s;
+espera longa de 20 s, assentamento da recarga de 10 s). Desde 07/12/2026 a abertura derruba a pressão com
+n = 1,3 (a massa cai como exp(−t/τ)) e depois do fechamento a pressão volta à isotérmica com constante de 2 s:
+φ ~0,75 e a tabela de φ é montada, para conferir na bancada a tabela, a página, o CSV e o "Use last test curve"
+(antes, sem recuperação, φ ≈ 0 e nenhum nó). Os valores não são físicos.
 
 ## 5. Ensaio de validação de espera (removido)
 
@@ -301,41 +313,58 @@ ajuste de φ depois desse ensaio.
 Caixa **Stage 2 only** no formulário de início: para quando a etapa 1 rodou em outro ensaio (por exemplo, um
 ensaio abortado entre as etapas). Pressurize a ~2,0 bar (mínimo 0,95 bar) e inicie: o ensaio faz a espera de
 15 min como depois da recarga e segue com os patamares da etapa 2 a partir da pressão assentada; termina no fim
-dela. Os patamares são numerados como num ensaio completo a partir da mesma pressão. Desde 05/12/2026 a
-partida da etapa 2 tem 3 aberturas de φ nesse modo (no ensaio completo, nenhuma), mas 7 aberturas não bastam
-para o ajuste da placa: φ sai da análise junto com o CSV da etapa 1.
+dela. Os patamares são numerados como num ensaio completo a partir da mesma pressão. Desde 07/12/2026 a
+partida nesse modo é o nó de 1,9 bar, como na etapa 1 (com o passo até ele, se for o caso): os nós de 1,9,
+1,3, 0,8 e 0,3 bastam para a tabela da placa (mínimo de 3 nós); os de 1,0 e 0,5 ficam faltando.
 O ensaio fica no histórico como os outros, com o ajuste só dessa etapa; a marca fica em `flags` (bit 0x02) e o
 evento diz "stage 2 only". Para juntar com a etapa 1, combine os CSVs na análise.
 
-## 8. Aberturas de φ (05/12/2026)
+## 8. Tabela de φ (07/12/2026)
 
-Os ensaios de 04/12 (seção 6) mostraram que φ depende da espera antes da abertura e não do tempo de abertura:
-com P1 assentado, φ = a + b·P_close basta. A espera longa só importa antes das aberturas que medem φ; as da
-curva de vazão continuam com o critério de sempre.
+Os ensaios de 07/12/2026 (FMT1 e FMT2, vazios, ar) mostraram que φ não segue uma reta em P: ~0,9 até 1,0 bar e
+~0,55 a partir de 1,3 bar, com a transição entre os dois (não é o tempo desde a recarga: a etapa 2 a 1,3–1,4 bar,
+65–75 min depois dela, também deu ~0,55). A reta φ = a + b·P_close (05/12) errava nos dois patamares. Desde
+07/12 o resultado do ensaio é uma **tabela de φ medida nas pressões dos setpoints de fermentação**; a forma pode
+ser outra em outro fermentador (geometria e volume diferentes), por isso cada um tem o seu ensaio.
 
-- **Aberturas de φ**: no início de cada patamar, antes das outras, aberturas de **8 s**, cada uma depois de
-  **7 min** de espera (contados do fechamento da abertura anterior, do passo ou do início do ensaio). Quantas:
-  3 na partida da etapa 1 e em 1,1 bar; 2 em 0,5, 1,5 e 0,8 bar; nenhuma em 0,2 bar (P1 abaixo de 0,35) nem na
-  partida da etapa 2 (a etapa 1 já mede nessa pressão; no modo "stage 2 only", 3). São 12 por ensaio, em ~6
-  pressões de ~0,45 a ~2,0 bar.
-- **8 s**: um vent de fermentação abre até a queda de 6% da pressão manométrica: no FMT2, com 36 L de headspace,
-  ~3,0 s a 1 bar e ~3,7 s a 2 bar. No fermentador vazio a mesma queda pede ~8 s (8 s dão 4,5% a 2 bar e 5,5% a
-  1 bar). Como φ não depende do tempo de abertura, a escolha é pelo ruído: a queda maior divide o erro de leitura
-  em φ por ~2.
-- **Pressão**: cada uma é pulada (e contada, `skipped_phi`) se a pressão, depois delas e das aberturas do
-  patamar, ficasse a menos de 0,05 bar do patamar seguinte (a mesma previsão das aberturas extras). Com as quedas
-  do FMT2 de 04/12, o patamar de 0,5 bar termina em ~0,31 bar (por isso o de 0,25 passou a 0,2) e o início da
-  etapa 2, sem aberturas de φ, termina em ~1,69 bar (com elas encostaria no 1,5).
-- **Ajuste** (`VentModel::fitExponent`, espelho `vent_model.fit_exponent_pressure`): mínimos quadrados sem peso de
-  φ = a + b·P com P = `P_close`, só as aberturas de φ com P1 > 0,35 bar (coluna `phi_in_fit`); mínimo de 8
-  aberturas de 3 patamares cobrindo 0,6 bar. Gravado com **c = 0**, a faixa de P é a de `P_close`.
-- **Fermentação** (`VentModel::postReliefExponent`): com c = 0, φ na leitura depois do fechamento, uma passada,
-  sem t. Um φ gravado antes (c ≠ 0) continua como antes até o próximo "Save curve". Na aba Vent, c vazio ou 0 é
-  a forma nova.
+- **Nós**: setpoints **0,3 / 0,5 / 0,8 / 1,0 / 1,3 / 1,9 bar**, com **2 / 3 / 2 / 3 / 2 / 2** aberturas de φ (3
+  em 0,5 e 1,0, setpoints mais usados; 1,3 bar no meio da transição). O de 1,9, também usado, tem 2: a partida
+  é limitada a 2,00 bar (`VT_START_MAX`, o sensor), e com 3 aberturas o FMT1 precisaria de ~2,07 bar. O alvo de cada nó é o `P_close` de um vent de
+  fermentação naquele setpoint S: de S/√f até S·√f (f = 1 − a queda alvo, 6%) com n = 1,22, ~0,956·S
+  (`nodeTargetClose`; a coluna "Aimed P close" da página).
+- **Aberturas de φ**: aberturas de **8 s**, cada uma depois de **7 min** de espera (do fechamento da abertura
+  anterior, do passo ou do início do ensaio), no início do patamar do nó. Por que 8 s: um vent de fermentação
+  abre até a queda de 6% da pressão manométrica (no FMT2, com 36 L de headspace, ~3,0 s a 1 bar); no
+  fermentador vazio a mesma queda pede ~8 s, e φ não depende do tempo de abertura (ensaios de 04/12, seção 6).
+- **Partida do nó** (`nodeStartPressure`): a pressão de onde as aberturas de φ do nó têm o `P_close` médio no
+  alvo, por bissecção. Cada abertura é prevista como P_close = (P1 + Patm)·exp(−n·t/τ) − Patm (τ da curva em uso
+  em P1, com o volume e a temperatura do ensaio: ln P cai n vezes mais rápido que ln m) e a recuperação com o
+  mesmo n (`isothermalAfter`); n = 1 + 0,4·φ com a tabela em uso no fermentador, ou 1,3 sem ela. Contra as
+  aberturas de 8 s de 07/12: erro ≤ 2 mbar com a tabela, ≤ 9 mbar com 1,3 (a exponencial isotérmica, sem n,
+  errava 15–25 mbar). Na simulação com as curvas e os φ do FMT1 e do FMT2, partindo da pressão indicada na
+  página, os nós caem a ±10 mbar do alvo (o de 1,9 a −5 mbar no FMT1 e +8 no FMT2; seção 1 para outras
+  partidas). A partida do nó de 1,9 acima de 2,00 bar fica em 2,00 (`testStartPressure`).
+- **Patamares** (seção 1): etapa 1, nó de 1,9 (na partida) → nó de 1,0 + vazão → nó de 0,5 + vazão → 0,2 bar
+  (vazão); etapa 2, partida (vazão) → nó de 1,3 + vazão → nó de 0,8 + vazão → nó de 0,3 (só φ). Um patamar de
+  nó é a partida do nó; o passo leva a ela e a espera depois do passo é a de 7 min. Num patamar sem vazão, o
+  passo seguinte vem logo depois das aberturas de φ.
+- **Pressão**: cada abertura de φ é pulada (e contada, `skipped_phi`) se a pressão, depois delas e das aberturas de
+  vazão do patamar, ficasse a menos de 0,05 bar do patamar seguinte (a mesma previsão das aberturas extras). Na
+  simulação, nenhuma.
+- **Tabela** (`fitPhi`, espelho `vent_model.fit_phi_table`): por nó, a média do `P_close` e a média de φ das
+  aberturas com φ em 0,2–1,3 (coluna `phi_in_fit`), o desvio padrão e a contagem. Entra o nó com **2 aberturas ou
+  mais**; a tabela precisa de **3 nós ou mais** (senão "none": vale a reserva). Guarda também a mediana do atraso
+  da leitura e a data. Na página, por nó: setpoint, P_close alvo, P_close e φ médios, desvio, aberturas usadas /
+  feitas (em itálico o nó fora da tabela); depois, o φ das aberturas de vazão por patamar (só informação).
+- **Fermentação** (`VentModel::exponentAt`; docs/vent.md, seção 1): φ interpolado linearmente em P_lida entre
+  os nós, constante fora deles (`table-edge`). "Use last test curve" leva k, β e a tabela; os nós também podem
+  ser digitados na aba Vent (P e φ por linha; contagem e desvio do ensaio só quando a tabela é a dele).
 - **Curva de vazão**: as aberturas de φ não entram no ajuste de k e β. A primeira abertura depois delas (0,5 s)
   continua fora, como depois de um passo.
 - **Leituras da espera longa**: as médias de 3, 5 e 7 min, a inclinação final e as temperaturas vão na
   liberação cuja espera foi longa (a que precede uma abertura de φ), colunas da seção 6. O P1 da abertura de φ é
   a leitura dos 7 min.
-- **Duração**: ~5 h mais a recarga (~2 h 45 min no modo "stage 2 only"). CSV: `kind` = `phi`; coluna nova no fim,
-  `skipped_phi`. Modo debug: espera de 20 s.
+- **Duração**: ~5 h mais a recarga (~2 h 45 min no modo "stage 2 only"). CSV: `kind` = `phi`, `phi_node_bar`;
+  `skipped_phi`. Modo debug: espera de 20 s (seção 4; os nós não caem no alvo: a simulação não é a física).
+- **Validação fora da placa**: `python tests/venting_fit.py arquivo.csv` refaz a tabela pelas aberturas de φ e a
+  compara com as colunas `phiN` da placa.

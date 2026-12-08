@@ -48,11 +48,10 @@ pvt_user: `brightness` (display) and `ledBrightness` (RGB status LED), 1 to 10; 
 Direct vent (docs/vent.md): `ventDrop`, `flowLevel` (floats) and the blobs `ventFlow2` / `ventFlowRef2`
 (VentModel::Curve, 20 bytes: k, beta, pMin, pMax, epoch); a blob of another
 size or an invalid curve keeps the default curve (fit of the 22/10/2026 tests, after the leak repair) and no reference.
-The blobs `ventPhi` / `ventPhiRef` (VentModel::ExponentFit, 52 bytes, 02/12/2026: the post-relief exponent
-phi = a + b P + c t of a venting test (c = 0 since 05/12/2026: P is the reading right after closing) with its
-standard errors, rms, P and t ranges, reading delay, count and
-date) are saved with the curve and its reference; a missing key, another size or an invalid fit = none (the
-reserve `ventExponent` is used).
+The blobs `ventPhi` / `ventPhiRef` (VentModel::PhiTable, 85 bytes, 07/12/2026: the phi table of the post-relief
+exponent from a venting test, up to 6 nodes of mean reading after closing, phi, sd and count, plus the reading
+delay and the date) are saved with the curve and its reference; a missing key, another size (the 52-byte line
+phi = a + b P + c t of 02/12-07/12/2026 included) or an invalid table = none (the reserve `ventExponent` is used).
 FMTData.dallasAddress holds the Dallas ROM address of each thermometer role,
 one 8-byte blob per role: `dallasFerm` (fermenter), `dallasEnv` (environment),
 `dallasHeadspace` (headspace); zeros = not assigned. A missing key or a

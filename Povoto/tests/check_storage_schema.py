@@ -42,7 +42,7 @@ OUTSIDE_POVOTO = 185
 # PovotoData.cpp (TemperatureLearningStore.h for "learn"). A new blob or string key
 # must be added here; large blocks belong in record files (/store), not in the NVS.
 NVS_ITEM_BYTES = {
-    "ventFlow2": 20, "ventFlowRef2": 20, "ventPhi": 52, "ventPhiRef": 52, "cooling": 24, "heater": 9,
+    "ventFlow2": 20, "ventFlowRef2": 20, "ventPhi": 85, "ventPhiRef": 85, "cooling": 24, "heater": 9,
     "dallasFerm": 8, "dallasEnv": 8, "dallasHeadspace": 8, "dallasExpTank": 8,
     "name": 32, "date": 11, "learn": 96,
 }

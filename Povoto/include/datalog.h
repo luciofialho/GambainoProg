@@ -88,7 +88,7 @@ struct ReliefLogData {
   // Log only (docs/vent.md, section 9): the calibration in use and the recovery after the source vent.
   float fmtVolume;           // FMTData.FMTVolume, L
   float vRef;                // co2BeerVolume(), L
-  float phiA, phiB, phiC;    // FMTData.ventPhi
+  uint32_t phiTableEpoch;    // FMTData.ventPhi: time of its test or edit (0 = none, the reserve)
   float flowCurveK, flowCurveBeta; // FMTData.ventCurve
   float zeroShiftBar;        // compensated - uncompensated pressure at the P_on current (NAN = no compensation configured)
   float zeroDriftSlope;      // mbar/C (NAN = no compensation configured)

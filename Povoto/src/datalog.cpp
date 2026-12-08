@@ -530,15 +530,13 @@ void doReliefDataLog(const ReliefLogData &data) {
     column("VentAirFraction"); // air of the filling in the vented gas (docs/vent.md, section 4)
     column("VentAirMols");     // counted moles x VentAirFraction (not CO2)
     column("VentExponentPhi");    // EffectiveVentingExponent = 1 + (gamma - 1) phi (docs/vent.md, section 1)
-    column("VentExponentSource"); // curve, curve-edge (P or t held at the test range) or reserve
+    column("VentExponentSource"); // table, table-edge (held at the first or the last node) or reserve
     column("VentReadingDelayMs"); // reading after closing (VENT_CLOSE_READING_MS)
     // Log only (docs/vent.md, section 9), from here on.
     column("PolytropicSourceRelief"); // the vent of the Polytropic* and PostVent* columns (the previous one)
     column("FMTVolume");
     column("VRef");
-    column("PhiA");
-    column("PhiB");
-    column("PhiC");
+    column("PhiTableEpoch"); // the phi table in use (its test or edit), empty = the reserve
     column("FlowCurveK");
     column("FlowCurveBeta");
     column("ZeroShiftBar");        // zero compensation at the P_on current, bar
@@ -631,9 +629,8 @@ void doReliefDataLog(const ReliefLogData &data) {
   else GLogAddData("");
   GLogAddData(data.fmtVolume, 3);
   GLogAddData(data.vRef, 3);
-  GLogAddData(data.phiA, 5);
-  GLogAddData(data.phiB, 5);
-  GLogAddData(data.phiC, 6);
+  if (data.phiTableEpoch) GLogAddData((unsigned long)data.phiTableEpoch);
+  else GLogAddData("");
   GLogAddData(data.flowCurveK, 3);
   GLogAddData(data.flowCurveBeta, 4);
   GLogAddData(data.zeroShiftBar, 6);

@@ -21,27 +21,51 @@ unsigned long int NTPEpoch(); // IOTK_NTP (not #included: see AtmosphericPressur
 
 // docs/venting-test.md
 // Two stages, each from ~2.0 bar (start above the highest fermentation pressure + ~3%): the levels of the first
-// stage, then the operator pressurizes again and the second stage runs its levels. Gauge bar. The wide spacing
-// leaves room for the phi openings and the 9 openings of a level before the next level; the last level (0.2 bar,
-// for fermentations at 0.3 bar) is in the first stage.
-static const float VT_STAGE1_LEVELS[] = {1.1f, 0.5f, 0.2f};
-static const float VT_STAGE2_LEVELS[] = {1.5f, 0.8f};
-static constexpr uint8_t VT_STAGE1_COUNT = sizeof(VT_STAGE1_LEVELS) / sizeof(VT_STAGE1_LEVELS[0]);
-static constexpr uint8_t VT_STAGE2_COUNT = sizeof(VT_STAGE2_LEVELS) / sizeof(VT_STAGE2_LEVELS[0]);
-static constexpr uint8_t VT_STAGE_MAX_LEVELS = VT_STAGE1_COUNT + 1; // start + the levels of a stage
-// phi openings (docs/venting-test.md, section 8): at the start of a level, before its other openings, each after
-// VT_PHI_SETTLE of settling, all of VT_PHI_SECONDS (the drop of a fermentation vent of 6%). Per level: the start,
-// then the table above. The start of stage 2 has none (stage 1 has them at that pressure), except in a "stage 2
-// only" test; none at or below VT_EXTRA_MIN_LEVEL (P1 below the 0.35 bar of the fit).
-static const uint8_t VT_STAGE1_PHI[] = {3, 3, 2, 0};
-static const uint8_t VT_STAGE2_PHI[] = {0, 2, 2};
-static constexpr uint8_t VT_STAGE2_ONLY_START_PHI = 3;
+// stage, then the operator pressurizes again and the second stage runs its levels. Gauge bar.
+//
+// phi nodes (section 8): the phi table is measured at the pressures of the fermentation set points. The phi openings
+// of a node (VT_PHI_SECONDS each, after VT_PHI_SETTLE of settling) start from the pressure planned so that the mean of
+// their readings after closing falls on the reading after closing of a vent at that set point (nodeTargetClose); the
+// table keeps the mean reading and the mean phi of each node. 3 openings at 0.5 and 1.0 bar (set points in use), 2 at
+// the others; 1.3 bar is in the middle of the transition seen on 07/12/2026. 1.9 bar (in use too) has 2: its start
+// is capped at VT_START_MAX (the sensor is rated to 2 bar), and with 3 it would need ~2.07 bar on FMT1.
+static const float VT_NODE_SETPOINTS[] = {0.3f, 0.5f, 0.8f, 1.0f, 1.3f, 1.9f}; // ascending: the order of the table
+static const uint8_t VT_NODE_OPENINGS[] = {2, 3, 2, 3, 2, 2};
+static constexpr uint8_t VT_NODES = sizeof(VT_NODE_SETPOINTS) / sizeof(VT_NODE_SETPOINTS[0]);
+static_assert(VT_NODES <= VentModel::PHI_TABLE_NODES, "phi table too small for the nodes");
+static constexpr uint8_t VT_NODE_03 = 0, VT_NODE_05 = 1, VT_NODE_08 = 2, VT_NODE_10 = 3, VT_NODE_13 = 4, VT_NODE_19 = 5;
+static constexpr uint8_t VT_NO_NODE = 0xFF;
+// Levels of a stage after its start: a fixed pressure (flow openings only), or the start pressure of a node (NAN),
+// with or without the flow openings after the phi ones. The start of stage 1 is the 1.9 node (a step to its start
+// pressure first when the operator pressurized VT_START_STEP_MARGIN above it); the start of stage 2 has flow openings
+// only (stage 1 measured the 1.9 node), except in a "stage 2 only" test, which starts as stage 1. Each level must be
+// VT_LEVEL_MARGIN below the start of the stage; the flow openings of a level that would end too close to the next
+// level are skipped (extraFits, phiFits).
+struct VtLevelSpec {
+  float pressure; // gauge bar; NAN = the start pressure of the node
+  uint8_t node;   // VT_NODE_* or VT_NO_NODE
+  bool flow;      // the 9 flow openings (6 at or below VT_EXTRA_MIN_LEVEL) after the phi openings
+};
+static const VtLevelSpec VT_STAGE1[] = {{NAN, VT_NODE_10, true}, {NAN, VT_NODE_05, true}, {0.2f, VT_NO_NODE, true}};
+static const VtLevelSpec VT_STAGE2[] = {{NAN, VT_NODE_13, true}, {NAN, VT_NODE_08, true}, {NAN, VT_NODE_03, false}};
+static constexpr uint8_t VT_STAGE1_COUNT = sizeof(VT_STAGE1) / sizeof(VT_STAGE1[0]);
+static constexpr uint8_t VT_STAGE2_COUNT = sizeof(VT_STAGE2) / sizeof(VT_STAGE2[0]);
+// A step to the start node, the start, then the levels of a stage.
+static constexpr uint8_t VT_STAGE_MAX_LEVELS = (VT_STAGE1_COUNT > VT_STAGE2_COUNT ? VT_STAGE1_COUNT : VT_STAGE2_COUNT) + 2;
+static constexpr float VT_START_STEP_MARGIN = 0.05f;
+// The highest start of the 1.9 node (gauge bar): the pressure sensor is rated to 2 bar (a little above is still read
+// well). A node start above it runs from here, its readings after closing a little below the aim.
+static constexpr float VT_START_MAX = 2.00f;
 static constexpr float VT_PHI_SECONDS = 8.0f;
+// Planning of a node (plannedMeanClose, nodeTargetClose): the exponent of a phi opening without a valid phi table
+// (air, phi ~0.75), and the one of a fermentation vent (its reading after closing, from S/sqrt(f) to S*sqrt(f)).
+static constexpr double VT_PLAN_EXPONENT = 1.3; // the exponent of a planned opening without a valid phi table
+static constexpr double VT_PLAN_VENT_EXPONENT = 1.22;
 static unsigned long vtPhiSettleMs() { return debugging ? 20000UL : 420000UL; } // 7 min after closing (or from the start)
 // Alternating durations at one level. The first one (0.5 s) conditions the level: it follows the step (or the
 // start of the stage) and is left out of the fits (the gas is still recovering from the long step: in the tests of
 // 03/12 the release after it read ~150 ms slow and raised phi). The 2 s after it and the last 2 s give the drift.
-// The extra ones (3, 6 and 5 s) feed the fit of the post-relief exponent: only at levels above VT_EXTRA_MIN_LEVEL,
+// The extra ones (3, 6 and 5 s) add to the flow fit: only at levels above VT_EXTRA_MIN_LEVEL,
 // and only when the settled pressure is predicted to stay VT_EXTRA_MARGIN above the next level of the stage after
 // them and the remaining ones.
 static const float VT_DURATIONS[] = {0.5f, 2.0f, 8.0f, 3.0f, 1.0f, 6.0f, 4.0f, 5.0f, 2.0f};
@@ -49,10 +73,11 @@ static const bool VT_EXTRA[] = {false, false, false, true, false, true, false, t
 static constexpr uint8_t VT_DURATION_COUNT = sizeof(VT_DURATIONS) / sizeof(VT_DURATIONS[0]);
 static constexpr float VT_EXTRA_MIN_LEVEL = 0.35f;
 static constexpr float VT_EXTRA_MARGIN = 0.05f;
-// Stage 1: 8 phi + 3 levels of 9 + 1 of 6 + 3 steps (44); stage 2: 4 phi + 3 levels of 9 + 2 steps (33).
-static constexpr uint8_t VT_MAX_RELEASES = 80;
-static constexpr uint8_t VT_MAX_LEVELS = VT_STAGE1_COUNT + VT_STAGE2_COUNT + 2;
-static constexpr float VT_STAGE2_MIN_START = 0.95f; // the 0.8 level must be 0.15 bar below it
+// Stage 1: a step to the 1.9 node, 8 phi + 3 levels of 9 + 1 of 6 + 4 steps (45); stage 2: 6 phi + 3 levels of 9 +
+// 3 steps (36).
+static constexpr uint8_t VT_MAX_RELEASES = 90;
+static constexpr uint8_t VT_MAX_LEVELS = 2 * VT_STAGE_MAX_LEVELS;
+static constexpr float VT_STAGE2_MIN_START = 0.95f; // levels below it: the 0.3 node at least
 // After the operator pressurizes again: a settling of 15 min, then the usual slope criterion.
 static unsigned long vtRefillSettleMs() { return debugging ? 10000UL : 900000UL; }
 static unsigned long vtRefillTimeoutMs() { return debugging ? 120000UL : 7200000UL; }
@@ -104,7 +129,6 @@ static unsigned long vtLongSlopeMs() { return debugging ? 8000UL : 120000UL; }
 // Bits of VentTestRecord::flags.
 static constexpr uint8_t VT_FLAG_LONG_WAITS = 0x01;  // every wait long (the research option of 04/12/2026, removed)
 static constexpr uint8_t VT_FLAG_STAGE2_ONLY = 0x02; // started at the second stage (the first one ran in another test)
-static constexpr uint8_t VT_FLAG_PHI_OPENINGS = 0x04; // phi from the phi openings, phi = a + b P_close (since 05/12/2026)
 
 static const char *const LABELS[VENTING_LABEL_COUNT] = {
   "as-is", "muffler-cleaned", "valve-cleaned", "new-valve", "after-cleaning-cycle"};
@@ -137,6 +161,7 @@ struct VentReleaseRaw {
   uint16_t closeDelayMs;      // acquisition of P_close - closing, ms (0 = none)
   uint8_t stage;              // 1 or 2
   uint8_t level, kind;        // level: index over both stages
+  uint8_t node;               // phi opening: VT_NODE_* (VT_NO_NODE otherwise)
   VentLongRaw lng;            // the long wait after this release
 } __attribute__((packed));
 
@@ -160,7 +185,7 @@ struct VentTestRecord {
   float zeroSlope, zeroSlopeError; // compensation slope in use and the sigma of it used, mbar/C (0 / NAN = off)
   uint8_t zeroCompensated, zeroSeSource; // VT_ZERO_SE_*
   float vsReference[3], vsSaved[3];
-  VentModel::ExponentFit phi;    // post-relief exponent (valid when phiFitted)
+  VentModel::PhiTable phi;       // post-relief exponent (valid when phiFitted)
   uint8_t phiFitted;
   uint8_t skippedExtras;         // extra openings left out to keep above the next level
   uint8_t stages;                // stages run (1 or 2)
@@ -187,10 +212,10 @@ struct VentHistoryHeader {
   uint8_t count, next;
 } __attribute__((packed));
 
-// The histories of earlier versions (/venttests.bin, /venttest2.bin to /venttest8.bin, /venttestlong.bin) are not
+// The histories of earlier versions (/venttests.bin, /venttest2.bin to /venttest9.bin, /venttestlong.bin) are not
 // read: a firmware with another record starts a new file (docs/venting-test.md).
-static constexpr const char *VT_FILE = "/venttest9.bin";
-static constexpr uint32_t VT_MAGIC = 0x42485456UL; // "VTHB": 80 releases with their long-wait readings, phi openings, skipped phi openings
+static constexpr const char *VT_FILE = "/venttest10.bin";
+static constexpr uint32_t VT_MAGIC = 0x43485456UL; // "VTHC": 90 releases, phi nodes and the phi table
 static constexpr uint8_t VT_HISTORY = 50;
 
 static bool readHeader(File &f, VentHistoryHeader &h) {
@@ -273,61 +298,85 @@ static unsigned long lastFitMillis = 0; // duration of the last fit (it takes se
 
 static void fitYield() { delay(1); } // let the other tasks run between the evaluations of the fit
 
-// phi = (n - 1) / (gamma - 1) of release i (NAN when undefined); `selected` when it enters the fit of the
-// post-relief exponent: the phi openings with P1 above 0.35 bar (tests since 05/12/2026); in the tests before, a level
-// release of 1.5-8 s with P1 above 0.35 bar, not the first of a stage nor right after a step.
+// phi = (n - 1) / (gamma - 1) of release i (NAN when undefined); `selected` when it enters its node of the phi
+// table: a phi opening with phi inside PHI_MIN-PHI_MAX.
 static float phiOfRelease(const VentTestRecord &r, uint8_t i, bool &selected) {
   const VentReleaseRaw &x = r.rel[i];
   const double gamma = r.co2 ? VentModel::GAMMA_CO2 : VentModel::GAMMA_AIR;
   const double n = isfinite(x.pClose) && x.p1 > x.p2 + 0.001f
       ? VentModel::rawReleaseExponent(x.p1, x.pClose, x.p2, r.patm) : NAN;
   const float phi = isfinite(n) ? float((n - 1.0) / (gamma - 1.0)) : NAN;
-  if (r.flags & VT_FLAG_PHI_OPENINGS)
-    selected = isfinite(phi) && releaseKind(x) == VT_KIND_PHI && x.p1 > VentModel::PHI_FIT_MIN_P1;
-  else
-    selected = isfinite(phi) && !conditioningRelease(r, i) && releaseKind(x) == VT_KIND_LEVEL &&
-               x.seconds >= VentModel::PHI_FIT_MIN_SECONDS && x.seconds <= VentModel::PHI_FIT_MAX_SECONDS &&
-               x.p1 > VentModel::PHI_FIT_MIN_P1;
+  selected = isfinite(phi) && releaseKind(x) == VT_KIND_PHI && x.node < VT_NODES && phi >= VentModel::PHI_MIN &&
+             phi <= VentModel::PHI_MAX;
   return phi;
 }
 
-// Fit of phi = a + b P_close (docs/venting-test.md, section 8): at least 8 phi openings from 3 levels over 0.6 bar.
-static void fitPhi(VentTestRecord &r) {
-  r.phiFitted = 0;
-  memset(&r.phi, 0, sizeof(r.phi));
-  VentModel::PhiSample *s = new (std::nothrow) VentModel::PhiSample[VT_MAX_RELEASES];
-  if (!s) return;
-  uint16_t delays[VT_MAX_RELEASES];
-  bool levels[VT_MAX_LEVELS] = {};
-  int n = 0, nd = 0;
-  float pLow = INFINITY, pHigh = -INFINITY;
+// The phi openings of a node that enter the table: mean reading after closing, mean phi, their standard
+// deviation, count, and the openings made (the ones left out too).
+struct PhiNodeStats {
+  float p, phi, sd;
+  uint8_t count, made;
+};
+static PhiNodeStats phiNodeStats(const VentTestRecord &r, uint8_t node) {
+  double sp = 0.0, sphi = 0.0, sphi2 = 0.0;
+  uint8_t n = 0, made = 0;
   for (uint8_t i = 0; i < r.count; ++i) {
+    const VentReleaseRaw &x = r.rel[i];
+    if (releaseKind(x) != VT_KIND_PHI || x.node != node) continue;
+    ++made;
     bool selected;
     const float phi = phiOfRelease(r, i, selected);
     if (!selected) continue;
-    const VentReleaseRaw &x = r.rel[i];
-    s[n++] = {x.pClose, x.seconds, phi};
-    if (x.level < VT_MAX_LEVELS) levels[x.level] = true;
-    if (x.closeDelayMs) delays[nd++] = x.closeDelayMs;
-    pLow = fminf(pLow, x.pClose);
-    pHigh = fmaxf(pHigh, x.pClose);
+    sp += x.pClose;
+    sphi += phi;
+    sphi2 += (double)phi * phi;
+    ++n;
   }
-  int nLevels = 0;
-  for (uint8_t l = 0; l < VT_MAX_LEVELS; ++l) nLevels += levels[l] ? 1 : 0;
-  VentModel::ExponentFit f = {};
-  if (n >= VentModel::PHI_FIT_MIN_COUNT && nLevels >= VentModel::PHI_FIT_MIN_LEVELS &&
-      pHigh - pLow >= VentModel::PHI_FIT_MIN_SPAN && VentModel::fitExponent(s, n, f)) {
-    if (nd) {
-      std::sort(delays, delays + nd);
-      f.delayMs = delays[nd / 2];
-    }
-    f.epoch = r.epoch;
-    if (VentModel::validExponentFit(f)) {
-      r.phi = f;
-      r.phiFitted = 1;
-    }
+  PhiNodeStats s = {NAN, NAN, NAN, n, made};
+  if (n) {
+    s.p = float(sp / n);
+    s.phi = float(sphi / n);
+    if (n > 1) s.sd = float(sqrt(fmax(0.0, (sphi2 - sphi * sphi / n) / (n - 1))));
   }
-  delete[] s;
+  return s;
+}
+
+// The phi table (docs/venting-test.md, section 8): the nodes with 2 phi openings or more, at least
+// PHI_TABLE_MIN_TEST_NODES of them.
+static constexpr uint8_t VT_NODE_MIN_OPENINGS = 2;
+static void fitPhi(VentTestRecord &r) {
+  r.phiFitted = 0;
+  memset(&r.phi, 0, sizeof(r.phi));
+  VentModel::PhiTable t = {};
+  for (uint8_t node = 0; node < VT_NODES; ++node) {
+    const PhiNodeStats s = phiNodeStats(r, node);
+    if (s.count < VT_NODE_MIN_OPENINGS) continue;
+    t.node[t.count++] = {s.p, s.phi, s.sd, s.count};
+  }
+  uint16_t delays[VT_MAX_RELEASES];
+  uint8_t nd = 0;
+  for (uint8_t i = 0; i < r.count; ++i)
+    if (releaseKind(r.rel[i]) == VT_KIND_PHI && r.rel[i].closeDelayMs) delays[nd++] = r.rel[i].closeDelayMs;
+  if (nd) {
+    std::sort(delays, delays + nd);
+    t.delayMs = delays[nd / 2];
+  }
+  t.epoch = r.epoch;
+  if (t.count >= VentModel::PHI_TABLE_MIN_TEST_NODES && VentModel::validPhiTable(t)) {
+    r.phi = t;
+    r.phiFitted = 1;
+  }
+}
+
+// One line: the nodes "P_close:phi" of a table (gauge bar), "none" without a valid one.
+String phiTableText(const VentModel::PhiTable &t) {
+  if (!VentModel::validPhiTable(t)) return String("none");
+  String text;
+  for (uint8_t i = 0; i < t.count; ++i) {
+    if (i) text += ' ';
+    text += String(t.node[i].p, 2) + ":" + String(t.node[i].phi, 3);
+  }
+  return text;
 }
 
 // Work arrays of the fit (heap: with 66 releases they would take ~3.5 KB of the loop stack).
@@ -472,7 +521,6 @@ static void summaryFrom(const VentTestRecord &r, VentingTestSummary &s) {
   s.phi = r.phi;
   s.skippedExtras = r.skippedExtras;
   s.skippedPhi = r.skippedPhi;
-  s.phiOpenings = (r.flags & VT_FLAG_PHI_OPENINGS) != 0;
   s.stages = r.stages;
   for (uint8_t i = 0; i < 3; ++i) {
     s.vsReference[i] = r.vsReference[i];
@@ -517,14 +565,10 @@ bool saveVentingTestCurve(uint8_t index, bool reference, char *reason, size_t re
   const int used = snprintf(details, sizeof(details), "test of %s (%s): k %.3f s, beta %.4f, %.2f-%.2f bar", when,
                             ventingTestLabelName(s.label), s.curve.k, s.curve.beta, s.curve.pMin, s.curve.pMax);
   if (used > 0 && used < (int)sizeof(details)) {
-    if (s.phiFitted && VentModel::pressureOnlyFit(s.phi))
-      snprintf(details + used, sizeof(details) - used, "; phi %.4f %+.4f P_close (%u releases, %.2f-%.2f bar)",
-               s.phi.a, s.phi.b, (unsigned)s.phi.count, s.phi.pMin, s.phi.pMax);
-    else if (s.phiFitted)
-      snprintf(details + used, sizeof(details) - used, "; phi %.4f %+.4f P %+.4f t (%u releases, %.2f-%.2f bar, %.1f-%.1f s)",
-               s.phi.a, s.phi.b, s.phi.c, (unsigned)s.phi.count, s.phi.pMin, s.phi.pMax, s.phi.tMin, s.phi.tMax);
+    if (s.phiFitted)
+      snprintf(details + used, sizeof(details) - used, "; phi table %s", phiTableText(s.phi).c_str());
     else
-      snprintf(details + used, sizeof(details) - used, "; no phi fit in the test: the stored one kept");
+      snprintf(details + used, sizeof(details) - used, "; no phi table in the test: the stored one kept");
   }
   calibrationEventAppend(reference ? "reference-curve-saved" : "flow-curve-saved", details);
   return true;
@@ -537,16 +581,20 @@ static VentTestRecord *test = nullptr;  // the running test
 static PressureWait *wait = nullptr;
 static float levelTargets[VT_STAGE_MAX_LEVELS]; // levels of the current stage (the start first)
 static uint8_t levelPhi[VT_STAGE_MAX_LEVELS];   // phi openings planned at each level of the current stage
+static uint8_t levelNode[VT_STAGE_MAX_LEVELS];  // the node of those phi openings (VT_NO_NODE: none)
+static bool levelFlow[VT_STAGE_MAX_LEVELS];     // the flow openings after them (false: a step to the next level)
 static uint8_t levelCount = 0, currentLevel = 0, durationIndex = 0;
 static uint8_t phiDone = 0;             // phi openings made (or skipped) at the current level
-static bool stage2OnlyRun = false;      // a "stage 2 only" test: phi openings at the start of stage 2
+static bool stage2OnlyRun = false;      // a "stage 2 only" test: it starts as stage 1 (the 1.9 node)
 static bool longWait = false;           // the current wait is long (a phi opening comes next)
 static uint8_t stageNumber = 1;         // 1 or 2
 static uint8_t levelBase = 0;           // index (over both stages) of the first level of the current stage
-static float stage1Start = NAN;         // start pressure of the first stage (the target of the refill)
+static float stage1Start = NAN;         // start pressure of the first stage
+// The target of the refill: the start of the first stage, at most VT_START_MAX (the pressure sensor).
+static float refillTarget() { return fminf(stage1Start, VT_START_MAX); }
 static unsigned long refillSince = 0;
 static volatile bool continueRequested = false; // set by the web handler, taken by the loop
-static uint8_t plannedReleases = 0;     // both stages: phi openings, 9 openings per level (6 at 0.2 bar) and the steps
+static uint8_t plannedReleases = 0;     // both stages: phi openings, 9 flow openings per level (6 at 0.2 bar) and the steps
 static bool stepNext = false;           // the next release steps down to the next level
 static float currentP1 = NAN;
 static float currentP1Noise = NAN; // standard error of the P1 of the next release
@@ -556,6 +604,7 @@ static volatile float waitSlope = NAN;  // mbar/min over the last 40 s of the wa
 static volatile float stableLimit = VT_STABLE_SLOPE_MBAR_MIN; // limit of the current wait (mbar/min)
 static bool settledTaken = false;       // long wait: the stop criterion of this wait was met (P2 taken)
 static float simulatedPressure = NAN;   // debug boards
+static float simulatedSettled = NAN, simulatedClose = NAN; // debug boards: the release being simulated
 static char statusText[96] = "Idle";
 // Set by the web handler; the loop aborts (buffers are freed in the loop only).
 static volatile bool abortRequested = false;
@@ -636,7 +685,7 @@ static void showProgress(bool force) {
   char line1[48], line2[64], line3[64];
   if (stage == VT_REFILL) {
     snprintf(line1, sizeof(line1), "Venting test: STAGE 1 DONE");
-    snprintf(line2, sizeof(line2), "Pressurize to ~%.2f bar, then Continue", stage1Start);
+    snprintf(line2, sizeof(line2), "Pressurize to ~%.2f bar, then Continue", refillTarget());
     snprintf(line3, sizeof(line3), "P: %.3f bar (Calibration page)", ControlData.pressure);
   } else if (stage != VT_IDLE) {
     snprintf(line1, sizeof(line1), "Venting test: RUN stage %u level %u/%u", stageNumber, currentLevel + 1, levelCount);
@@ -657,12 +706,13 @@ String ventingTestProgressText() {
   if (stage == VT_REFILL) {
     snprintf(text, sizeof(text), "Stage 1 done (%u releases). Pressurize again to about %.2f bar (at least %.2f), then "
              "press Continue; the second stage starts after 15 min of settling. Pressure %.3f bar, waiting for %lu min",
-             test->count, stage1Start, VT_STAGE2_MIN_START, ControlData.pressure, (millis() - refillSince) / 60000UL);
+             test->count, refillTarget(), VT_STAGE2_MIN_START, ControlData.pressure, (millis() - refillSince) / 60000UL);
     return String(text);
   }
   int n = snprintf(text, sizeof(text), "Running: stage %u of 2, level %u of %u, release %u/%u, %s for %lu s, pressure %.3f bar",
                    stageNumber, currentLevel + 1, levelCount, test->count + 1, plannedReleases,
-                   stage == VT_OPEN ? (releaseKind(test->rel[test->count]) == VT_KIND_PHI ? "valve open (phi opening)" : "valve open")
+                   stage == VT_OPEN ? (releaseKind(test->rel[test->count]) == VT_KIND_PHI ? "valve open (phi opening)"
+                                       : releaseKind(test->rel[test->count]) == VT_KIND_STEP ? "valve open (step)" : "valve open")
                    : refillWait ? "settling after the refill"
                    : settledTaken || (stage == VT_WAIT_P1 && longWait) ? "long wait (before a phi opening)"
                    : "waiting for a stable pressure",
@@ -691,10 +741,9 @@ static void finishTest(const char *outcome) {
     char details[400];
     char phiText[120];
     if (test->phiFitted)
-      snprintf(phiText, sizeof(phiText), "phi %.4f %+.4f P_close (se %.3f/%.3f, rms %.3f, %u phi openings)", test->phi.a,
-               test->phi.b, test->phi.seA, test->phi.seB, test->phi.rms, (unsigned)test->phi.count);
+      snprintf(phiText, sizeof(phiText), "phi table %s", phiTableText(test->phi).c_str());
     else
-      snprintf(phiText, sizeof(phiText), "phi not fitted");
+      snprintf(phiText, sizeof(phiText), "phi table not fitted");
     snprintf(details, sizeof(details), "%s, %s, %u releases in %u stage(s)%s, %s; chi2 %.2f (white %.2f%s), drift %+.2f%%, "
              "vs reference %+.2f/%+.2f/%+.2f%%; %s, %u extra and %u phi openings skipped; fit %lu ms%s",
              ventingTestLabelName(test->label), test->co2 ? "CO2" : "air", test->count, (unsigned)test->stages,
@@ -705,7 +754,7 @@ static void finishTest(const char *outcome) {
              lastFitMillis, saved ? "" : " (history NOT saved)");
     calibrationEventAppend("venting-test", details);
     snprintf(statusText, sizeof(statusText), "%s: %u releases%s%s%s", outcome, test->count,
-             test->fitted ? ", fitted" : ", fit failed", test->phiFitted ? ", phi fitted" : ", phi not fitted",
+             test->fitted ? ", fitted" : ", fit failed", test->phiFitted ? ", phi table" : ", no phi table",
              saved ? "" : ", history not saved");
   } else {
     snprintf(statusText, sizeof(statusText), "%s before the first release", outcome);
@@ -730,7 +779,7 @@ bool continueVentingTest(char *reason, size_t reasonSize) {
     return false;
   }
   if (!debugging && !(ControlData.pressure >= VT_STAGE2_MIN_START)) {
-    snprintf(reason, reasonSize, "Pressurize to about %.2f bar first (at least %.2f bar; now %.3f bar)", stage1Start,
+    snprintf(reason, reasonSize, "Pressurize to about %.2f bar first (at least %.2f bar; now %.3f bar)", refillTarget(),
              VT_STAGE2_MIN_START, ControlData.pressure);
     return false;
   }
@@ -738,43 +787,126 @@ bool continueVentingTest(char *reason, size_t reasonSize) {
   return true;
 }
 
-// Levels of a stage from its start pressure: the start, then each level of the table well below it; phi: the
-// phi openings planned at each of them.
-static uint8_t stageLevels(uint8_t which, float start, float *targets, uint8_t *phi = nullptr) {
-  uint8_t count = 0;
-  const uint8_t *phiTable = which == 1 ? VT_STAGE1_PHI : VT_STAGE2_PHI;
-  if (phi) phi[count] = which == 2 && stage2OnlyRun ? VT_STAGE2_ONLY_START_PHI : phiTable[0];
-  targets[count++] = start;
-  const float *table = which == 1 ? VT_STAGE1_LEVELS : VT_STAGE2_LEVELS;
-  const uint8_t size = which == 1 ? VT_STAGE1_COUNT : VT_STAGE2_COUNT;
-  for (uint8_t i = 0; i < size && count < VT_STAGE_MAX_LEVELS; ++i)
-    if (table[i] < start - VT_LEVEL_MARGIN) {
-      if (phi) phi[count] = table[i] > VT_EXTRA_MIN_LEVEL ? phiTable[i + 1] : 0;
-      targets[count++] = table[i];
+// Time constant of the absolute pressure of the test volume at p (gauge), with the curve in use (s). Without a
+// running test (the start pressure shown on the page): the fermenter volume.
+static double testTauSeconds(float p) {
+  const double tK = 273.15 + (isfinite(ControlData.temperature) ? ControlData.temperature : 20.0f);
+  const double volume = test ? test->volume : FMTData.FMTVolume;
+  return VentModel::tauRef(FMTData.ventCurve, p, Patm) * volume / VentModel::V_REF * sqrt(VentModel::T_REF / tK);
+}
+
+// Reading after closing of a vent of the fermentation at the node's set point S: from S/sqrt(f) to the settled
+// S*sqrt(f) (f = 1 - the target drop, docs/vent.md section 1) with VT_PLAN_VENT_EXPONENT (~0.956 S with 6%).
+static float nodeTargetCloseAt(uint8_t node, double patm) {
+  const double s = VT_NODE_SETPOINTS[node], f = sqrt(1.0 - FMTData.ventTargetDropPercent / 100.0);
+  return (float)VentModel::closeReadingFor(s / f, s * f, patm, VT_PLAN_VENT_EXPONENT);
+}
+static float nodeTargetClose(uint8_t node) { return nodeTargetCloseAt(node, Patm); }
+
+// Mean reading after closing of `count` phi openings from p (gauge): each one a polytropic release with the tau at
+// its start, ln P falling n times as fast as ln m (P_close = P1 exp(-n t / tau)), then the recovery to the settled
+// pressure with the same n. n: from the phi table in use at the reading after closing (3 passes), VT_PLAN_EXPONENT
+// without one. Against the 8 s openings of FMT1/FMT2 on 07/12/2026: within 2 mbar with their table, 9 with 1.3.
+static float plannedMeanClose(float p, uint8_t count) {
+  const double gamma = test && test->co2 ? VentModel::GAMMA_CO2 : VentModel::GAMMA_AIR;
+  double sum = 0.0;
+  for (uint8_t i = 0; i < count; ++i) {
+    const double tau = testTauSeconds(p);
+    if (!(tau > 0.0)) return NAN;
+    double n = VT_PLAN_EXPONENT, close = NAN;
+    for (uint8_t pass = 0; pass < 3; ++pass) {
+      close = (p + Patm) * exp(-n * VT_PHI_SECONDS / tau) - Patm;
+      n = VentModel::exponentAt(FMTData.ventPhi, gamma, close, VT_PLAN_EXPONENT).n;
     }
+    close = (p + Patm) * exp(-n * VT_PHI_SECONDS / tau) - Patm;
+    sum += close;
+    p = (float)VentModel::isothermalAfter(p, close, Patm, n);
+  }
+  return float(sum / count);
+}
+
+// Start pressure of a node: the one whose phi openings have their mean reading after closing at nodeTargetClose()
+// (bisection; NAN without a usable curve).
+static float nodeStartPressure(uint8_t node) {
+  const float target = nodeTargetClose(node);
+  float lo = target, hi = target + 1.0f;
+  if (!(plannedMeanClose(hi, VT_NODE_OPENINGS[node]) > target)) return NAN;
+  for (uint8_t i = 0; i < 30; ++i) {
+    const float mid = 0.5f * (lo + hi);
+    const float m = plannedMeanClose(mid, VT_NODE_OPENINGS[node]);
+    if (!isfinite(m)) return NAN;
+    (m < target ? lo : hi) = mid;
+  }
+  return 0.5f * (lo + hi);
+}
+
+// Start of a test: the start pressure of the 1.9 bar node with the curve in use and the fermenter volume, at most
+// VT_START_MAX (NAN without a usable curve). Up to VT_START_STEP_MARGIN above it, no step first.
+static float testStartPressure() {
+  const float p = nodeStartPressure(VT_NODE_19);
+  return isfinite(p) ? fminf(p, VT_START_MAX) : NAN;
+}
+float ventingTestNodeStart() { return testStartPressure(); }
+float ventingTestStartStepMargin() { return VT_START_STEP_MARGIN; }
+
+// Levels of a stage from its start pressure (docs/venting-test.md, section 8): the start (a step to the 1.9 node
+// first when the start is well above it), then each level of the table VT_LEVEL_MARGIN below the start and below the
+// level before it. phi, node, flow: the phi openings, their node and the flow openings of each level.
+static uint8_t stageLevels(uint8_t which, float start, float *targets, uint8_t *phi = nullptr, uint8_t *node = nullptr,
+                           bool *flow = nullptr) {
+  uint8_t count = 0;
+  const auto add = [&](float p, uint8_t n, bool f) {
+    if (count >= VT_STAGE_MAX_LEVELS) return;
+    targets[count] = p;
+    if (phi) phi[count] = n < VT_NODES ? VT_NODE_OPENINGS[n] : 0;
+    if (node) node[count] = n;
+    if (flow) flow[count] = f;
+    ++count;
+  };
+  if (which == 1 || stage2OnlyRun) {
+    const float p = testStartPressure();
+    if (isfinite(p) && start > p + VT_START_STEP_MARGIN) {
+      add(start, VT_NO_NODE, false); // a step to the start of the node
+      add(p, VT_NODE_19, true);
+    } else {
+      add(start, VT_NODE_19, true);
+    }
+  } else {
+    add(start, VT_NO_NODE, true);
+  }
+  const VtLevelSpec *table = which == 1 ? VT_STAGE1 : VT_STAGE2;
+  const uint8_t size = which == 1 ? VT_STAGE1_COUNT : VT_STAGE2_COUNT;
+  for (uint8_t i = 0; i < size; ++i) {
+    const float p = isnan(table[i].pressure) ? nodeStartPressure(table[i].node) : table[i].pressure;
+    if (isfinite(p) && p < start - VT_LEVEL_MARGIN && p < targets[count - 1] - VT_EXTRA_MARGIN)
+      add(p, table[i].node, table[i].flow);
+  }
   return count;
 }
 
-// Releases planned for a stage: the phi openings, 9 per level above VT_EXTRA_MIN_LEVEL (6 at or below), and the steps.
+// Releases planned for a stage: the phi openings, the flow openings (9 above VT_EXTRA_MIN_LEVEL, 6 at or below) and
+// the steps.
 static uint8_t stageReleases(uint8_t which, float start) {
   float targets[VT_STAGE_MAX_LEVELS];
   uint8_t phi[VT_STAGE_MAX_LEVELS];
-  const uint8_t count = stageLevels(which, start, targets, phi);
+  bool flow[VT_STAGE_MAX_LEVELS];
+  const uint8_t count = stageLevels(which, start, targets, phi, nullptr, flow);
   uint8_t extras = 0;
   for (uint8_t i = 0; i < VT_DURATION_COUNT; ++i) extras += VT_EXTRA[i] ? 1 : 0;
   uint16_t total = count - 1;
   for (uint8_t i = 0; i < count; ++i)
-    total += phi[i] + VT_DURATION_COUNT - (targets[i] > VT_EXTRA_MIN_LEVEL ? 0 : extras);
+    total += phi[i] + (flow[i] ? VT_DURATION_COUNT - (targets[i] > VT_EXTRA_MIN_LEVEL ? 0 : extras) : 0);
   return (uint8_t)std::min<uint16_t>(total, VT_MAX_RELEASES);
 }
 
 static void beginStage(uint8_t which, float start) {
   stageNumber = which;
-  levelCount = stageLevels(which, start, levelTargets, levelPhi);
+  levelCount = stageLevels(which, start, levelTargets, levelPhi, levelNode, levelFlow);
   currentLevel = 0;
   durationIndex = 0;
   phiDone = 0;
-  stepNext = false;
+  // A start without openings: the first release is the step to the next level.
+  stepNext = !levelFlow[0] && levelPhi[0] == 0 && levelCount > 1;
 }
 
 bool startVentingTest(uint8_t label, bool co2, float volume, bool stage2Only, char *reason, size_t reasonSize) {
@@ -784,9 +916,9 @@ bool startVentingTest(uint8_t label, bool co2, float volume, bool stage2Only, ch
   else if (taskWindowType != 0 || calibrationRoutineActive() || inTheMiddleOfRelief()) blocked = "Process in progress";
   else if (FMTData.pressureSensorDisabled) blocked = "Pressure sensor disabled";
   else if (!isfinite(ControlData.pressure) || ControlData.pressure < VT_MIN_START_PRESSURE)
-    blocked = "Insufficient pressure (min 0.8 bar; start at ~1.9 bar)";
+    blocked = "Insufficient pressure (min 0.8 bar; start at the pressure shown on the page)";
   else if (stage2Only && ControlData.pressure < VT_STAGE2_MIN_START)
-    blocked = "Insufficient pressure for stage 2 (min 0.95 bar; start at ~1.9 bar)";
+    blocked = "Insufficient pressure for stage 2 (min 0.95 bar; start at the pressure shown on the page)";
   else if (!(volume > 1.0f && volume <= 1000.0f)) blocked = "Invalid test volume";
   if (!blocked) {
     test = new (std::nothrow) VentTestRecord;
@@ -801,7 +933,6 @@ bool startVentingTest(uint8_t label, bool co2, float volume, bool stage2Only, ch
     return false;
   }
   memset(test, 0, sizeof(*test));
-  test->flags |= VT_FLAG_PHI_OPENINGS;
   settledTaken = false;
   test->epoch = NTPEpoch();
   test->batch = BatchData.batchNumber;
@@ -845,11 +976,12 @@ bool startVentingTest(uint8_t label, bool co2, float volume, bool stage2Only, ch
     refillWait = false;
     beginStage(1, stage1Start);
     plannedReleases = (uint8_t)std::min<uint16_t>(VT_MAX_RELEASES,
-        (uint16_t)stageReleases(1, stage1Start) + stageReleases(2, stage1Start));
+        (uint16_t)stageReleases(1, stage1Start) + stageReleases(2, refillTarget()));
   }
   // Phi openings at the start: the first wait is long (the refill settling of a "stage 2 only" test is longer).
   longWait = !refillWait && levelPhi[0] > 0;
   simulatedPressure = ControlData.pressure;
+  simulatedSettled = simulatedClose = NAN;
   wait->reset(millis());
   waitSlope = NAN;
   stableLimit = VT_STABLE_SLOPE_MBAR_MIN;
@@ -872,13 +1004,12 @@ static bool waitDone() {
 }
 
 // An extra opening (3, 6 or 5 s) is made when the settled pressure stays VT_EXTRA_MARGIN above the next level of
-// the stage after it and the core openings still to come: the actual pressure of an exponential release with the
-// tau of the curve in use at P1 (it falls more than the settled one, and tau grows at lower pressure: conservative).
+// the stage after it and the core openings still to come: the settled pressure after them, P1 exp(-t / tau) with the
+// tau of the curve in use at P1 (the mass falls as exp(-t / tau) whatever the exponent; within ~1 mbar of the 8 s
+// openings of 07/12/2026), tau grows at lower pressure: conservative.
 static bool extraFits(float p1) {
   if (currentLevel + 1 >= levelCount) return true; // the last level of the stage: nothing below to protect
-  const VentModel::Curve &c = FMTData.ventCurve;
-  const double tK = 273.15 + (isfinite(ControlData.temperature) ? ControlData.temperature : 20.0f);
-  const double tau = VentModel::tauRef(c, p1, Patm) * test->volume / VentModel::V_REF * sqrt(VentModel::T_REF / tK);
+  const double tau = testTauSeconds(p1);
   if (!(tau > 0.0)) return false;
   double seconds = VT_DURATIONS[durationIndex];
   for (uint8_t i = durationIndex + 1; i < VT_DURATION_COUNT; ++i)
@@ -888,15 +1019,13 @@ static bool extraFits(float p1) {
 }
 
 // The phi openings still to come at this level are made when the settled pressure stays VT_EXTRA_MARGIN above the
-// next level of the stage after them and the core openings of the level (as extraFits).
+// next level of the stage after them and the core flow openings of the level (as extraFits).
 static bool phiFits(float p1) {
   if (currentLevel + 1 >= levelCount) return true;
-  const VentModel::Curve &c = FMTData.ventCurve;
-  const double tK = 273.15 + (isfinite(ControlData.temperature) ? ControlData.temperature : 20.0f);
-  const double tau = VentModel::tauRef(c, p1, Patm) * test->volume / VentModel::V_REF * sqrt(VentModel::T_REF / tK);
+  const double tau = testTauSeconds(p1);
   if (!(tau > 0.0)) return false;
   double seconds = (levelPhi[currentLevel] - phiDone) * (double)VT_PHI_SECONDS;
-  for (uint8_t i = 0; i < VT_DURATION_COUNT; ++i)
+  for (uint8_t i = 0; levelFlow[currentLevel] && i < VT_DURATION_COUNT; ++i)
     if (!VT_EXTRA[i]) seconds += VT_DURATIONS[i];
   const double pEnd = (p1 + Patm) * exp(-seconds / tau) - Patm;
   return pEnd >= levelTargets[currentLevel + 1] + VT_EXTRA_MARGIN;
@@ -913,6 +1042,9 @@ static void openRelease(float p1, unsigned long now) {
     if (test->skippedPhi < 0xFF) ++test->skippedPhi;
     ++phiDone;
   }
+  // A level without flow openings whose phi openings were all skipped: the step (it is not the last level: phiFits
+  // never skips there).
+  if (!stepNext && !phiNext() && !levelFlow[currentLevel] && currentLevel + 1 < levelCount) stepNext = true;
   const bool phi = phiNext();
   // The extra openings: not at the levels at or below VT_EXTRA_MIN_LEVEL; skipped (and counted) when they do not fit.
   if (!stepNext && !phi) {
@@ -934,6 +1066,7 @@ static void openRelease(float p1, unsigned long now) {
   x.ambientC = ambientNow(); // SideKick packet every 60 s: it can be missing for a while after a reboot
   x.level = levelBase + currentLevel;
   x.stage = stageNumber;
+  x.node = phi ? levelNode[currentLevel] : VT_NO_NODE;
   x.closeDelayMs = 0;
   if (stepNext) {
     x.kind = VT_KIND_STEP;
@@ -971,11 +1104,17 @@ void processVentingTest() {
   }
   const unsigned long now = millis();
   VentReleaseRaw &x = test->rel[test->count];
-  if (debugging) { // bench boards: exponential release with the current curve
+  if (debugging) {
+    // Bench boards: a release with the current curve, the pressure falling with n = VT_PLAN_EXPONENT (the mass as
+    // exp(-t / tau)), then a recovery to the isothermal pressure (time constant 2 s): phi ~0.75 in air.
     if (stage == VT_OPEN) {
       const double tau = VentModel::tauRef(FMTData.ventCurve, x.p1, Patm) * test->volume / VentModel::V_REF;
       const double t = (now - stageMillis) / 1000.0;
-      simulatedPressure = float((x.p1 + Patm) * exp(-t / tau) - Patm);
+      simulatedSettled = float((x.p1 + Patm) * exp(-t / tau) - Patm);
+      simulatedClose = simulatedPressure = float((x.p1 + Patm) * exp(-VT_PLAN_EXPONENT * t / tau) - Patm);
+    } else if (stage == VT_SETTLE && isfinite(simulatedSettled)) {
+      const long sinceClose = (long)(now - stageMillis); // unsigned: negated, it would wrap
+      simulatedPressure = simulatedSettled - (simulatedSettled - simulatedClose) * expf(-(float)std::max(0L, sinceClose) / 2000.0f);
     }
     ControlData.pressure = simulatedPressure + random(-3, 4) * 0.0001f;
   }
@@ -987,7 +1126,7 @@ void processVentingTest() {
       levelBase += levelCount;
       stageNumber = 2;
       refillWait = true;
-      if (debugging) simulatedPressure = stage1Start;
+      if (debugging) simulatedPressure = refillTarget();
       wait->reset(now);
       waitSlope = NAN;
       stableLimit = VT_STABLE_SLOPE_MBAR_MIN;
@@ -1105,6 +1244,11 @@ void processVentingTest() {
         stepNext = currentLevel + 1 < levelCount;
         stageDone = !stepNext;
       }
+      // A level without flow openings ends with its phi openings.
+      if (!stepNext && !stageDone && !levelFlow[currentLevel] && phiDone >= levelPhi[currentLevel]) {
+        stepNext = currentLevel + 1 < levelCount;
+        stageDone = !stepNext;
+      }
       if (nextP1 < VT_END_PRESSURE) stageDone = true;
       if (test->count >= VT_MAX_RELEASES || (stageDone && stageNumber == 2)) {
         finishTest("Completed");
@@ -1116,7 +1260,7 @@ void processVentingTest() {
         stage = VT_REFILL;
         char details[120];
         snprintf(details, sizeof(details), "stage 1 done: %u releases, waiting for a refill to ~%.2f bar", test->count,
-                 stage1Start);
+                 refillTarget());
         Serial.printf("[VENTING TEST] %s\n", details);
         showProgress(true);
         return;
@@ -1129,63 +1273,56 @@ void processVentingTest() {
   if (stage != VT_IDLE) showProgress(false);
 }
 
-// ----- Page: phi per level and opening -----
+// ----- Page: phi per level and opening, and the nodes of the phi table -----
 String ventingTestPhiTableHtml(uint8_t index) {
   VentTestRecord *r = new (std::nothrow) VentTestRecord;
   if (!r) return String();
   std::unique_ptr<VentTestRecord> owner(r);
   if (!readRecord(index, *r) || r->count == 0) return String();
+  // The nodes: set point, the reading after closing it aimed at, and what the phi openings gave.
+  String html = "<table style='font-size:0.85em'><tr><th>Node (set point) bar</th><th>Aimed P close</th><th>P close</th>"
+                "<th>phi</th><th>sd</th><th>Openings (in the table / made)</th></tr>";
+  for (uint8_t node = VT_NODES; node-- > 0;) {
+    const PhiNodeStats st = phiNodeStats(*r, node);
+    const bool used = st.count >= VT_NODE_MIN_OPENINGS;
+    const auto cell = [&](float v, int d) { return isfinite(v) ? (used ? String(v, d) : "<i>" + String(v, d) + "</i>") : String("-"); };
+    html += "<tr><td>" + String(VT_NODE_SETPOINTS[node], 1) + "</td><td>" + String(nodeTargetCloseAt(node, r->patm), 2) +
+            "</td><td>" + cell(st.p, 3) + "</td><td>" + cell(st.phi, 3) + "</td><td>" + cell(st.sd, 3) + "</td><td>" +
+            String(st.count) + " / " + String(st.made) + "</td></tr>";
+  }
+  html += "</table><small>Italics: fewer than " + String(VT_NODE_MIN_OPENINGS) + " openings with phi inside " +
+          String(VentModel::PHI_MIN, 1) + "-" + String(VentModel::PHI_MAX, 1) + ": not in the table.</small>";
+  // phi of the flow openings per level (information: the table uses the phi openings only).
   static const float columns[] = {2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f};
   constexpr uint8_t COLUMNS = sizeof(columns) / sizeof(columns[0]);
-  // Column COLUMNS: the steps; COLUMNS + 1: the phi openings (tests since 05/12/2026).
-  const bool phiOpenings = r->flags & VT_FLAG_PHI_OPENINGS;
-  String html = "<table style='font-size:0.85em'><tr><th>Stage</th><th>Level</th><th>P bar</th>";
-  if (phiOpenings) html += "<th>phi (P close)</th>";
+  html += "<table style='font-size:0.85em'><tr><th>Stage</th><th>Level</th><th>P bar</th>";
   for (const float c : columns) html += "<th>" + String(c, 0) + " s</th>";
   html += "<th>Step</th></tr>";
   for (uint8_t level = 0; level < VT_MAX_LEVELS; ++level) {
-    float sum[COLUMNS + 2] = {}, pSum = 0.0f, pCloseSum = 0.0f;
-    uint8_t n[COLUMNS + 2] = {}, pN = 0, stageOf = 0;
-    bool inFit[COLUMNS + 2] = {};
+    float sum[COLUMNS + 1] = {}, pSum = 0.0f;
+    uint8_t n[COLUMNS + 1] = {}, pN = 0, stageOf = 0;
     for (uint8_t i = 0; i < r->count; ++i) {
       const VentReleaseRaw &x = r->rel[i];
-      if (x.level != level) continue;
+      if (x.level != level || releaseKind(x) == VT_KIND_PHI) continue;
       stageOf = x.stage;
       bool selected = false;
       const float phi = phiOfRelease(*r, i, selected);
       if (releaseKind(x) == VT_KIND_LEVEL) { pSum += 0.5f * (x.p1 + x.p2); ++pN; }
       int col = -1;
       if (releaseKind(x) == VT_KIND_STEP) col = COLUMNS;
-      else if (releaseKind(x) == VT_KIND_PHI) {
-        col = COLUMNS + 1;
-        if (isfinite(phi)) pCloseSum += x.pClose;
-      } else
+      else
         for (uint8_t c = 0; c < COLUMNS; ++c)
           if (fabsf(x.requested - columns[c]) < 0.01f) col = c;
       if (col < 0 || !isfinite(phi)) continue;
       sum[col] += phi;
       ++n[col];
-      inFit[col] = inFit[col] || selected;
     }
     if (!pN) continue;
     html += "<tr><td>" + String(stageOf) + "</td><td>" + String(level + 1) + "</td><td>" + String(pSum / pN, 2) + "</td>";
-    if (phiOpenings) {
-      const uint8_t c = COLUMNS + 1;
-      const String value = n[c] ? String(sum[c] / n[c], 2) + " (" + String(pCloseSum / n[c], 2) + ", " + String(n[c]) + ")"
-                                : String("-");
-      html += "<td>" + (n[c] && !inFit[c] ? "<i>" + value + "</i>" : value) + "</td>";
-    }
-    for (uint8_t c = 0; c <= COLUMNS; ++c) {
-      const String value = n[c] ? String(sum[c] / n[c], 2) : String("-");
-      html += "<td>" + (n[c] && !inFit[c] ? "<i>" + value + "</i>" : value) + "</td>";
-    }
+    for (uint8_t c = 0; c <= COLUMNS; ++c) html += "<td>" + (n[c] ? String(sum[c] / n[c], 2) : String("-")) + "</td>";
     html += "</tr>";
   }
-  html += phiOpenings
-      ? "</table><small>phi = (n - 1) / (1.40 - 1) of each release (mean of the two 2 s); phi openings: mean (P close, "
-        "count). The fit uses the phi openings only; italics: not in the fit.</small>"
-      : "</table><small>phi = (n - 1) / (1.40 - 1) of each release (mean of the two 2 s); italics: not in the fit "
-        "(first release of a stage, level at or below 0.35 bar, or the steps).</small>";
+  html += "</table><small>phi = (n - 1) / (1.40 - 1) of the flow openings (mean of the two 2 s): information only.</small>";
   return html;
 }
 
@@ -1279,20 +1416,18 @@ static bool appendCsvRow(VentCsvExport &e, String &line) {
   csvNumber(line, isfinite(phi) ? float(1.0 + (gamma - 1.0) * phi) : NAN, 4);
   csvNumber(line, phi, 4);
   line += selected ? "yes;" : "no;";
+  // The node of a phi opening (its set point) and the nodes of the test (section 8): mean reading after closing,
+  // mean phi, standard deviation and openings in the table; then the nodes in the table and the reading delay.
+  csvNumber(line, x.node < VT_NODES ? VT_NODE_SETPOINTS[x.node] : NAN, 1);
+  for (uint8_t node = 0; node < VT_NODES; ++node) {
+    const PhiNodeStats st = phiNodeStats(r, node);
+    csvNumber(line, st.p, 4);
+    csvNumber(line, st.phi, 4);
+    csvNumber(line, st.sd, 4);
+    line += String(st.count) + ';';
+  }
   const bool phiOk = r.phiFitted != 0;
-  csvNumber(line, phiOk ? r.phi.a : NAN, 5);
-  csvNumber(line, phiOk ? r.phi.b : NAN, 5);
-  csvNumber(line, phiOk ? r.phi.c : NAN, 5);
-  csvNumber(line, phiOk ? r.phi.seA : NAN, 5);
-  csvNumber(line, phiOk ? r.phi.seB : NAN, 5);
-  csvNumber(line, phiOk ? r.phi.seC : NAN, 5);
-  csvNumber(line, phiOk ? r.phi.rms : NAN, 4);
-  if (phiOk) line += String(r.phi.count);
-  line += ';';
-  csvNumber(line, phiOk ? r.phi.pMin : NAN, 4);
-  csvNumber(line, phiOk ? r.phi.pMax : NAN, 4);
-  csvNumber(line, phiOk ? r.phi.tMin : NAN, 3);
-  csvNumber(line, phiOk ? r.phi.tMax : NAN, 3);
+  line += String(phiOk ? r.phi.count : 0) + ';';
   if (phiOk && r.phi.delayMs) line += String(r.phi.delayMs);
   line += ';';
   line += String(r.skippedExtras) + ';';
@@ -1375,10 +1510,13 @@ void handleVentingTestCSV(AsyncWebServerRequest *request) {
                            "vs_ref_1_8_pct;vs_ref_1_2_pct;vs_ref_0_8_pct;"
                            "settle_const_mbar;chi2_reduced_white;chi2_no_settle;chi2_no_zero;pinf_residual_corr;"
                            "zero_comp;zero_slope_mbar_C;zero_slope_se;zero_slope_se_source;"
-                           "stage;close_delay_ms;n_release;phi_release;phi_in_fit;"
-                           "phi_a;phi_b_per_bar;phi_c_per_s;phi_se_a;phi_se_b;phi_se_c;phi_rms;phi_count;"
-                           "phi_P_min_bar;phi_P_max_bar;phi_t_min_s;phi_t_max_s;phi_delay_ms;skipped_extras;"
-                           "long_wait;P_3min_bar;P_5min_bar;P_7min_bar;slope_7min_mbar_min;Tamb_7min_C;temp_ferm_7min_K;skipped_phi\n";
+                           "stage;close_delay_ms;n_release;phi_release;phi_in_fit;phi_node_bar;";
+              for (uint8_t node = 0; node < VT_NODES; ++node) {
+                const String name = "phi" + String(lroundf(10.0f * VT_NODE_SETPOINTS[node]));
+                e->pending += name + "_P_close_bar;" + name + ";" + name + "_sd;" + name + "_count;";
+              }
+              e->pending += "phi_table_nodes;phi_delay_ms;skipped_extras;"
+                            "long_wait;P_3min_bar;P_5min_bar;P_7min_bar;slope_7min_mbar_min;Tamb_7min_C;temp_ferm_7min_K;skipped_phi\n";
               e->headerSent = true;
             } else {
               bool row = false;

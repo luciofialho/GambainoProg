@@ -231,26 +231,27 @@ mudança na saída (garrafa, silenciador); qualquer suspeita sobre a válvula.
 
 1. Fermentador **vazio**, ar, volume correto no Settings, OFF.
 2. Porta A para a atmosfera pela garrafa testemunha (montagem de uso).
-3. Pressurize **acima da maior pressão de fermentação mais a margem do dente de
-   serra** (~3%): para setpoint de 1,9 bar, ~2,05–2,10 bar. O sensor é certificado
-   até 2 bar, mas mede razoavelmente um pouco acima. Espere ~15 min.
+3. Pressurize até a faixa que a seção "Venting test" mostra ("Pressurize to X–Y bar": a partida do nó de φ de
+   1,9 bar com a curva em uso, no máximo 2,00–2,05 bar). O sensor é certificado até 2 bar: não passe de
+   2,05. Espere ~15 min.
 4. Calibration → "Venting test" (sempre ar e o FMT volume do Settings); escolha a **etiqueta** (`as-is` /
    `muffler-cleaned` / `valve-cleaned` / `new-valve` / `after-cleaning-cycle`).
-5. O ensaio tem **duas etapas**. Etapa 1: alterna durações (2; 0,5; 8; 3; 1; 6; 4; 5; 2 s) na pressão de
-   partida e nos patamares de 1,1, 0,5 e 0,25 bar (este com 2; 0,5; 8; 1; 4; 2 s), com uma abertura longa
-   entre eles. Depois a página (e a tela) pedem para **pressurizar de novo** até a pressão de partida (no
-   mínimo 0,95 bar): pressurize, confira a pressão e aperte **Continue**. Etapa 2: espera 15 min de
-   assentamento e repete na nova partida e em 1,5 e 0,8 bar. Mede o tempo real de cada abertura e grava cada
-   liberação no histórico (~3 h mais a recarga). Não mexa no equipamento fora da recarga. Sem Continue em
-   2 h o ensaio termina só com a etapa 1. Durante o ensaio, "Current test CSV" baixa as liberações já
+5. O ensaio tem **duas etapas**. Etapa 1: aberturas de φ de 8 s, cada uma depois de 7 min, nos **nós** de 1,9
+   (na partida), 1,0 e 0,5 bar; depois das de φ, e no patamar de 0,2 bar, alterna durações (0,5; 2; 8; 3; 1; 6;
+   4; 5; 2 s; no de 0,2 bar sem as de 3, 6 e 5 s), com uma abertura longa entre os patamares. Depois a página
+   (e a tela) pedem para **pressurizar de novo** até a pressão de partida (no máximo 2,00, no mínimo 0,95 bar): pressurize,
+   confira a pressão e aperte **Continue**. Etapa 2: espera 15 min de assentamento e repete na nova partida
+   (só as durações) e nos nós de 1,3, 0,8 e 0,3 bar (este só com as de φ). Mede o tempo real de cada abertura e
+   grava cada liberação no histórico (~5 h mais a recarga). Não mexa no equipamento fora da recarga. Sem Continue em
+2 h o ensaio termina só com a etapa 1. Durante o ensaio, "Current test CSV" baixa as liberações já
    concluídas (arquivo `Incomplete-...`).
 6. Resultado: curva τ(P) = k/ψ_ef(P) (válvula + saída), resíduo de forma, deriva
    (por patamar) ± erro padrão, a diferença contra a curva de referência e a
-   gravada em 1,8 / 1,2 / 0,8 bar, e o **expoente pós-alívio** φ = a + b·P + c·t com a tabela de φ por
-   patamar e abertura (docs/venting-test.md, seção 2). `python tests/venting_fit.py arquivo.csv`
-   refaz os dois ajustes fora da placa.
+   gravada em 1,8 / 1,2 / 0,8 bar, e a **tabela de φ** do expoente pós-alívio: por nó, P_close e φ médios,
+   desvio e aberturas usadas (docs/venting-test.md, seção 8; um nó precisa de 2 aberturas, a tabela de 3 nós).
+   `python tests/venting_fit.py arquivo.csv` refaz a curva e a tabela fora da placa.
 7. Calibração: baixe o CSV, mande para análise e só então grave a curva
-   ("Save curve", que leva junto o φ do mesmo ensaio); na primeira calibração, grave também a curva de
+   ("Save curve", que leva junto a tabela de φ do mesmo ensaio); na primeira calibração, grave também a curva de
    referência ("Save as reference curve"). Manutenção: não grave nada; o
    histórico é o resultado.
 
@@ -486,8 +487,8 @@ que define o valor.
 | Flow curve: k, beta | Curva τ(P) = k/ψ_ef(P) (s) da válvula e da sua saída em série: k é a capacidade do bocal da válvula e β a resistência a jusante dele (válvula, conexões; o silenciador pesa ≤ ~3–4%, ensaio sem silenciador de 21/10/2026; docs/vent.md). τ é a constante de tempo da pressão absoluta de 100 L de ar a 20 °C, P manométrica; o firmware escala ao volume do headspace e à temperatura do gás. A faixa de pressão medida aparece só no resultado do ensaio | Ensaio de ventilação (botão "Use last test curve" só preenche os campos; vale com Save, entre lotes) |
 | Reference curve | Curva fixa de comparação, para medir a perda de vazão (sujeira) em 1,8 / 1,2 / 0,8 bar | Primeiro ensaio de calibração, "Save as reference curve" |
 | Flow level factor | Multiplicador (1,0 = teoria) da vazão molar de CO2 calculada. Representa o desvio entre a vazão real de CO2 e a teórica (conversão ar → CO2 do bocal ideal, Z do CO2 e curva medida com ar) | Ajustado entre lotes pela SG desgaseificada medida (P6 e P7) |
-| Reserve venting exponent | Expoente politrópico n de reserva: usado no vent só sem o expoente pós-alívio φ(P, t) do ensaio de ventilação (aba Vent), e sempre no dump e no Valve Open da página Control | Padrão 1,29 (adiabático do CO2) |
-| Post-relief exponent (aba Vent: a, b, c; a faixa de P e t aparece ao lado, só leitura) | φ = a + b·P + c·t do ensaio de ventilação; n = 1 + (γ − 1)·φ na pressão assentada e no resfriamento de cada vent (docs/vent.md, seção 1) | "Use last test curve" ou "Save curve" depois de um ensaio (levam a faixa do ensaio); digitado à mão a partir do `vent_exponent_calibration.py` (faixa do protocolo: 0,35–2,05 bar, 1,5–8 s); vazio = reserva; só entre lotes |
+| Reserve venting exponent | Expoente politrópico n de reserva: usado no vent só sem a tabela de φ do ensaio de ventilação (aba Vent), e sempre no dump e no Valve Open da página Control | Padrão 1,29 (adiabático do CO2) |
+| Post-relief exponent (aba Vent: até 6 linhas P close / φ; contagem e desvio do ensaio ao lado, só leitura) | Tabela de φ do ensaio de ventilação, interpolada em P_lida e constante fora dos nós; n = 1 + (γ − 1)·φ na pressão assentada e no resfriamento de cada vent (docs/vent.md, seção 1) | "Use last test curve" ou "Save curve" depois de um ensaio; digitada à mão (P e φ em cada linha, P crescente e 0,05 bar entre nós, φ 0,2–1,3, 2 nós ou mais); vazia = reserva; só entre lotes |
 | Abertura mínima, queda de segurança, teto de abertura | 1,5 s; 2 × a queda alvo; 30 s | Fixos no código (docs/vent.md) |
 
 ### Temperatura (Settings)
@@ -644,7 +645,7 @@ O nome ficou "Relief" por compatibilidade. Detalhes do ciclo e do modelo: docs/v
 | ReliefCheck | Resultado da verificação: `ok`, `partial` (razão < 0,8), `no-effect` (< 0,25) ou vazio (não avaliado) |
 | PolytropicSourceRelief | Vent a que se referem os `Polytropic*` e os `PostVentP_*` desta linha (o anterior); vazio no primeiro vent depois de um boot |
 | FMTVolume / VRef | Volume do fermentador e volume de referência da cerveja em uso (L) |
-| PhiA / PhiB / PhiC | Coeficientes de φ do expoente pós-alívio em uso |
+| PhiTableEpoch | Data (epoch) da tabela de φ em uso (do ensaio ou da edição); vazia = a reserva (até 07/12/2026: PhiA / PhiB / PhiC) |
 | FlowCurveK / FlowCurveBeta | Curva de vazão da válvula em uso |
 | ZeroShiftBar / ZeroDriftSlope / ZeroCompTemperature | Compensação do zero pela temperatura ambiente na pressão de abertura: correção (bar), inclinação (mbar/°C) e temperatura usada; vazias sem compensação configurada |
 | PostVentP_2s … PostVentP_180s | Pressão a 2, 5, 10, 20, 30, 45, 60, 90, 120, 150 e 180 s depois do fechamento do vent de `PolytropicSourceRelief`; vazias quando a coleta parou (válvula, rotina de calibração, task ou pressão inválida) |
@@ -725,9 +726,10 @@ as linhas do mesmo ensaio. `python tests/venting_fit.py arquivo.csv` refaz o aju
 | stage | Etapa (1 ou 2); a primeira liberação de cada etapa e a primeira depois de cada passo (0,5 s) ficam fora dos ajustes |
 | close_delay_ms | Atraso entre fechar a válvula e a aquisição do P_close (ms; ≥ 500) |
 | n_release, phi_release | Expoente da liberação, ln(P_close/P1)/ln(P2/P1), e a fração do adiabático do ar, φ = (n − 1)/0,40 |
-| phi_in_fit | `yes` se a liberação entrou no ajuste de φ (patamar, 1,5–8 s, P1 > 0,35 bar, não a primeira da etapa) |
-| phi_a, phi_b_per_bar, phi_c_per_s, phi_se_a, phi_se_b, phi_se_c, phi_rms, phi_count | Expoente pós-alívio φ = a + b·P + c·t, os erros padrão, o resíduo rms e o número de liberações; vazios se não ajustado |
-| phi_P_min_bar, phi_P_max_bar, phi_t_min_s, phi_t_max_s, phi_delay_ms | Faixas de P e t do ajuste (fora delas o firmware prende P e t) e a mediana do atraso da leitura |
+| phi_in_fit | `yes` se a abertura de φ entrou no seu nó (φ em 0,2–1,3) |
+| phi_node_bar | Setpoint do nó de uma abertura de φ (vazio nas outras liberações) |
+| phiN_P_close_bar, phiN, phiN_sd, phiN_count (N = 3, 5, 8, 10, 13, 19) | Nó de φ do setpoint N/10 bar: P_close médio, φ médio, desvio padrão e aberturas usadas; vazios sem abertura válida (com menos de 2 o nó fica fora da tabela) |
+| phi_table_nodes, phi_delay_ms | Nós da tabela (0 = sem tabela) e a mediana do atraso da leitura nas aberturas de φ |
 | skipped_extras | Aberturas de 3, 6 e 5 s puladas para não passar do patamar seguinte |
 
 ### 10.3 CSV da determinação do volume (`PovotoCalibration-FermenterVolume-FMT<n>-<hora>.csv`)
@@ -774,6 +776,7 @@ primeiros 400 ms depois de abrir e a mediana atenua vales de poucas dezenas de m
 Calibration → aba Events → "all". Texto, uma linha por evento: `hora local;tipo;detalhes`. Tipos:
 `sensor-zero`, `sensor-point-b`, `zero-drift`, `zero-from-drift-test` (zero e inclinação do ensaio de deriva:
 antigos e novos), `drift-compensation-edited`, `fermenter-volume`, `venting-test`, `flow-curve-saved`,
-`reference-curve-saved`, `flow-curve-edited`, `valve-cleaning`, `nucleation-estimate`, `exponent-from-feedback` e
+`reference-curve-saved`, `flow-curve-edited`, `exponent-table-edited` (tabela de φ digitada ou apagada na aba
+Vent), `valve-cleaning`, `nucleation-estimate`, `exponent-from-feedback` e
 `nucleation-from-feedback` (botões "Use" da aba Feedback: valor antigo e novo). Os detalhes trazem os
 números do que foi gravado ou medido.

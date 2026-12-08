@@ -481,12 +481,11 @@ static double headspaceGasGamma(double airFraction) {
   return airFraction > 0.0 ? VentModel::mixtureGamma(airFraction) : VentModel::GAMMA_CO2;
 }
 
-// Post-relief exponent of the vent just closed (docs/vent.md, section 1): phi(P, t) of the venting test, n =
-// 1 + (gamma - 1) phi; without a fit, the reserve FMTEffectiveVentingExponent.
+// Post-relief exponent of the vent just closed (docs/vent.md, section 1): phi of the table of the venting test at
+// the reading after closing, n = 1 + (gamma - 1) phi; without a table, the reserve FMTEffectiveVentingExponent.
 static VentModel::ExponentValue postReliefExponent(float pReadGauge) {
   const double air = headspaceAirFraction(pressureOnReliefMeas);
-  return VentModel::postReliefExponent(FMTData.ventPhi, headspaceGasGamma(air), pressureOnReliefMeas, pReadGauge,
-                                       ventRealSeconds, Patm, FMTData.FMTEffectiveVentingExponent);
+  return VentModel::exponentAt(FMTData.ventPhi, headspaceGasGamma(air), pReadGauge, FMTData.FMTEffectiveVentingExponent);
 }
 
 // A pressure change of the whole headspace gas (gauge, before and after; a rise is gas added,
@@ -588,15 +587,11 @@ static void planVent(float pOnGauge) {
   const VentModel::Curve &curve = FMTData.ventCurve;
   const double air = headspaceAirFraction(pOnGauge);
   const double pTarget = pOnGauge * (1.0 - FMTData.ventTargetDropPercent / 100.0);
-  // The exponent (cooling during the opening) at the pressure of the fit (the reading after closing with the reserve,
-  // or the mean pressure) and the opening of a first pass with the reserve.
+  // The exponent (cooling during the opening) at the reading after closing the vent should give (planned with the
+  // reserve).
   const double reserve = FMTData.FMTEffectiveVentingExponent;
-  const double firstPass = VentModel::ventSeconds(curve, FMTData.flowLevelFactor, ventPlan.headspace, pOnGauge, pTarget,
-      Patm, tK, reserve, air);
-  const double pPhi = VentModel::pressureOnlyFit(FMTData.ventPhi)
-      ? VentModel::closeReadingFor(pOnGauge, pTarget, Patm, reserve) : 0.5 * (pOnGauge + pTarget);
-  const double exponent = VentModel::exponentAt(FMTData.ventPhi, headspaceGasGamma(air), pPhi,
-      isfinite(firstPass) ? fmax(firstPass, (double)VENT_MIN_SECONDS) : (double)VENT_MIN_SECONDS, reserve).n;
+  const double pClose = VentModel::closeReadingFor(pOnGauge, pTarget, Patm, reserve);
+  const double exponent = VentModel::exponentAt(FMTData.ventPhi, headspaceGasGamma(air), pClose, reserve).n;
   ventPlan.estimatedSeconds = VentModel::ventSeconds(curve, FMTData.flowLevelFactor, ventPlan.headspace, pOnGauge,
       pTarget, Patm, tK, exponent, air);
   ventPlan.safetySeconds = VentModel::ventSeconds(curve, FMTData.flowLevelFactor, ventPlan.smallestHeadspace, pOnGauge,
@@ -3177,9 +3172,7 @@ void processPressure(bool afterRelief) {
     // Log only (docs/vent.md, section 9).
     reliefLog.fmtVolume = FMTData.FMTVolume;
     reliefLog.vRef = co2BeerVolume();
-    reliefLog.phiA = FMTData.ventPhi.a;
-    reliefLog.phiB = FMTData.ventPhi.b;
-    reliefLog.phiC = FMTData.ventPhi.c;
+    reliefLog.phiTableEpoch = VentModel::validPhiTable(FMTData.ventPhi) ? FMTData.ventPhi.epoch : 0;
     reliefLog.flowCurveK = FMTData.ventCurve.k;
     reliefLog.flowCurveBeta = FMTData.ventCurve.beta;
     const bool compensated = pressureCompensationConfigured();
@@ -3777,14 +3770,9 @@ String getVentStatusHtml() {
           num(VENT_MIN_SECONDS, 2) + " s, safety drop " + num(VENT_SAFETY_DROP_FACTOR * FMTData.ventTargetDropPercent, 1) +
           "%, level factor " + num(FMTData.flowLevelFactor, 4) + ", last vapor fraction " +
           num(100.0f * ventResult.vaporFraction, 2) + "%, exponent: " +
-          (VentModel::validExponentFit(FMTData.ventPhi) && VentModel::pressureOnlyFit(FMTData.ventPhi)
-              ? "phi = " + num(FMTData.ventPhi.a, 4) + " " + num(FMTData.ventPhi.b, 4) + " P_close (P " +
-                num(FMTData.ventPhi.pMin, 2) + "-" + num(FMTData.ventPhi.pMax, 2) + " bar), reserve "
-           : VentModel::validExponentFit(FMTData.ventPhi)
-              ? "phi(P, t) = " + num(FMTData.ventPhi.a, 4) + " " + num(FMTData.ventPhi.b, 4) + " P " +
-                num(FMTData.ventPhi.c, 4) + " t (P " + num(FMTData.ventPhi.pMin, 2) + "-" + num(FMTData.ventPhi.pMax, 2) +
-                " bar, t " + num(FMTData.ventPhi.tMin, 1) + "-" + num(FMTData.ventPhi.tMax, 1) + " s), reserve "
-              : String("reserve ")) + num(FMTData.FMTEffectiveVentingExponent, 3) +
+          (VentModel::validPhiTable(FMTData.ventPhi) ? "phi table (P close bar:phi) " + phiTableText(FMTData.ventPhi) +
+                                                          ", reserve "
+                                                        : String("reserve ")) + num(FMTData.FMTEffectiveVentingExponent, 3) +
           "<br>Flow curve: " + curveText(FMTData.ventCurve) + "<br>Reference curve: " +
           curveText(FMTData.ventReferenceCurve) + "<br>Patm " + num(1000.0 * Patm, 2) + " hPa (" +
           atmosphericPressureSourceLabel() + "); gas " + num(ventGasKelvin() - 273.15, 2) + " C (" +

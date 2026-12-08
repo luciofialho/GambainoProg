@@ -30,20 +30,24 @@ atmosfera: porta P no fermentador, porta A na garrafa testemunha.
   relógio do loop (~0,45 s efetivos). O atraso real vai para o log (`VentReadingDelayMs`) e para o CSV
   do ensaio (`close_delay_ms`).
 - **Pressão assentada** (`adjustedPressureForPostRelief`): `P_s = P_on·(P_lida/P_on)^(1/n)`, com o
-  **expoente pós-alívio medido no ensaio** de ventilação, como fração do adiabático:
+  **expoente pós-alívio medido no ensaio** de ventilação, como fração do adiabático, numa **tabela de φ**
+  (desde 07/12/2026; antes, a reta φ = a + b·P + c·t):
   ```
-  φ = a + b·P              (c = 0, ensaios desde 05/12/2026: P = P_lida, logo depois do fechamento)
-  φ = a + b·P + c·t        (c ≠ 0, ensaios antes: P = média de P_on e P_s, bar manométrico; t = abertura real, s)
+  φ(P_lida) = interpolação linear entre os nós (P_close médio, φ médio) do ensaio, constante fora deles
   n = 1 + (γ_gás − 1)·φ     (γ do CO2, 1,29, ou da mistura ar/CO2 enquanto houver ar)
   ```
-  P e t ficam presos à faixa do ensaio (sem extrapolar; origem `curve-edge`) e φ a 0,2–1,3. Com c = 0, uma
-  passada (docs/venting-test.md, seção 8); com c ≠ 0, como P depende de P_s, duas passadas a partir da reserva
-  (`VentModel::postReliefExponent`). n − 1 = (γ − 1)·φ é a
+  Os nós são medidos nas pressões dos setpoints de fermentação, 0,3 / 0,5 / 0,8 / 1,0 / 1,3 / 1,9 bar, cada um
+  no P_lida de um vent daquele setpoint (~0,956·S com a queda de 6%; docs/venting-test.md, seção 8). Uma
+  passada, com P = P_lida (`VentModel::exponentAt`); fora do primeiro e do último nó vale o φ dele (origem
+  `table-edge`). Por quê: nos ensaios de 07/12/2026 (FMT1 e FMT2) φ ficou ~0,9 até 1,0 bar e ~0,55 a partir
+  de 1,3 bar, com a transição entre os dois; uma reta erra nos dois patamares. A tabela não passa de um
+  fermentador para outro (geometria e volume diferentes): cada um tem o seu ensaio. n − 1 = (γ − 1)·φ é a
   primeira ordem do balanço de energia do gás que fica no headspace (a queda de temperatura é (γ − 1) vezes a
   fração de mols que saiu, filtrada pela troca de calor). O mesmo n entra no resfriamento da contagem
-  (seção 4) e no tempo planejado (com o t de uma primeira passada). **Sem coeficientes** (curva antiga,
-  placa sem ensaio novo) vale a reserva `ventExponent` (1,29), como antes; a reserva continua no dump e no
-  Valve Open da página Control (leituras em outros instantes) e no planejamento do teste estanque.
+  (seção 4) e no tempo planejado (φ no P_lida previsto do vent, `closeReadingFor` com a reserva). **Sem
+  tabela** (placa sem ensaio novo; a reta de antes é rejeitada pelo tamanho na NVS) vale a reserva
+  `ventExponent` (1,29), como antes; a reserva continua no dump e no Valve Open da página Control (leituras em
+  outros instantes) e no planejamento do teste estanque.
   - Por quê (análise de 02/12/2026, `python tests/vent_exponent_calibration.py`): com n fixo, o
     `HeadSpaceApparent` do lote de 29/11 subia com a pressão, +2,20 ± 0,72 L/bar (26,74 / 26,67 / 27,18 /
     27,83 L de 0,45 a 1,05 bar). A correção pós-alívio é 25–35% da queda e ~0,2 L de headspace por 0,01 de n.
@@ -53,9 +57,10 @@ atmosfera: porta P no fermentador, porta A na garrafa testemunha.
     constante térmica da espera cresce com a pressão, o que daria o efeito oposto): é empírico, do primeiro
     meio segundo; vale porque o ensaio mede a mesma grandeza, no mesmo instante. A reta só vale em 1,5–8 s
     (nos passos de 35–62 s φ é 0,3–0,4 e a reta daria < 0): por isso t fica preso.
-  - Coeficientes: página Calibration, aba Vent (com k e β; "Use last test curve" e "Save curve" levam os
-    do ensaio), só entre lotes. Log Relief: `EffectiveVentingExponent` (o n usado), `VentExponentPhi`,
-    `VentExponentSource` (`curve`, `curve-edge`, `reserve`).
+  - Tabela: página Calibration, aba Vent (com k e β; "Use last test curve" e "Save curve" levam a do
+    ensaio; também digitável, P e φ por nó), só entre lotes. Log Relief: `EffectiveVentingExponent` (o n
+    usado), `VentExponentPhi`, `VentExponentSource` (`table`, `table-edge`, `reserve`), `PhiTableEpoch` (a
+    data da tabela em uso).
   O expoente medido depois de cada vent (`PolytropicEstimatedExponent`, só diagnóstico) sai de uma
   parábola nas primeiras leituras depois de 3 min (`docs/feedback.md`, seção 2); a aba Feedback o mostra
   por faixa de pressão ao lado do n previsto.
@@ -328,8 +333,8 @@ linha: os dois alarmes do vent.
 | Queda alvo (%) — página Settings | `ventDrop` | 6 |
 | Fator de nível — Calibration | `flowLevel` | 1,0 |
 | Expoente de reserva (sem φ do ensaio; dump, Valve Open) — Calibration | `ventExponent` | 1,29 |
-| Expoente pós-alívio φ = a + b·P + c·t (blob de 52 bytes: coeficientes, erros padrão, faixas de P e t, atraso da leitura, contagem, data; a, b e c editáveis na aba Vent, digitados com a faixa do protocolo, 0,35–2,05 bar e 1,5–8 s; ou pelo "Save curve" do ensaio, com a faixa dele) | `ventPhi` | nenhum (reserva) |
-| Expoente pós-alívio de referência ("Save as reference curve") | `ventPhiRef` | nenhum |
+| Tabela de φ do expoente pós-alívio (blob de 85 bytes, `VentModel::PhiTable`: até 6 nós P_close / φ / desvio / contagem, atraso da leitura, data; editável na aba Vent ou pelo "Save curve" do ensaio; a reta de 52 bytes de antes de 07/12/2026 é rejeitada pelo tamanho) | `ventPhi` | nenhum (reserva) |
+| Tabela de φ de referência ("Save as reference curve") | `ventPhiRef` | nenhum |
 | Curva de vazão k, β (blob de 20 bytes, com a faixa medida e a data só como registro; k e β editáveis na página Calibration, entre lotes, ou pelo "Save curve" do ensaio) | `ventFlow2` | ensaios de 22/10 (k 82,8; β 1,06) |
 | Curva de referência (blob) | `ventFlowRef2` | nenhuma |
 
@@ -358,8 +363,8 @@ calibração as lê; servem à análise de volume por trecho.
   boot.
 - `FMTVolume` e `VRef` (`co2BeerVolume()`, o divisor do CO2 produzido; muda com dumps e com o ajuste do
   volume de referência).
-- `PhiA`, `PhiB`, `PhiC` (`FMTData.ventPhi`) e `FlowCurveK`, `FlowCurveBeta` (`FMTData.ventCurve`): a
-  calibração em uso.
+- `PhiTableEpoch` (a data de `FMTData.ventPhi`, vazia sem tabela válida; antes de 07/12/2026 `PhiA`, `PhiB`,
+  `PhiC`) e `FlowCurveK`, `FlowCurveBeta` (`FMTData.ventCurve`): a calibração em uso.
 - Compensação do zero pela temperatura ambiente: `ZeroShiftBar` = pressão compensada − sem compensação na
   corrente de P_on (bar; não é um offset puro, porque o zero e o ponto B se deslocam), `ZeroDriftSlope`
   (mbar/°C) e `ZeroCompTemperature` (a Tc guardada em P_on). As três ficam vazias sem compensação

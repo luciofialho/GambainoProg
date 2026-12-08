@@ -8,6 +8,7 @@ Units: gauge and absolute pressures in bar, temperatures in K, volumes in L,
 times in s, moles in mol.
 """
 import math
+import statistics
 
 R = 0.0831446          # bar*L/(mol*K)
 V_REF = 100.0          # L: the stored curve is tau for 100 L of air at 20 C
@@ -220,66 +221,51 @@ def apparent_headspace(moles, p_on_gauge, p_after_iso_gauge, patm, t_gas_kelvin,
     return moles * R * t_gas_kelvin / delta if delta > 0 else float("nan")
 
 
-# ----- Post-relief exponent (VentModel::ExponentFit, exponentAt, postReliefExponent, fitExponent) -----
+# ----- Post-relief exponent (VentModel::PhiTable, validPhiTable, exponentAt; VentingTest.cpp fitPhi) -----
 
 PHI_MIN, PHI_MAX = 0.2, 1.3
-EXPONENT_RESERVE, EXPONENT_CURVE, EXPONENT_EDGE = 0, 1, 2
-PHI_FIT_MIN_SECONDS, PHI_FIT_MAX_SECONDS, PHI_FIT_MIN_P1 = 1.5, 8.5, 0.35
-PHI_FIT_MIN_COUNT, PHI_FIT_MIN_LEVELS, PHI_FIT_MIN_SPAN = 8, 3, 0.6       # the phi openings (since 05/12/2026)
-PHI_FIT_MIN_COUNT_OLD = 12                                                  # the tests before (a + b P + c t)
+PHI_TABLE_NODES = 6
+PHI_TABLE_MIN_SPACING = 0.05       # bar between the nodes
+PHI_TABLE_MIN_TEST_NODES = 3       # nodes of a test for a table
+NODE_MIN_OPENINGS = 2              # phi openings of a node for it to enter the table
+EXPONENT_RESERVE, EXPONENT_TABLE, EXPONENT_EDGE = 0, 1, 2
 
 
-def pressure_only_fit(f):
-    """c = 0: phi = a + b P_close (the reading right after closing), t ignored (pressureOnlyFit)."""
-    return f["c"] == 0.0
-
-
-def valid_exponent_fit(f):
-    """f: dict a, b, c, p_min, p_max, t_min, t_max (validExponentFit)."""
-    if f is None or not all(math.isfinite(f[k]) for k in ("a", "b", "c")):
+def valid_phi_table(table):
+    """table: list of dicts p (mean reading after closing, gauge bar), phi, ascending (validPhiTable)."""
+    if table is None or not 2 <= len(table) <= PHI_TABLE_NODES:
         return False
-    if not (f["p_min"] >= 0 and f["p_max"] > f["p_min"] + 0.05 and f["p_max"] <= 4.0):
-        return False
-    p_only = pressure_only_fit(f)
-    if not p_only and not (f["t_min"] > 0 and f["t_max"] > f["t_min"] + 0.5 and f["t_max"] <= 120.0):
-        return False
-    mid = f["a"] + f["b"] * 0.5 * (f["p_min"] + f["p_max"]) + (0.0 if p_only else f["c"] * 0.5 * (f["t_min"] + f["t_max"]))
-    return PHI_MIN < mid < PHI_MAX
+    for i, n in enumerate(table):
+        if not (0.0 <= n["p"] <= 4.0 and PHI_MIN <= n["phi"] <= PHI_MAX):
+            return False
+        if i and not n["p"] >= table[i - 1]["p"] + PHI_TABLE_MIN_SPACING:
+            return False
+    return True
 
 
-def exponent_at(f, gamma, p_gauge, seconds, reserve):
-    """(n, phi, source) at P of the fit and the opening (exponentAt)."""
-    p_only = valid_exponent_fit(f) and pressure_only_fit(f)
-    if (not valid_exponent_fit(f) or not math.isfinite(p_gauge) or (not p_only and not math.isfinite(seconds))
-            or not gamma > 1.0):
+def exponent_at(table, gamma, p_read_gauge, reserve):
+    """(n, phi, source) at the reading after closing: linear in P between the nodes, held at the first and the
+    last node (EXPONENT_EDGE outside them); the reserve without a valid table (exponentAt)."""
+    if not valid_phi_table(table) or not math.isfinite(p_read_gauge) or not gamma > 1.0:
         return reserve, float("nan"), EXPONENT_RESERVE
-    p = min(max(p_gauge, f["p_min"]), f["p_max"])
-    t = 0.0 if p_only else min(max(seconds, f["t_min"]), f["t_max"])
-    raw = f["a"] + f["b"] * p + (0.0 if p_only else f["c"] * t)
-    phi = min(max(raw, PHI_MIN), PHI_MAX)
-    edge = p != p_gauge or (not p_only and t != seconds) or phi != raw
-    return 1.0 + (gamma - 1.0) * phi, phi, EXPONENT_EDGE if edge else EXPONENT_CURVE
+    first, last = table[0], table[-1]
+    if p_read_gauge <= first["p"]:
+        phi, edge = first["phi"], p_read_gauge < first["p"]
+    elif p_read_gauge >= last["p"]:
+        phi, edge = last["phi"], p_read_gauge > last["p"]
+    else:
+        i = 1
+        while i < len(table) - 1 and p_read_gauge > table[i]["p"]:
+            i += 1
+        lo, hi = table[i - 1], table[i]
+        phi, edge = lo["phi"] + (hi["phi"] - lo["phi"]) * (p_read_gauge - lo["p"]) / (hi["p"] - lo["p"]), False
+    return 1.0 + (gamma - 1.0) * phi, phi, EXPONENT_EDGE if edge else EXPONENT_TABLE
 
 
 def close_reading_for(p_on_gauge, p_target_gauge, patm, n):
     """Reading right after closing of a vent from p_on to the settled p_target with the exponent n (closeReadingFor)."""
     on = p_on_gauge + patm
     return on * ((p_target_gauge + patm) / on) ** n - patm
-
-
-def post_relief_exponent(f, gamma, p_on_gauge, p_read_gauge, seconds, patm, reserve):
-    """Pressure-only fit: P = the reading after closing, one pass. Otherwise P of the fit = mean of P_on and the
-    settled pressure, two passes from the reserve (postReliefExponent)."""
-    out = (reserve, float("nan"), EXPONENT_RESERVE)
-    if not valid_exponent_fit(f):
-        return out
-    if pressure_only_fit(f):
-        return exponent_at(f, gamma, p_read_gauge, seconds, reserve)
-    settled = isothermal_after(p_on_gauge, p_read_gauge, patm, reserve)
-    for _ in range(2):
-        out = exponent_at(f, gamma, 0.5 * (p_on_gauge + settled), seconds, reserve)
-        settled = isothermal_after(p_on_gauge, p_read_gauge, patm, out[0])
-    return out
 
 
 def raw_release_exponent(p1_gauge, p_close_gauge, p2_gauge, patm):
@@ -290,61 +276,24 @@ def raw_release_exponent(p1_gauge, p_close_gauge, p2_gauge, patm):
         return float("nan")
 
 
-def fit_exponent_pressure(samples):
-    """Unweighted least squares of phi = a + b P, P = the reading right after closing (VentModel::fitExponent since
-    05/12/2026). samples: dicts p_close, t, phi. Returns a dict (a, b, c = 0, se_*, rms, ranges, count) or None."""
-    n = len(samples)
-    if n < 4:
-        return None
-    sx = sum(s["p_close"] for s in samples)
-    sxx = sum(s["p_close"] ** 2 for s in samples)
-    sy = sum(s["phi"] for s in samples)
-    sxy = sum(s["p_close"] * s["phi"] for s in samples)
-    det = n * sxx - sx * sx
-    if not abs(det) > 1e-9:
-        return None
-    b = (n * sxy - sx * sy) / det
-    a = (sy - b * sx) / n
-    sse = sum((s["phi"] - (a + b * s["p_close"])) ** 2 for s in samples)
-    s2 = sse / (n - 2)
-    return {"a": a, "b": b, "c": 0.0, "se_a": math.sqrt(max(0.0, s2 * sxx / det)),
-            "se_b": math.sqrt(max(0.0, s2 * n / det)), "se_c": float("nan"), "rms": math.sqrt(sse / n),
-            "p_min": min(s["p_close"] for s in samples), "p_max": max(s["p_close"] for s in samples),
-            "t_min": min(s["t"] for s in samples), "t_max": max(s["t"] for s in samples), "count": n}
-
-
-def fit_exponent(samples):
-    """Unweighted least squares of phi = a + b P + c t, P = (p1 + p2) / 2 (the fit of the tests before 05/12/2026).
-    samples: dicts p1, p2, t, phi. Returns a dict (a, b, c, se_*, rms, ranges, count) or None."""
-    n = len(samples)
-    if n < 4:
-        return None
-    m = [[0.0] * 3 for _ in range(3)]
-    v = [0.0] * 3
+def fit_phi_table(samples):
+    """The phi table of a venting test (VentingTest.cpp fitPhi): samples are the phi openings that enter it (dicts
+    node, p_close, phi; phi inside PHI_MIN-PHI_MAX); per node with NODE_MIN_OPENINGS or more: the mean reading after
+    closing, the mean phi, their sd and count, ascending in P. None with fewer than PHI_TABLE_MIN_TEST_NODES nodes
+    or an invalid table."""
+    nodes = {}
     for s in samples:
-        x = (1.0, 0.5 * (s["p1"] + s["p2"]), s["t"])
-        for j in range(3):
-            v[j] += x[j] * s["phi"]
-            for k in range(3):
-                m[j][k] += x[j] * x[k]
-    det = (m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-           + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]))
-    if not abs(det) > 1e-12:
-        return None
-    inv = [[(m[1][1] * m[2][2] - m[1][2] * m[2][1]) / det, (m[0][2] * m[2][1] - m[0][1] * m[2][2]) / det,
-            (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / det],
-           [(m[1][2] * m[2][0] - m[1][0] * m[2][2]) / det, (m[0][0] * m[2][2] - m[0][2] * m[2][0]) / det,
-            (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / det],
-           [(m[1][0] * m[2][1] - m[1][1] * m[2][0]) / det, (m[0][1] * m[2][0] - m[0][0] * m[2][1]) / det,
-            (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / det]]
-    beta = [sum(inv[j][k] * v[k] for k in range(3)) for j in range(3)]
-    sse = sum((s["phi"] - (beta[0] + beta[1] * 0.5 * (s["p1"] + s["p2"]) + beta[2] * s["t"])) ** 2 for s in samples)
-    s2 = sse / max(1, n - 3)
-    return {"a": beta[0], "b": beta[1], "c": beta[2],
-            "se_a": math.sqrt(max(0.0, s2 * inv[0][0])), "se_b": math.sqrt(max(0.0, s2 * inv[1][1])),
-            "se_c": math.sqrt(max(0.0, s2 * inv[2][2])), "rms": math.sqrt(sse / n),
-            "p_min": min(s["p2"] for s in samples), "p_max": max(s["p1"] for s in samples),
-            "t_min": min(s["t"] for s in samples), "t_max": max(s["t"] for s in samples), "count": n}
+        nodes.setdefault(s["node"], []).append(s)
+    table = []
+    for node in sorted(nodes):
+        g = nodes[node]
+        if len(g) < NODE_MIN_OPENINGS:
+            continue
+        phis = [s["phi"] for s in g]
+        table.append({"node": node, "p": sum(s["p_close"] for s in g) / len(g), "phi": sum(phis) / len(phis),
+                      "sd": statistics.stdev(phis) if len(phis) > 1 else float("nan"), "count": len(g)})
+    table.sort(key=lambda n: n["p"])  # the nodes of the firmware go up in set point, so in P
+    return table if len(table) >= PHI_TABLE_MIN_TEST_NODES and valid_phi_table(table) else None
 
 
 # ----- Venting test fit (VentModel::fitVentingTest) -----
