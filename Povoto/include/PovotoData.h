@@ -235,6 +235,12 @@ struct CountersData_t {
   // (UTC-3) at which it became stable (0 = not yet stable).
   uint8_t tempState;
   uint32_t tempStableSince;
+  // Time-at-set-point count of the temperature triggers (docs/triggered-actions.md):
+  // TEMP_REACH_* side from which the reading approaches the set point (NONE =
+  // not armed: ramp in progress or set point just changed) and the local NTP
+  // epoch at which it reached it (0 = not yet).
+  uint8_t tempReachDir;
+  uint32_t tempReachedAt;
   // Same for pressure (TEMP_STATE_* values). It becomes stable inside the
   // relief cycle of the final target (see PressureControl.cpp).
   uint8_t pressState;
@@ -297,6 +303,11 @@ struct CountersData_t {
 #define TEMP_STATE_CHANGING_SLOW   2
 // Was stable, then left the tolerance band; becomes STABLE again with a new time.
 #define TEMP_STATE_UNSTABLE        3
+
+// CountersData.tempReachDir
+#define TEMP_REACH_NONE 0
+#define TEMP_REACH_UP   1  // reading below the set point: reached at >= set point
+#define TEMP_REACH_DOWN 2  // reading above the set point: reached at <= set point
 
 // CountersData.co2TransDir: how the dissolved CO2 moves in a transition.
 #define CO2_TRANS_UNKNOWN   0

@@ -116,7 +116,7 @@ String validateAutoSetpointRule(const AutoSetpointRule_t &rule, bool enforceSetP
   if (!rule.manualOnly && !autoSetpointRuleHasTrigger(rule))
     return "at least one trigger is required.";
   if (!inRangeOrEmpty(rule.stableHours, 1.0f, 360.0f))
-    return "temperature stable hours must be from 1 to 360.";
+    return "temperature at set point hours must be from 1 to 360.";
   if (!inRangeOrEmpty(rule.pressureStableHours, 1.0f, 360.0f))
     return "pressure stable hours must be from 1 to 360.";
   if (!inRangeOrEmpty(rule.sgBelow, 0.990f, 1.200f))
@@ -253,11 +253,12 @@ static void resetCO2CriterionPersistence() {
 // never met.
 static AutoSetpointMeasurements readAutoSetpointMeasurements(uint32_t now) {
   AutoSetpointMeasurements m;
-  const bool stable = CountersData.tempState == TEMP_STATE_STABLE &&
-                      CountersData.tempStableSince != 0 &&
-                      now >= CountersData.tempStableSince &&
-                      ControlData.temperature != NOTaTEMP;
-  m.stableHours = stable ? float(now - CountersData.tempStableSince) / 3600.0f : NAN;
+  // Time since the temperature reached the set point (no ramp); the
+  // stability state is not used by the triggers.
+  const bool reached = CountersData.tempReachedAt != 0 &&
+                       now >= CountersData.tempReachedAt &&
+                       ControlData.temperature != NOTaTEMP;
+  m.stableHours = reached ? float(now - CountersData.tempReachedAt) / 3600.0f : NAN;
   const bool pressureStable = CountersData.pressState == TEMP_STATE_STABLE &&
                               CountersData.pressStableSince != 0 &&
                               now >= CountersData.pressStableSince &&
@@ -352,7 +353,7 @@ String describeAutoSetpointFiring(const AutoSetpointFiring_t &firing) {
     // The rounded values that were compared.
     const int hd = AUTO_SETPOINT_HOURS_DECIMALS, sd = AUTO_SETPOINT_SG_DECIMALS, cd = AUTO_SETPOINT_CO2_DECIMALS;
     if (!isnan(r.stableHours))
-      criteria += "temperature stable >= " + String(roundedValue(r.stableHours, hd), hd) + " h (measured " +
+      criteria += "temperature at set point >= " + String(roundedValue(r.stableHours, hd), hd) + " h (measured " +
                   String(roundedValue(m.stableHours, hd), hd) + " h)\n";
     if (!isnan(r.pressureStableHours))
       criteria += "pressure stable >= " + String(roundedValue(r.pressureStableHours, hd), hd) + " h (measured " +

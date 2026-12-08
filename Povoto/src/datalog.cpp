@@ -337,6 +337,8 @@ void doDataLog() {
     GLogAddData("AirPartialPressure"); // air of the filling in the headspace, bar abs (docs/vent.md, section 4)
     GLogAddData("VRef");               // reference beer volume, L (docs/volume-rebase.md)
     GLogAddData("CO2ProducedMols");    // produced CO2 per liter x V_ref, mol (without the SG adjustment)
+    GLogAddData("TempReachedSince");   // temperature at the set point since (triggers; docs/triggered-actions.md)
+    GLogAddData("HystValley");         // last coast after a cut (docs/adaptive-temperature.md)
 
     headerWritten = sendLogHeader("Cold", headerAttempts);
   }
@@ -409,6 +411,10 @@ void doDataLog() {
     GLogAddData(headspaceAirPartialPressure(), 4);
     GLogAddData(co2BeerVolume(), 3);
     GLogAddData(float(CountersData.CO2MolsProducedPerLiter * co2BeerVolume()), 3);
+    char tempReachedSinceText[20];
+    formatLocalEpochISO(CountersData.tempReachedAt, tempReachedSinceText, sizeof(tempReachedSinceText));
+    GLogAddData(tempReachedSinceText);
+    GLogAddData(tempControl.valley);
     GLogSend();
     if (SetPointData.mode == MODE_CONDITIONING) conditioningFinalColdPending = false;
   }

@@ -46,11 +46,34 @@ struct Events {
   Reset lastReset = Reset::None;
   Break lastBreak = Break::None;
   uint32_t resetAt = 0, breakAt = 0;   // millis
+  uint16_t lateLearned = 0, lateRefused = 0; // valleys after EarlyValleyMs
 };
 
 // Largest drop after a cut accepted as chiller inertia (C). The plant has
 // 4-7 min of dead time between relay and thermometer: the field saw 0.37-0.69.
 constexpr float MaxDrop = 1.2f;
+// A valley confirmed within EarlyValleyMs of the cut teaches the drop. Up to
+// LateValleyMs it teaches only if the pulse began from a natural rise (the
+// temperature rose at least two steps from the idle minimum to the start: net
+// heat was positive) and the ambient, when known, never fell below the beer
+// during the coast (veto only). Field FMT1 07/12/2026: valleys 36-99 min.
+constexpr uint32_t EarlyValleyMs = 30u * 60000u;
+constexpr uint32_t LateValleyMs = 120u * 60000u;
+
+// Outcome of the last coast after a cut (diagnostics: log and status).
+enum class Valley : uint8_t { None, Coasting, Learned, LateLearned, LateNoRise, LateAmbient, Timeout, Interrupted };
+inline const char *valleyName(Valley v) {
+  switch (v) {
+    case Valley::Coasting: return "coasting";
+    case Valley::Learned: return "learned";
+    case Valley::LateLearned: return "late learned";
+    case Valley::LateNoRise: return "late, no rise";
+    case Valley::LateAmbient: return "late, ambient";
+    case Valley::Timeout: return "timeout";
+    case Valley::Interrupted: return "interrupted";
+    default: return "";
+  }
+}
 
 // Only established estimates cross a reboot; no relay state or millis clocks.
 struct Learned {
@@ -117,9 +140,11 @@ class Controller {
   // eligible: mode and a target. suspended: overrides or debug, estimates kept
   // but not used. sensorValid: Dallas reading of this call. ramp: a slow target
   // is active; rampStep: this call's target change came from the ramp itself.
+  // ambient: environment temperature, NAN when unknown or stale.
   void observe(uint32_t now, float temperature, float target, bool enabled,
                bool eligible, State state, bool timedPause, bool suspended = false,
-               bool sensorValid = true, bool ramp = false, bool rampStep = false) {
+               bool sensorValid = true, bool ramp = false, bool rampStep = false,
+               float ambient = NAN) {
     now_ = now; ramp_ = ramp;
     if (!enabled) {
       // An unchecked Settings option is a complete bypass, including pending
@@ -216,6 +241,7 @@ class Controller {
     binCount_ = 0; binSince_ = now;
     filtered_ = filtered; filteredAt_ = now; filteredKnown_ = true;
     addTrend(now, filtered);
+    if (state == Idle && (!idleMinKnown_ || filtered < idleMin_)) { idleMin_ = filtered; idleMinKnown_ = true; }
     // Peak and valley need two thermometer steps: one-step flicker of the
     // medians is not a turn.
     if (peakPending_) {
@@ -231,6 +257,7 @@ class Controller {
       }
     }
     if (coast_) {
+      if (isfinite(ambient) && ambient < filtered) coastAmbientBelow_ = true;
       if (filtered < valley_) { valley_ = filtered; valleySince_ = now; valleyConfirm_ = 0; }
       if (filtered >= valley_ + 2 * Quantum - 0.001f) ++valleyConfirm_;
       else valleyConfirm_ = 0;
@@ -239,13 +266,24 @@ class Controller {
       // medians and, at the end of the window, can tilt the trend up during a
       // slow fall. No fixed delay after the cut: fermentation heat may turn
       // early, cold ambient may never turn.
+      const uint32_t sinceCut = now - offSince_;
       if (valleyConfirm_ >= 3 && trendKnown_ && velocity_ > 0) {
-        learnDrop(offTemperature_ - valley_);
-        recoveryMs_ = uint32_t(bound(float(now - offSince_), float(2 * Minute), float(58 * Minute)));
+        // A late valley may be a sustained environmental fall, not inertia:
+        // it teaches only with the evidence of positive net heat.
+        const bool early = sinceCut < EarlyValleyMs;
+        if (early || (coastRise_ && !coastAmbientBelow_)) {
+          learnDrop(offTemperature_ - valley_);
+          recoveryMs_ = uint32_t(bound(float(sinceCut), float(2 * Minute), float(58 * Minute)));
+          valleyOutcome_ = early ? Valley::Learned : Valley::LateLearned;
+          if (!early && events_.lateLearned < 65535) ++events_.lateLearned;
+        } else {
+          valleyOutcome_ = coastRise_ ? Valley::LateAmbient : Valley::LateNoRise;
+          if (events_.lateRefused < 65535) ++events_.lateRefused;
+        }
         coast_ = false;
-      } else if (now - offSince_ >= 30 * Minute) {
-        // A sustained environmental fall is not an ever-growing motor inertia.
+      } else if (sinceCut >= LateValleyMs) {
         coast_ = false;
+        valleyOutcome_ = Valley::Timeout;
       }
     }
     if (peakPending_ && now - onSince_ > 30 * Minute) peakPending_ = false;
@@ -299,6 +337,7 @@ class Controller {
   float velocity() const { return velocity_; }
   bool trendKnown() const { return trendKnown_; }
   uint16_t dropSamples() const { return dropSamples_; }
+  Valley valley() const { return valleyOutcome_; }
   uint8_t riseSamples() const { return riseSamples_; }
 
   Learned learned() const {
@@ -349,6 +388,8 @@ class Controller {
       events_.lastBreak = reason; events_.breakAt = now_;
     }
     paused_ = true;
+    if (coast_) valleyOutcome_ = Valley::Interrupted;
+    idleMinKnown_ = pulseRise_ = false;
     peakPending_ = coast_ = cycle_ = cycleValid_ = false;
     pulseObserved_ = approachPulse_ = onKnown_ = filteredKnown_ = false;
     binCount_ = trendCount_ = 0; trendKnown_ = false; velocity_ = 0;
@@ -376,6 +417,7 @@ class Controller {
     // It can increase the estimate, never teach a smaller complete response.
     const float partial = offTemperature_ - valley_;
     if (coast_ && now - offSince_ <= 15 * Minute && partial > drop_) learnDrop(partial);
+    if (coast_) valleyOutcome_ = Valley::Interrupted;
     coast_ = false;
   }
   float appliedRise() const { return riseSamples_ >= 3 && risePositive_ >= 2 ? rise_ : 0; }
@@ -402,13 +444,23 @@ class Controller {
       if (next == Idle && pulseObserved_ && !brief && (!approachPulse_ || approachPause)) {
         coast_ = true; offTemperature_ = valley_ = level;
         offSince_ = valleySince_ = now; valleyConfirm_ = 0;
+        coastRise_ = pulseRise_; coastAmbientBelow_ = false;
+        valleyOutcome_ = Valley::Coasting;
       }
       pulseObserved_ = onKnown_ = false;
+      // The idle minimum of the next pulse starts at the cut.
+      idleMin_ = level; idleMinKnown_ = next == Idle;
     }
     if (next == Heating) {
       interruptCoast(now); peakPending_ = false; cycleValid_ = false;
+      idleMinKnown_ = false;
     }
     if (next == Cooling) {
+      // Net heat was positive if the temperature rose by itself to the start.
+      // Resuming after a timed pause keeps the evidence of the same demand.
+      if (!(state_ == Idle && lastTimedPause_))
+        pulseRise_ = state_ == Idle && idleMinKnown_ && level >= idleMin_ + 2 * Quantum - 0.001f;
+      idleMinKnown_ = false;
       interruptCoast(now);
       const bool fresh = ready_ && !lastTimedPause_;
       if (fresh) {
@@ -474,6 +526,11 @@ class Controller {
   float filtered_ = 0;
   uint32_t filteredAt_ = 0;
   bool coast_ = false;
+  // Late-valley evidence: idle minimum before a pulse, natural rise of the
+  // pulse and of the coast, ambient below the beer during the coast.
+  bool idleMinKnown_ = false, pulseRise_ = false, coastRise_ = false, coastAmbientBelow_ = false;
+  float idleMin_ = 0;
+  Valley valleyOutcome_ = Valley::None;
   float offTemperature_ = 0, valley_ = 0;
   uint8_t valleyConfirm_ = 0;
   uint32_t offSince_ = 0, valleySince_ = 0, recoveryMs_ = 0;

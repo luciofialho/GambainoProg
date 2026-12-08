@@ -23,7 +23,8 @@ constexpr int AUTO_SETPOINT_TEMPERATURE_DECIMALS = 1;
 struct AutoSetpointRule_t {
   char name[AUTO_SETPOINT_NAME_SIZE]; // what the rule is meant for (may be empty)
   // Triggers, combined with AND; each compares the rounded measurement.
-  float stableHours;          // temperature STABLE for at least this (h)
+  float stableHours;          // temperature at the set point for at least this (h): time since it
+                              // reached it without a ramp (name kept: XML attribute, cloud "sh")
   float pressureStableHours;  // pressure STABLE for at least this (h)
   float sgBelow;              // SG <=
   float co2RateBelow;         // g CO2/L/day <= (a computed value of exactly 0 never fires)

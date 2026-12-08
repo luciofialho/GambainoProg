@@ -12,9 +12,10 @@ struct Rig {
   State state = Idle;
   bool enabled = true, eligible = true, timed = false, suspended = false, sensor = true;
   bool slow = false, step = false;   // slow target active; target moved by the ramp
+  float ambient = NAN;
   void tick(float t) {
     now += 1000; temperature = t;
-    c.observe(now, t, target, enabled, eligible, state, timed, suspended, sensor, slow, step);
+    c.observe(now, t, target, enabled, eligible, state, timed, suspended, sensor, slow, step, ambient);
   }
   void rampStep(float to) { target = to; step = true; tick(temperature); step = false; }
   void hold(unsigned seconds, float t) { for (unsigned i = 0; i < seconds; ++i) tick(t); }
@@ -515,6 +516,54 @@ int main() {
     assert(f.c.dropSamples() == 1 && f.c.drop() == .6f && f.c.center() == 0);
     f.temperature = 18.25f; f.pulse(35 * 60);
     assert(f.c.dropSamples() == 2);
+  }
+  {
+    // Late valleys (FMT1 07/12/2026: 36-99 min after the cut). After the cut
+    // at 12.8 the beer falls slowly to 12.2 for 40 min, then rises: the valley
+    // is confirmed about 45 min after the cut.
+    auto late = [](bool naturalRise, float ambient, bool timedPause) {
+      Rig r;
+      if (naturalRise) { r.hold(30, 13); r.ramp(300, 13.25f); }  // idle minimum 13.0
+      else r.hold(330, 13.25f);                                   // no rise to the start
+      r.ambient = ambient;
+      r.state = Cooling; r.tick(13.25f);
+      if (timedPause) {
+        r.ramp(300, 13.05f);
+        r.timed = true; r.state = Idle; r.tick(13.05f); r.hold(120, 13.05f);
+        r.state = Cooling; r.tick(13.05f); r.timed = false;
+      }
+      r.ramp(600, 12.8f);
+      r.state = Idle; r.tick(12.8f);
+      r.ramp(2400, 12.2f); r.hold(120, 12.2f); r.ramp(300, 12.45f); r.hold(300, 12.45f);
+      return r;
+    };
+    Rig a = late(true, NAN, false);   // no ambient: the natural rise decides
+    assert(a.c.dropSamples() == 1 && fabsf(a.c.drop() - .6f) < .05f);
+    assert(a.c.valley() == Valley::LateLearned && a.c.events().lateLearned == 1);
+    Rig b = late(false, NAN, false);  // no evidence of positive net heat
+    assert(b.c.dropSamples() == 0 && b.c.valley() == Valley::LateNoRise && b.c.events().lateRefused == 1);
+    Rig c = late(true, 12.0f, false); // ambient below the beer: veto
+    assert(c.c.dropSamples() == 0 && c.c.valley() == Valley::LateAmbient);
+    Rig d = late(true, 20.0f, false); // ambient above: no veto
+    assert(d.c.dropSamples() == 1 && d.c.valley() == Valley::LateLearned);
+    Rig e = late(true, NAN, true);    // a timed pause keeps the rise of its demand
+    // (the pause itself already teaches its partial drop, ~0: two samples)
+    assert(e.c.dropSamples() == 2 && e.c.valley() == Valley::LateLearned && e.c.events().lateLearned == 1);
+
+    // An early valley needs no evidence: no rise and the ambient below.
+    Rig f; f.hold(330, 13.25f); f.ambient = 12.0f;
+    f.state = Cooling; f.tick(13.25f); f.ramp(600, 12.8f);
+    f.state = Idle; f.tick(12.8f);
+    f.ramp(480, 12.45f); f.hold(120, 12.45f); f.ramp(300, 12.7f); f.hold(60, 12.7f);
+    assert(f.c.dropSamples() == 1 && f.c.valley() == Valley::Learned && f.c.events().lateRefused == 0);
+
+    // No valley within 120 min: timeout, nothing learned, and nothing later.
+    Rig g; g.hold(30, 13); g.ramp(300, 13.25f);
+    g.state = Cooling; g.tick(13.25f); g.ramp(600, 12.8f);
+    g.state = Idle; g.tick(12.8f); g.ramp(125 * 60, 11.9f);
+    assert(g.c.valley() == Valley::Timeout);
+    g.ramp(300, 12.2f); g.hold(300, 12.2f);
+    assert(g.c.dropSamples() == 0);
   }
   puts("Adaptive temperature: cutoffs, learning, noise, state changes, ramps, recovery and rollover passed.");
 }

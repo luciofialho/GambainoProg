@@ -23,6 +23,7 @@ struct TemperatureControlLogData {
   float drop, rise, center;
   float chillOn, chillOff, legacyOn, legacyOff;
   int dropSamples, riseSamples;
+  const char *valley; // last coast after a cut (AdaptiveTemperature::valleyName)
 };
 TemperatureControlLogData getTemperatureControlLogData();
 char *getTemperatureModeLabel();
@@ -30,3 +31,6 @@ char *getTemperatureControlStatus(char *st);
 unsigned long int holdPressureDueToTemperatureRelays();
 void markTemperatureSetpointChanged(bool slow);
 const char *getTempStateLabel();
+// Time-at-set-point count of the triggers: "reached", "reached, no NTP",
+// "rising to set point", "falling to set point", "ramp" or "not armed".
+const char *getTempReachLabel();

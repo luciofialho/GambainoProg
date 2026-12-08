@@ -22,6 +22,8 @@ STRING_MAX = {
     "tempStableSinceText": 19,                    # ISO local time
     "getPressStateLabel()": 15,
     "pressStableSinceText": 19,
+    "tempReachedSinceText": 19,
+    "tempControl.valley": 13,                    # "late, no rise"
     "co2.mode": 15,                               # "half-life-armed"
     "co2.criteriaState": 12,
     "dailyHs.state": 5,                           # "valid" / "hold" / "ema"

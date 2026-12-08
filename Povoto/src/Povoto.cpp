@@ -118,12 +118,21 @@ void handlePovotoStatus(AsyncWebServerRequest *request) {
     return;
   }
   char uptime[16];
+  // Clock: IOTK_NTP goes on by millis() after a sync, also without network.
+  char clock[64] = "no NTP sync since the boot";
+  const unsigned long epoch = NTPEpoch();
+  if (epoch) {
+    char when[24];
+    formatLocalEpochISO(epoch, when, sizeof(when));
+    const unsigned long age = NTPSyncAgeSeconds();
+    snprintf(clock, sizeof(clock), "%s (NTP sync %lu h %02lu min ago)", when, age / 3600UL, (age / 60UL) % 60UL);
+  }
   snprintf(webStatusBuffer, POVOTO_STATUS_SIZE,
-    "Povoto<br>Build: %s<br>Network: %s<br>RSSI: %d (uptime: %s)<br>Reset: %s<br>",
+    "Povoto<br>Build: %s<br>Network: %s<br>RSSI: %d (uptime: %s)<br>Reset: %s<br>Clock: %s<br>",
     BUILD_ID,
     WiFi.status() == WL_CONNECTED ? WiFi.SSID().c_str() : "not connected",
     WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0, formatedUptime(uptime),
-    resetReasonToString(esp_reset_reason()));
+    resetReasonToString(esp_reset_reason()), clock);
   const size_t used = strlen(webStatusBuffer);
   const size_t withNvs = used + formatNvsStatus(webStatusBuffer + used, POVOTO_STATUS_SIZE - used); // IOTK_ESPAsyncServer
   const size_t withFailure = withNvs + storageFailureStatus(webStatusBuffer + withNvs, POVOTO_STATUS_SIZE - withNvs);

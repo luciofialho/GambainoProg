@@ -21,7 +21,7 @@ const SETPOINT_FIELDS: Field[] = [
   ['pv', 'Pressure ramp (bar/day)', 0.1, 2, '0.01'],
 ];
 const RULE_TRIGGERS: Field[] = [
-  ['sh', 'Temp. stable for (h)', 1, 360, '0.1'],
+  ['sh', 'Temp. at set point for (h)', 1, 360, '0.1'],
   ['ph', 'Press. stable for (h)', 1, 360, '0.1'],
   ['sg', 'SG ≤', 0.99, 1.2, '0.001'],
   ['co', 'gCO2/L/d ≤', 0.5, 20, '0.1'],

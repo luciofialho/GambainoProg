@@ -3722,6 +3722,7 @@ char *getPressureControlStatus(char *st) {
 
     strnncat(st, "<br>Stability:<br>", PRESSURE_STATUS_SIZE);
     appendStabilityStatus(st, "Temperature", getTempStateLabel(), CountersData.tempStableSince);
+    appendStabilityStatus(st, "Temperature at set point", getTempReachLabel(), CountersData.tempReachedAt);
     appendStabilityStatus(st, "Pressure", getPressStateLabel(), CountersData.pressStableSince);
     if (SetPointData.setPointPressure > 0.0f) {
       // The vent factor is a parameter: the entry band is always defined.

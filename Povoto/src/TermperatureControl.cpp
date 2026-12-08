@@ -97,6 +97,13 @@ void setEnvironmentTemperatureFromPacket(const char *payload, bool fromSideKick)
   slot.valid = true;
 }
 
+// Ambient for the adaptive control's late-valley veto: NAN when unknown or
+// stale (received slots expire after ENVIRONMENT_TEMP_TIMEOUT_MS).
+static float adaptiveAmbient() {
+  const float t = environmentTemp;
+  return isfinite(t) && t != NOTaTEMP && t != 85.0f && t != -127.0f ? t : NAN;
+}
+
 // FMT control variables
 byte  ChillHeatMode = FMTIDLE;
 float lastTarget = -999;
@@ -189,9 +196,12 @@ static float temperatureFinalTarget() {
       ? SetPointData.setPointSlowTemp : SetPointData.setPointTemp;
 }
 
+static void resetTemperatureReach();
+
 void markTemperatureSetpointChanged(bool slow) {
   CountersData.tempState = slow ? TEMP_STATE_CHANGING_SLOW : TEMP_STATE_CHANGING_DIRECT;
   CountersData.tempStableSince = 0;
+  resetTemperatureReach();
   stabilityLastTarget = temperatureFinalTarget();
   stabilityTargetKnown = true;
   writeTempStabilityToNIV();
@@ -240,6 +250,69 @@ static void updateTemperatureStability() {
   CountersData.tempState = TEMP_STATE_STABLE;
   CountersData.tempStableSince = now;
   writeTempStabilityToNIV();
+}
+
+// ===== Time at the set point (temperature triggers) =====
+// Counted only without a ramp: the reference is the set point. It is armed
+// when there is no ramp (a direct change, or the end of a ramp), on the side
+// where the reading is at that moment, and the count starts when the reading
+// reaches the set point from that side (at once within one thermometer step).
+// Only a real set point change (markTemperatureSetpointChanged) stops it: the
+// temperature leaving the set point afterwards does not. Before the first NTP
+// sync of a boot it stays pending and the time recorded is when it is stamped
+// (IOTK_NTP goes on by millis through network outages after a sync).
+static constexpr float TEMP_REACH_STEP = 0.0625f; // DS18B20 step
+static bool reachPending = false;
+
+static void resetTemperatureReach() {
+  CountersData.tempReachDir = TEMP_REACH_NONE;
+  CountersData.tempReachedAt = 0;
+  reachPending = false;
+}
+
+const char *getTempReachLabel() {
+  if (CountersData.tempReachedAt != 0) return "reached";
+  if (reachPending) return "reached, no NTP";
+  if (CountersData.tempReachDir == TEMP_REACH_NONE)
+    return SetPointData.setPointSlowTemp != NOTaTEMP ? "ramp" : "not armed";
+  return CountersData.tempReachDir == TEMP_REACH_UP ? "rising to set point" : "falling to set point";
+}
+
+static void updateTemperatureReach() {
+  if (SetPointData.setPointSlowTemp != NOTaTEMP) {
+    // A ramp keeps it disarmed (its start already disarmed it).
+    if (CountersData.tempReachDir != TEMP_REACH_NONE || reachPending) {
+      resetTemperatureReach();
+      writeTempStabilityToNIV();
+    }
+    return;
+  }
+  if (CountersData.tempReachedAt != 0) return;
+  const float setPoint = SetPointData.setPointTemp;
+  const float t = ControlData.temperature;
+  bool changed = false;
+  if (!reachPending && setPoint != NOTaTEMP && t != NOTaTEMP) {
+    if (CountersData.tempReachDir == TEMP_REACH_NONE) {
+      CountersData.tempReachDir = t < setPoint ? TEMP_REACH_UP : TEMP_REACH_DOWN;
+      changed = true;
+    }
+    const bool reached = fabsf(t - setPoint) < TEMP_REACH_STEP ||
+        (CountersData.tempReachDir == TEMP_REACH_UP ? t >= setPoint : t <= setPoint);
+    if (reached) reachPending = true;
+  }
+  if (reachPending) {
+    static unsigned long lastNTPCheck = 0;
+    if (MILLISDIFF(lastNTPCheck, 1000)) {
+      lastNTPCheck = millis();
+      const unsigned long now = NTPEpoch();
+      if (now != 0) {
+        CountersData.tempReachedAt = now;
+        reachPending = false;
+        changed = true;
+      }
+    }
+  }
+  if (changed) writeTempStabilityToNIV();
 }
 
 long int fermenterOnOffCycle(float temperature, byte targetMode) {
@@ -422,6 +495,7 @@ void temperatureControl() {
   // After slow-target processing, so a direct change that cancels a ramp is
   // seen with its final value.
   updateTemperatureStability();
+  updateTemperatureReach();
 
 
   // Ramps included: the learned deltas follow the moving target.
@@ -437,7 +511,8 @@ void temperatureControl() {
       digitalRead(PINCHILLER) ? AdaptiveTemperature::Cooling : AdaptiveTemperature::Idle;
   adaptiveTemperature.observe(millis(), ControlData.temperature, SetPointData.setPointTemp,
       FMTData.adaptiveTemperature, adaptiveAllowed, relayState, interruptedCooling,
-      adaptiveSuspended, adaptiveSensorValid, SetPointData.setPointSlowTemp != NOTaTEMP, rampStep);
+      adaptiveSuspended, adaptiveSensorValid, SetPointData.setPointSlowTemp != NOTaTEMP, rampStep,
+      adaptiveAmbient());
   updateTemperatureLearning(adaptiveTemperature, FMTData.adaptiveTemperature && adaptiveAllowed,
       adaptiveSuspended, adaptiveSensorValid, relayState, interruptedCooling, rampStep);
   bool anticipatedStop = false;
@@ -666,7 +741,8 @@ TemperatureControlLogData getTemperatureControlLogData() {
     active ? adaptiveTemperature.center() : NAN,
     lastChillOn, lastChillOff, lastLegacyOn, lastLegacyOff,
     active ? int(adaptiveTemperature.dropSamples()) : 0,
-    active ? int(adaptiveTemperature.riseSamples()) : 0
+    active ? int(adaptiveTemperature.riseSamples()) : 0,
+    AdaptiveTemperature::valleyName(adaptiveTemperature.valley())
   };
 }
 
@@ -690,7 +766,8 @@ void getAdaptiveTemperatureStatus(char *out, size_t size) {
       "Center correction: %.3f C\nTrend: %s (%.4f C/min)\n"
       "Learning discarded: %u times (last: %s, %s)\n"
       "Observations interrupted, estimates kept: %u times (last: %s, %s)\n"
-      "A target change discards learning. Existing cooling cutoffs and rest times remain limits.\n",
+      "Last valley: %s; late valleys (after %u min): %u learned, %u refused\n"
+      "A direct target change keeps only the drop. Existing cooling cutoffs and rest times remain limits.\n",
       FMTData.adaptiveTemperature ? "enabled" : "disabled",
       debugging || debugTemperatureOverride ? "suspended (debug)" :
           adaptiveTemperature.paused() ? "paused (estimates kept)" :
@@ -702,7 +779,11 @@ void getAdaptiveTemperatureStatus(char *out, size_t size) {
       unsigned(events.resets), AdaptiveTemperature::resetName(events.lastReset),
       eventAge(resetAge, sizeof(resetAge), events.resets, events.resetAt),
       unsigned(events.breaks), AdaptiveTemperature::breakName(events.lastBreak),
-      eventAge(breakAge, sizeof(breakAge), events.breaks, events.breakAt));
+      eventAge(breakAge, sizeof(breakAge), events.breaks, events.breakAt),
+      adaptiveTemperature.valley() == AdaptiveTemperature::Valley::None ? "-"
+          : AdaptiveTemperature::valleyName(adaptiveTemperature.valley()),
+      unsigned(AdaptiveTemperature::EarlyValleyMs / 60000u),
+      unsigned(events.lateLearned), unsigned(events.lateRefused));
 }
 
 char *getTemperatureControlStatus(char *st) {

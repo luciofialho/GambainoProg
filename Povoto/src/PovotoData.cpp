@@ -178,6 +178,8 @@ CountersData_t CountersData = {
   .co2DissolvedMode = 2, // initial
   .tempState = TEMP_STATE_CHANGING_DIRECT,
   .tempStableSince = 0,
+  .tempReachDir = TEMP_REACH_NONE,
+  .tempReachedAt = 0,
   .pressState = TEMP_STATE_CHANGING_DIRECT,
   .pressStableSince = 0,
   .dailyHs = {{}, NAN}, // [DAILY-HS] empty bins, no held value
@@ -522,6 +524,14 @@ bool readCountersDataFromEEPROM() {
     CountersData.tempState = defaultCountersData.tempState;
     CountersData.tempStableSince = defaultCountersData.tempStableSince;
   }
+  CountersData.tempReachDir = store.getUChar("tempReachDir", defaultCountersData.tempReachDir);
+  CountersData.tempReachedAt = store.getUInt("tempReachAt", defaultCountersData.tempReachedAt);
+  // A reached time belongs to an armed count.
+  if (CountersData.tempReachDir > TEMP_REACH_DOWN ||
+      (CountersData.tempReachDir == TEMP_REACH_NONE && CountersData.tempReachedAt != 0)) {
+    CountersData.tempReachDir = defaultCountersData.tempReachDir;
+    CountersData.tempReachedAt = defaultCountersData.tempReachedAt;
+  }
   CountersData.pressState = store.getUChar("pressState", defaultCountersData.pressState);
   CountersData.pressStableSince = store.getUInt("pressStableAt", defaultCountersData.pressStableSince);
   if (CountersData.pressState > TEMP_STATE_UNSTABLE ||
@@ -611,6 +621,8 @@ bool writeCountersDataToNIV() {
   saved = (store.putUChar("co2Mode", CountersData.co2DissolvedMode) == sizeof(CountersData.co2DissolvedMode)) && saved;
   saved = (store.putUChar("tempState", CountersData.tempState) == sizeof(CountersData.tempState)) && saved;
   saved = (store.putUInt("tempStableAt", CountersData.tempStableSince) == sizeof(CountersData.tempStableSince)) && saved;
+  saved = (store.putUChar("tempReachDir", CountersData.tempReachDir) == sizeof(CountersData.tempReachDir)) && saved;
+  saved = (store.putUInt("tempReachAt", CountersData.tempReachedAt) == sizeof(CountersData.tempReachedAt)) && saved;
   saved = (store.putUChar("pressState", CountersData.pressState) == sizeof(CountersData.pressState)) && saved;
   saved = (store.putUInt("pressStableAt", CountersData.pressStableSince) == sizeof(CountersData.pressStableSince)) && saved;
   saved = writeDailyHeadspaceRecord(CountersData.dailyHs) && saved; // [DAILY-HS] record file, not the NVS
@@ -706,6 +718,8 @@ bool writeTempStabilityToNIV() {
   }
   bool saved = store.putUChar("tempState", CountersData.tempState) == sizeof(CountersData.tempState);
   saved = (store.putUInt("tempStableAt", CountersData.tempStableSince) == sizeof(CountersData.tempStableSince)) && saved;
+  saved = (store.putUChar("tempReachDir", CountersData.tempReachDir) == sizeof(CountersData.tempReachDir)) && saved;
+  saved = (store.putUInt("tempReachAt", CountersData.tempReachedAt) == sizeof(CountersData.tempReachedAt)) && saved;
   store.end();
   if (!saved) Serial.println("NVS: temperature stability save incomplete");
   return noteStorageWrite(saved, "temperature stability");

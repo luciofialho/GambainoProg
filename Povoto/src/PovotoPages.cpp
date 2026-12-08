@@ -569,15 +569,17 @@ void handleDebugParamsPage(AsyncWebServerRequest *request) {
   strncat(html, "</div>", remaining);
 
   {
-    char tempSince[20], pressSince[20];
+    char tempSince[20], reachSince[20], pressSince[20];
     formatLocalEpochISO(CountersData.tempStableSince, tempSince, sizeof(tempSince));
+    formatLocalEpochISO(CountersData.tempReachedAt, reachSince, sizeof(reachSince));
     formatLocalEpochISO(CountersData.pressStableSince, pressSince, sizeof(pressSince));
     snprintf(buffer, sizeof(buffer),
              "<div class='form-group'><label for='stabilityShift'>Add to stability time (h):</label>"
              "<input type='number' id='stabilityShift' name='stabilityShift' value='' step='any' min='0'>"
-             "<small>Moves 'stable since' back, for STABLE states only. "
-             "Temperature: %s %s. Pressure: %s %s.</small></div>",
-             getTempStateLabel(), tempSince, getPressStateLabel(), pressSince);
+             "<small>Moves 'stable since' back, for STABLE states only, and the temperature "
+             "'at set point since' once reached. "
+             "Temperature: %s %s, set point %s %s. Pressure: %s %s.</small></div>",
+             getTempStateLabel(), tempSince, getTempReachLabel(), reachSince, getPressStateLabel(), pressSince);
   }
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, buffer, remaining);
@@ -665,11 +667,18 @@ void handleDebugParamsUpdate(AsyncWebServerRequest *request) {
     const float hours = request->getParam("stabilityShift", true)->value().toFloat();
     if (isfinite(hours) && hours > 0.0f) {
       const uint32_t shift = (uint32_t)(hours * 3600.0f);
+      bool tempShifted = false;
       if (CountersData.tempState == TEMP_STATE_STABLE && CountersData.tempStableSince != 0) {
         CountersData.tempStableSince = CountersData.tempStableSince > shift
             ? CountersData.tempStableSince - shift : 1;
-        writeTempStabilityToNIV();
+        tempShifted = true;
       }
+      if (CountersData.tempReachedAt != 0) {
+        CountersData.tempReachedAt = CountersData.tempReachedAt > shift
+            ? CountersData.tempReachedAt - shift : 1;
+        tempShifted = true;
+      }
+      if (tempShifted) writeTempStabilityToNIV();
       if (CountersData.pressState == TEMP_STATE_STABLE && CountersData.pressStableSince != 0) {
         CountersData.pressStableSince = CountersData.pressStableSince > shift
             ? CountersData.pressStableSince - shift : 1;
@@ -2496,6 +2505,21 @@ static void appendStabilityControls(char *html, size_t size, const char *prefix,
   strncat(html, buffer, size - strlen(html) - 1);
 }
 
+// Time at the set point of the temperature triggers: hours since it was reached.
+static void appendTemperatureReachControl(char *html, size_t size) {
+  char buffer[400], current[24] = "-";
+  const unsigned long now = NTPEpoch();
+  if (CountersData.tempReachedAt != 0 && now >= CountersData.tempReachedAt)
+    snprintf(current, sizeof(current), "%.2f", (now - CountersData.tempReachedAt) / 3600.0f);
+  snprintf(buffer, sizeof(buffer),
+           "<div class='form-group'><label for='tempReachHours'>Temperature at set point (h), %s:</label>"
+           "<input type='number' id='tempReachHours' name='tempReachHours' value='' step='any' min='0' placeholder='%s'>"
+           "<small>Triggers count from here. Empty = keep; a value = reached that long ago "
+           "(not during a ramp).</small></div>",
+           getTempReachLabel(), current);
+  strncat(html, buffer, size - strlen(html) - 1);
+}
+
 // Applies a manual stability state. Returns false when STABLE needs NTP and there is none.
 static bool applyStabilityControls(AsyncWebServerRequest *request, const char *prefix,
                                    uint8_t &state, uint32_t &stableSince, bool &changed) {
@@ -2710,6 +2734,7 @@ void handleCountersDataPage(AsyncWebServerRequest *request) {
                   "criteria change it again (docs/dissolved-co2.md).</small></div>", remaining);
   }
   appendStabilityControls(html, BUFFER_SIZE, "temp", "Temperature", CountersData.tempState, CountersData.tempStableSince);
+  appendTemperatureReachControl(html, BUFFER_SIZE);
   appendStabilityControls(html, BUFFER_SIZE, "press", "Pressure", CountersData.pressState, CountersData.pressStableSince);
   remaining = BUFFER_SIZE - strlen(html) - 1;
   strncat(html, "</div>", remaining);
@@ -2781,6 +2806,26 @@ void handleCountersDataUpdate(AsyncWebServerRequest *request) {
     CountersData.tempState = state;
     CountersData.tempStableSince = since;
     writeTempStabilityToNIV();
+  }
+  if (request->hasParam("tempReachHours", true)) {
+    String text = request->getParam("tempReachHours", true)->value();
+    text.trim();
+    const float hours = text.toFloat();
+    const unsigned long now = NTPEpoch();
+    if (text.length() == 0) {
+      // keep
+    } else if (SetPointData.setPointSlowTemp != NOTaTEMP || SetPointData.setPointTemp == NOTaTEMP) {
+      notes += "Temperature at set point not set: ramp in progress or no set point.<br>";
+    } else if (now == 0) {
+      notes += "Temperature at set point not set: no NTP time.<br>";
+    } else if (isfinite(hours) && hours >= 0.0f) {
+      const uint32_t shift = (uint32_t)(hours * 3600.0f);
+      if (CountersData.tempReachDir == TEMP_REACH_NONE)
+        CountersData.tempReachDir = ControlData.temperature != NOTaTEMP &&
+            ControlData.temperature < SetPointData.setPointTemp ? TEMP_REACH_UP : TEMP_REACH_DOWN;
+      CountersData.tempReachedAt = now > shift ? now - shift : 1;
+      writeTempStabilityToNIV();
+    }
   }
   state = CountersData.pressState;
   since = CountersData.pressStableSince;
@@ -2935,7 +2980,7 @@ static void appendAutoSetpointSection(char *html, size_t size) {
       i, i, rule.manualOnly ? " checked" : "", triggered ? " disabled" : "");
     appendHtml(html, size, "<div class='rule-title'>Triggers (all filled ones must be met)</div><div class='rule-grid'>");
     const int hd = AUTO_SETPOINT_HOURS_DECIMALS, sd = AUTO_SETPOINT_SG_DECIMALS, cd = AUTO_SETPOINT_CO2_DECIMALS;
-    appendRuleInput(html, size, i, "sh", "Temp. stable for (h):", rule.stableHours, triggered, hd, rule.manualOnly);
+    appendRuleInput(html, size, i, "sh", "Temp. at set point for (h):", rule.stableHours, triggered, hd, rule.manualOnly);
     appendRuleInput(html, size, i, "psh", "Press. stable for (h):", rule.pressureStableHours, triggered, hd, rule.manualOnly);
     appendRuleInput(html, size, i, "sg", "SG &le; x:", rule.sgBelow, triggered, sd, rule.manualOnly);
     appendRuleInput(html, size, i, "co2", "gCO2/L/d &le; x:", rule.co2RateBelow, triggered, cd, rule.manualOnly);

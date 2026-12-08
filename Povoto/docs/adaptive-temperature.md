@@ -103,8 +103,27 @@ menos de um minuto (piscada do relé) não ensina subida nem queda.
   e `MaxDrop` (1,2 °C). Uma nova ação antes da
   recuperação fornece apenas um limite inferior: nos primeiros 15 min ele pode
   aumentar a estimativa, nunca diminuí-la como se fosse resposta completa.
-  Ao completar 30 min sem recuperação, descarta-se a observação; uma queda
-  ambiental indefinida não vira uma inércia crescente do motor.
+  **Vale tardio** (2026-12-08): vale confirmado em até 30 min do corte
+  (`EarlyValleyMs`) ensina sempre; entre 30 e 120 min (`LateValleyMs`) só ensina
+  se o pulso partiu de uma **subida natural** — a mediana subiu pelo menos dois
+  degraus (0,125 °C) do mínimo da fase parada até a partida, ou seja, o calor
+  líquido (fermentação + ambiente) era positivo — **e** a temperatura ambiente,
+  quando conhecida (Dallas próprio ou recebida há até 10 min), nunca ficou
+  abaixo da cerveja desde o corte (veto, nunca critério de aceite). Sem ambiente
+  decide só a subida natural; sem subida natural vale o limite de 30 min. A
+  retomada de uma pausa temporizada mantém a evidência do pulso. Uma partida
+  depois de um degrau de rampa ou mudança de alvo (o alvo desceu por baixo da
+  temperatura) não tem subida natural. Sem vale em 120 min, descarta-se a
+  observação: uma queda ambiental indefinida não vira uma inércia crescente do
+  motor. Motivo: FMT1 07/12/2026, vales a 36–99 min do corte (inércia do
+  chiller, ambiente a 24 °C com a cerveja a 12–21 °C) nunca ensinavam, e o
+  vale passava de 1 °C abaixo do alvo. O risco é uma queda ambiental (sala
+  esfriando de noite) depois de uma subida natural sem sensor ambiente: a queda
+  aprendida fica maior, o corte seguinte antecipa, o ciclo seguinte mede uma
+  queda menor e a média móvel corrige (±0,25 por ciclo). O resultado do último
+  vale vai para o log Cold (`HystValley`: `coasting`, `learned`, `late learned`,
+  `late, no rise`, `late, ambient`, `timeout`, `interrupted`) e o
+  `/temperaturestatus` conta os vales tardios aprendidos e recusados.
 - **Centro:** integra temperatura no tempo, a cada segundo. De uma nova demanda
   de frio à seguinte, havendo pelo menos dez minutos e nenhum aquecimento,
   corrige o centro por 25% de `alvo − média`, limitado a ±0,05 °C por ciclo e
