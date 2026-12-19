@@ -90,9 +90,10 @@ struct ReliefLogData {
   float vRef;                // co2BeerVolume(), L
   uint32_t phiTableEpoch;    // FMTData.ventPhi: time of its test or edit (0 = none, the reserve)
   float flowCurveK, flowCurveBeta; // FMTData.ventCurve
-  float zeroShiftBar;        // compensated - uncompensated pressure at the P_on current (NAN = no compensation configured)
+  float zeroShiftBar;        // compensated - uncompensated pressure at the P_on current, drift + Patm (NAN = none configured)
   float zeroDriftSlope;      // mbar/C (NAN = no compensation configured)
   float zeroCompTemperature; // Tc of the compensation at P_on, C (NAN = none)
+  float zeroCompPatm;        // Patm of the sealed-reference compensation at P_on, hPa (NAN = off)
   // Vent polytropicSourceReliefNumber, at RELIEF_POST_VENT_SECONDS after its closing (NAN = not collected).
   float postVentPressure[RELIEF_POST_VENT_SAMPLES];
   long postVentMaxLateMs;    // largest acquisition - nominal instant of the samples (-1 = no sample)

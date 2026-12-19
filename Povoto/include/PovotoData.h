@@ -70,13 +70,20 @@ struct FMTData_t {
   float pressure1Bar;
   float pressure1Current;
   // Thermal drift of the zero (docs/pressure-sensor-zero.md): ambient temperature at points A and B
-  // (NAN = unknown) and the change of the reading per degree, mbar/C (0 = no compensation).
+  // (NAN = unknown) and the change of the sensor current per degree, uA/C (0 = no compensation). In current,
+  // not in mbar: it does not depend on the gain of the line (pressureDriftMbarPerC() gives the mbar).
   float pressure0Celsius;
   float pressure1Celsius;
-  float pressureDriftSlope;
-  // Standard error of that slope, mbar/C, saved with it by "Use test zero and slope" (NAN = unknown: typed,
-  // or saved before; the venting test then takes 10% of the slope).
-  float pressureDriftSlopeError;
+  float pressureDriftMicroamp;
+  // Standard error of that slope, uA/C, saved with it by "Use test zero and slope" (NAN = unknown: typed;
+  // the venting test then takes 10% of the slope).
+  float pressureDriftMicroampError;
+  // Sealed-reference sensor (docs/pressure-sensor-zero.md): the reading follows the atmospheric pressure 1:1
+  // (1 mbar per hPa). On: the zero moves by the change of the SideKick Patm from that of point A. Patm of
+  // points A and B, hPa (NAN = unknown; point B unknown = that of point A).
+  bool pressurePatmCompensation;
+  float pressure0Patm;
+  float pressure1Patm;
   // Contingency for a failed sensor (docs/pressure-sensor-disabled.md): the INA226 is still read,
   // the pressure is 0 and shown as N/A, no alarm, the CO2 accounting is frozen.
   bool pressureSensorDisabled;
@@ -122,8 +129,9 @@ inline bool isValidPovotoNumber(int number) { return number >= 0 && number <= 99
 inline bool isValidFlowLevelFactor(float factor) { return isfinite(factor) && factor >= 0.5f && factor <= 1.5f; }
 // Reference temperature of a pressure calibration point (ambient, C).
 inline bool isValidPressureCelsius(float celsius) { return isfinite(celsius) && celsius >= -10.0f && celsius <= 50.0f; }
-// Thermal drift of the zero, mbar/C (the sensor of FMT1 drifts about -7.5).
-inline bool isValidPressureDriftSlope(float slope) { return isfinite(slope) && fabsf(slope) <= 50.0f; }
+// Thermal drift of the zero, uA/C (FMT1 drifted about -50, i.e. -7.5 mbar/C at 6.7 mA/bar).
+inline bool isValidPressureDriftMicroamp(float slope) { return isfinite(slope) && fabsf(slope) <= 500.0f; }
+inline bool isValidPressurePatm(float hPa) { return isfinite(hPa) && hPa >= 700.0f && hPa <= 1100.0f; }
 // Same limit as IOTK_DallasMgr, which keeps the offset (a backup of any accepted offset restores).
 inline bool isValidThermometerOffset(float offset) {
   return isfinite(offset) && fabsf(offset) <= DALLAS_MGR_MAX_OFFSET_C;

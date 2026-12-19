@@ -100,8 +100,12 @@ String savePovotoSettingsBackup() {
   // An unknown reference temperature (NAN) has no key: the import keeps the device's value.
   if (isfinite(FMTData.pressure0Celsius)) appendNumber(json, "pressure0Celsius", FMTData.pressure0Celsius, 3);
   if (isfinite(FMTData.pressure1Celsius)) appendNumber(json, "pressure1Celsius", FMTData.pressure1Celsius, 3);
-  appendNumber(json, "pressureDriftSlope", FMTData.pressureDriftSlope, 4);
-  if (isfinite(FMTData.pressureDriftSlopeError)) appendNumber(json, "pressureDriftSlopeError", FMTData.pressureDriftSlopeError, 4);
+  appendNumber(json, "pressureDriftMicroamp", FMTData.pressureDriftMicroamp, 3);
+  if (isfinite(FMTData.pressureDriftMicroampError)) appendNumber(json, "pressureDriftMicroampError", FMTData.pressureDriftMicroampError, 3);
+  appendBool(json, "pressurePatmCompensation", FMTData.pressurePatmCompensation);
+  // An unknown Patm of a point (NAN) has no key: the import keeps the device's value.
+  if (isfinite(FMTData.pressure0Patm)) appendNumber(json, "pressure0Patm", FMTData.pressure0Patm, 2);
+  if (isfinite(FMTData.pressure1Patm)) appendNumber(json, "pressure1Patm", FMTData.pressure1Patm, 2);
   appendNumber(json, "maximumPressure", FMTData.maximumPressure, 6);
   appendNumber(json, "maxSetPointPressure", FMTData.maxSetPointPressure, 6);
   appendNumber(json, "lastExpTankVolume", FMTData.lastExpTankVolume, 6);
@@ -322,11 +326,18 @@ bool loadPovotoSettingsBackup(const String &settings) {
   READ_BACKUP_FLOAT("pressure1Current", loadedFmt.pressure1Current);
   READ_BACKUP_FLOAT("pressure0Celsius", loadedFmt.pressure0Celsius);
   READ_BACKUP_FLOAT("pressure1Celsius", loadedFmt.pressure1Celsius);
-  READ_BACKUP_FLOAT("pressureDriftSlope", loadedFmt.pressureDriftSlope);
-  if (!isValidPressureDriftSlope(loadedFmt.pressureDriftSlope)) return false;
+  // The slope in mbar/C of the files before 2026-12-09 is not converted: such a file is rejected.
+  if (hasKey(json, "pressureDriftSlope")) return false;
+  READ_BACKUP_FLOAT("pressureDriftMicroamp", loadedFmt.pressureDriftMicroamp);
+  if (!isValidPressureDriftMicroamp(loadedFmt.pressureDriftMicroamp)) return false;
   // Standard error of the slope: unknown (NAN) when the file has none for a different slope.
-  if (hasKey(json, "pressureDriftSlopeError")) READ_BACKUP_FLOAT("pressureDriftSlopeError", loadedFmt.pressureDriftSlopeError);
-  else if (loadedFmt.pressureDriftSlope != FMTData.pressureDriftSlope) loadedFmt.pressureDriftSlopeError = NAN;
+  if (hasKey(json, "pressureDriftMicroampError")) READ_BACKUP_FLOAT("pressureDriftMicroampError", loadedFmt.pressureDriftMicroampError);
+  else if (loadedFmt.pressureDriftMicroamp != FMTData.pressureDriftMicroamp) loadedFmt.pressureDriftMicroampError = NAN;
+  READ_BACKUP_BOOL("pressurePatmCompensation", loadedFmt.pressurePatmCompensation);
+  READ_BACKUP_FLOAT("pressure0Patm", loadedFmt.pressure0Patm);
+  READ_BACKUP_FLOAT("pressure1Patm", loadedFmt.pressure1Patm);
+  if ((isfinite(loadedFmt.pressure0Patm) && !isValidPressurePatm(loadedFmt.pressure0Patm)) ||
+      (isfinite(loadedFmt.pressure1Patm) && !isValidPressurePatm(loadedFmt.pressure1Patm))) return false;
   READ_BACKUP_FLOAT("maximumPressure", loadedFmt.maximumPressure);
   READ_BACKUP_FLOAT("maxSetPointPressure", loadedFmt.maxSetPointPressure);
   READ_BACKUP_FLOAT("lastExpTankVolume", loadedFmt.lastExpTankVolume);

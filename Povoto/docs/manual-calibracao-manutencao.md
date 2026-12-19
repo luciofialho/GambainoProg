@@ -130,9 +130,11 @@ curto (5 min) serve depois, quando a inclinação já existe.
 3. Calibration → aba Pressure → "Zero drift test": marque que o fermentador está aberto e aperte Start.
 4. Deixe rodar pelo menos 1 dia, até a faixa de temperatura ambiente passar de 2 °C; Stop. Os primeiros
    30 min ficam fora do ajuste. Não reinicie a placa antes de baixar o CSV e gravar.
-5. Confira na página: inclinação, R², desvio dos resíduos, o zero (`Ī` a `T̄`) e a diferença para o zero
-   gravado. Se o resultado servir, "Use test zero and slope" grava o zero e a inclinação juntos (o ponto B
-   se desloca pela mesma diferença, sem mudar o ganho). Se não, a página diz o motivo (faixa, R², desvio).
+5. Confira na página: inclinação (µA/°C, com o equivalente em mbar/°C), R², desvio dos resíduos, o zero
+   (`Ī` a `T̄` e Patm), a diferença para o zero gravado e, com o SideKick medindo a pressão, o tipo do sensor
+   (vented, sealed ou undecided; precisa de 2 hPa de variação da Patm). Se o resultado servir, "Use test zero
+   and slope" grava o zero, a inclinação e a compensação da Patm juntos (o ponto B se desloca pela mesma
+   diferença, sem mudar o ganho). Se não, a página diz o motivo (faixa, R², desvio).
 6. Ganho: a conversão é a reta pelos pontos A e B; o ponto B se mede em seguida, em P1b.
 
 **Zero curto (reancoragem, com a inclinação já gravada):**
@@ -466,6 +468,7 @@ que define o valor.
 | Ponto A: pressão 0 bar, corrente (mA) | Corrente do transmissor com o fermentador aberto à atmosfera (pressão manométrica zero) | Ensaio de deriva, botão "Use test zero and slope" (P1); reancoragem pela rotina Sensor zero, 5 min, botão "Save zero"; ou "Use actual" |
 | Ponto B: pressão (bar) | Pressão de referência em que se mediu a corrente do ponto B | Manômetro digital de referência, digitada na rotina "Point B reading" (P1b) |
 | Ponto B: corrente (mA) | Corrente média do transmissor nessa pressão | Rotina "Point B reading", 2 min, botão "Save point B" (P1b); ou "Use actual" |
+| Sealed reference (caixa) e Patm dos pontos A e B (hPa) | Sensor que lê a pressão atmosférica 1:1: o zero acompanha a Patm do SideKick a partir da Patm do ponto A | Veredito do ensaio de deriva, "Use test zero and slope" (P1); a Patm de cada ponto vem das rotinas de zero e de ponto B |
 | Maximum security pressure | Pressão acima da qual a válvula abre sempre, com qualquer opção do Valve | Decisão de projeto: acima de 2,0 e até 2,3 bar, o limite em que o sensor de 0 a 2 bar lê bem |
 | Maximum pressure setpoint | Maior setpoint de pressão aceito (página, regras e nuvem) | Decisão do operador: até 2,0 bar e abaixo da pressão de segurança |
 
@@ -647,7 +650,7 @@ O nome ficou "Relief" por compatibilidade. Detalhes do ciclo e do modelo: docs/v
 | FMTVolume / VRef | Volume do fermentador e volume de referência da cerveja em uso (L) |
 | PhiTableEpoch | Data (epoch) da tabela de φ em uso (do ensaio ou da edição); vazia = a reserva (até 07/12/2026: PhiA / PhiB / PhiC) |
 | FlowCurveK / FlowCurveBeta | Curva de vazão da válvula em uso |
-| ZeroShiftBar / ZeroDriftSlope / ZeroCompTemperature | Compensação do zero pela temperatura ambiente na pressão de abertura: correção (bar), inclinação (mbar/°C) e temperatura usada; vazias sem compensação configurada |
+| ZeroShiftBar / ZeroDriftSlope / ZeroCompTemperature / ZeroCompPatm | Compensação do zero na pressão de abertura: correção total (bar, temperatura + Patm), inclinação (mbar/°C, a gravada em µA/°C levada pelo ganho da reta), temperatura usada e Patm usada (hPa, vazia sem a compensação da Patm) |
 | PostVentP_2s … PostVentP_180s | Pressão a 2, 5, 10, 20, 30, 45, 60, 90, 120, 150 e 180 s depois do fechamento do vent de `PolytropicSourceRelief`; vazias quando a coleta parou (válvula, rotina de calibração, task ou pressão inválida) |
 | PostVentMaxLateMs | Maior atraso entre a leitura e o instante nominal dessas amostras (ms); vazio sem amostra |
 
@@ -722,7 +725,7 @@ as linhas do mesmo ensaio. `python tests/venting_fit.py arquivo.csv` refaz o aju
 | settle_const_mbar | Erro de assentamento por leitura usado no qui-quadrado (provisório, 0,3 mbar) |
 | chi2_reduced_white / chi2_no_settle / chi2_no_zero | Qui-quadrado só com o ruído da média (o antigo) / sem o assentamento / sem a deriva do zero |
 | pinf_residual_corr | Correlação entre o resíduo e o previsto pelo P∞ (perto de 1 se o P∞ explicasse o erro) |
-| zero_comp, zero_slope_mbar_C, zero_slope_se, zero_slope_se_source | Compensação do zero (`on`/`off`), inclinação em uso, o σ dela usado (mbar/°C) e a origem (`stored`: gravado pelo ensaio de deriva; `10pct`: 10% da inclinação) |
+| zero_comp, zero_slope_mbar_C, zero_slope_se, zero_slope_se_source | Compensação do zero (`on`/`off`), inclinação em uso, o σ dela usado (mbar/°C: a gravada em µA/°C levada pelo ganho da reta) e a origem (`stored`: gravado pelo ensaio de deriva; `10pct`: 10% da inclinação) |
 | stage | Etapa (1 ou 2); a primeira liberação de cada etapa e a primeira depois de cada passo (0,5 s) ficam fora dos ajustes |
 | close_delay_ms | Atraso entre fechar a válvula e a aquisição do P_close (ms; ≥ 500) |
 | n_release, phi_release | Expoente da liberação, ln(P_close/P1)/ln(P2/P1), e a fração do adiabático do ar, φ = (n − 1)/0,40 |

@@ -102,9 +102,16 @@ família desconhecida ou ROM de original com scratchpad de clone); `Unknown (try
 again)` quando a leitura do momento não decide.
 
 A varredura roda no loop principal (no boot e pelo botão "Rescan bus"), nunca no
-handler web, para não disputar o OneWire com `processDallas()`. Em modo
-parasita, a varredura no meio de uma conversão pode estragar uma leitura (85 °C
-ou inválida), que as regras de validade descartam.
+handler web, para não disputar o OneWire com `processDallas()`.
+
+**Espera da conversão** (desde 2026-12-14): em modo parasita o sensor tira a
+alimentação da linha de dados enquanto converte (até 750 ms em 12 bits); um reset
+nesse tempo fica sem presença ("No answer on the bus", visto no Identify do FMT2).
+O `processDallas()` avisa a `IOTK_DallasMgr` a cada `requestTemperatures()`
+(`dallasMgrConversionStarted()`), e todo o tráfego fora da leitura espera
+`DALLAS_MGR_CONVERSION_MS` (800 ms) depois dela (`dallasMgrBusIdle()`): varredura,
+Identify, diagnóstico de falha e as operações e verificações da página `/dallas`.
+Com o intervalo de 1,5 s do Povoto a janela livre é de ~700 ms em cada ciclo.
 
 O `/getstatus` mostra cada papel (ID, OK / NO READING, leitura, se apareceu na
 última varredura) e os sensores da varredura sem papel.

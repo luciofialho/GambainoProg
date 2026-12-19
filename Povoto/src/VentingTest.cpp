@@ -947,15 +947,16 @@ bool startVentingTest(uint8_t label, bool co2, float volume, bool stage2Only, ch
   // Zero compensation in use: the sigma of its slope enters the chi-square (zero term). Without it the term is
   // 0 and the chi-square includes the uncompensated drift.
   test->zeroCompensated = pressureCompensationConfigured() ? 1 : 0;
-  test->zeroSlope = FMTData.pressureDriftSlope;
+  // mbar/C at the gain of the stored line (the slope is stored in uA/C).
+  test->zeroSlope = pressureDriftMbarPerC();
   if (!test->zeroCompensated) {
     test->zeroSlopeError = NAN;
     test->zeroSeSource = VT_ZERO_SE_NONE;
-  } else if (isfinite(FMTData.pressureDriftSlopeError)) {
-    test->zeroSlopeError = FMTData.pressureDriftSlopeError;
+  } else if (isfinite(FMTData.pressureDriftMicroampError)) {
+    test->zeroSlopeError = pressureDriftErrorMbarPerC();
     test->zeroSeSource = VT_ZERO_SE_STORED;
   } else {
-    test->zeroSlopeError = VT_ZERO_SLOPE_ERROR_FRACTION * fabsf(FMTData.pressureDriftSlope);
+    test->zeroSlopeError = VT_ZERO_SLOPE_ERROR_FRACTION * fabsf(test->zeroSlope);
     test->zeroSeSource = VT_ZERO_SE_FRACTION;
   }
   stage1Start = ControlData.pressure;

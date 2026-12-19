@@ -1,8 +1,64 @@
 # Pressão atmosférica (Patm)
 
-Código: `src/AtmosphericPressure.cpp`. A variável global `Patm` (bar) é usada no
-Henry (CO2 dissolvido), nas correções politrópicas e, na ventilação direta, na
-vazão da válvula (∝ pressão absoluta).
+Código: `src/AtmosphericPressure.cpp`. A variável global `Patm` (bar) converte a
+leitura do sensor, que é manométrica, em pressão absoluta em toda conta de gás e
+de Henry. A leitura do sensor e o controle de pressão (alvos e limiares em bar
+manométrico) não a usam, nem o controle de temperatura e as regras automáticas.
+
+## Onde entra
+
+No lote (`PressureControl.cpp`, salvo indicação):
+
+- **CO2 dissolvido** (`CO2DissolvedMols`): Henry com
+  `p_CO2 = P_abs·(1 − fração de vapor) − P_ar`; a fração de vapor também depende
+  de `P_abs`.
+- **Vent** (docs/vent.md):
+  - tempo de abertura (`planVent`): `ventSeconds`, leitura esperada ao fechar
+    (`closeReadingFor`) e limite de segurança;
+  - mols ventados (`VentModel::ventMoles`): média logarítmica das pressões
+    absolutas; a Patm é a pressão de saída do modelo bocal + saída quadrática
+    (`seriesPsi`, β) e entra na razão de vazão CO2/ar;
+  - pressão assentada depois do alívio (`isothermalAfter`) e ajuste do expoente
+    (`PolytropicFit`), em pressão absoluta;
+  - Vh aparente (`apparentHeadspace`): Δ(P/Z) em pressão absoluta.
+- **CO2 do headspace** (`headspaceCO2Moles`): `V·p_CO2/(Z·R·T)`, com `p_CO2`
+  tirado de `P_abs`.
+- **Ar do enchimento** (docs/vent.md, seção 4): a pressão parcial de referência no
+  início do lote (`startPressure + Patm`), a redução pela razão das pressões
+  absolutas a cada vent, dump ou abertura manual da válvula, e a fração de ar do
+  gás ventado.
+- **Dump**: o headspace depois do dump por `H·P1_abs/P2_abs`, com a correção
+  politrópica.
+- **Feedback** (`Feedback.cpp`): o ajuste de `P_abs/T` do teste de vazamento e a
+  fração de ar.
+
+Nas calibrações:
+
+- **Ensaio de ventilação** (`VentingTest.cpp`): ajuste da curva (`tauRef`),
+  simulação do decaimento, expoente de cada alívio e phi.
+- **Hold test** (`HoldTest.cpp`): tempo do vent entre patamares.
+- **Tanque de expansão e leak hold** (`ExpansionTank.cpp`, `LeakHold.cpp`):
+  pressão de equalização e volume do fermentador.
+
+Só registro: logs Cold e Relief, adições, leituras de SG, rebase de volume,
+tarefas, registros dos ensaios e nuvem.
+
+## Sensibilidade do vent
+
+Um erro δ na Patm usada (com a leitura manométrica certa) muda os mols de um vent
+e o Vh aparente no mesmo sentido de δ, e o tempo planejado no sentido oposto.
+`tests/vent_model.py`, curva k 82,8 / β 1,06, Vh 30 L, queda de 6%, n 1,29,
+Patm 0,9286 bar:
+
+| δ | 0,3 bar | 1,0 bar | 1,9 bar |
+|---|---|---|---|
+| 1 hPa | 0,025% | 0,019% | 0,013% |
+| 5 hPa | 0,12% | 0,09% | 0,06% |
+| 10 hPa | 0,24% | 0,18% | 0,13% |
+
+Com o SideKick a Patm acompanha o tempo e resta o erro do BMP581. Com a altitude,
+δ é a diferença entre a pressão real e a da atmosfera padrão naquela altitude: a
+oscilação do dia e as frentes, mais um desvio fixo do local.
 
 ## Fontes, em ordem de prioridade
 

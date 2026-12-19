@@ -206,6 +206,7 @@ static float polytropicFitRMSEBar = NAN;
 static float currentOnReliefMeasured = 0.0f;
 // Log only (docs/vent.md, section 9): nothing below is read by a calculation or the control.
 static float compensationCelsiusOnRelief = NAN; // Tc of the zero compensation at P_on
+static float compensationPatmOnRelief = NAN;    // Patm (hPa) of the zero compensation at P_on
 static unsigned long reliefCloseToggleMillis = 0; // lastSolenoidToggleMillis at the valve closing
 static unsigned long reliefCloseTaskMillis = 0;   // lastTaskMillis at the valve closing
 // Pressure after the last registered vent at RELIEF_POST_VENT_SECONDS from its closing, written in the
@@ -2304,28 +2305,83 @@ unsigned long pressureCompensationAgeMs() {
 }
 
 bool pressureCompensationConfigured() {
-  return FMTData.pressureDriftSlope != 0.0f && isfinite(FMTData.pressureDriftSlope) &&
+  return FMTData.pressureDriftMicroamp != 0.0f && isfinite(FMTData.pressureDriftMicroamp) &&
          isfinite(FMTData.pressure0Celsius) && isfinite(FMTData.pressure1Celsius);
 }
 
-// The zero moves by the slope (mbar/C) as current, at the gain of the stored line.
+// The zero moves by the slope (uA/C): a current, whatever the gain of the line.
 float pressureThermalShiftMilliamp(float fromCelsius, float toCelsius) {
-  const float span = FMTData.pressure1Current - FMTData.pressure0Current;
-  if (!pressureCompensationConfigured() || !isfinite(fromCelsius) || !isfinite(toCelsius) || !(span > 0.0f) ||
-      !(FMTData.pressure1Bar > 0.0f)) return 0.0f;
-  return FMTData.pressureDriftSlope / 1000.0f * span / FMTData.pressure1Bar * (toCelsius - fromCelsius);
+  if (!pressureCompensationConfigured() || !isfinite(fromCelsius) || !isfinite(toCelsius)) return 0.0f;
+  return FMTData.pressureDriftMicroamp / 1000.0f * (toCelsius - fromCelsius);
 }
 
-float convertCurrentToPressureAt(float current, float celsius) {
-  // Straight line through point A (0 bar) and point B, each moved from its temperature to celsius.
-  const float zero = FMTData.pressure0Current + pressureThermalShiftMilliamp(FMTData.pressure0Celsius, celsius);
-  const float pointB = FMTData.pressure1Current + pressureThermalShiftMilliamp(FMTData.pressure1Celsius, celsius);
+// Sealed reference (docs/pressure-sensor-zero.md): the SideKick Patm, held without limit once measured.
+static float compensationPatm = NAN;
+static unsigned long compensationPatmMillis = 0;
+
+// Main loop (readPressure). Only a measured Patm: the altitude default is a constant.
+static void updateCompensationPatm() {
+  if (atmosphericPressureSource() == PATM_SOURCE_SIDEKICK && isValidPressurePatm(Patm * 1000.0f)) {
+    compensationPatm = Patm * 1000.0f;
+    compensationPatmMillis = millis();
+  }
+}
+
+float pressureCompensationPatm() {
+  return compensationPatm;
+}
+
+unsigned long pressureCompensationPatmAgeMs() {
+  return isfinite(compensationPatm) ? millis() - compensationPatmMillis : ULONG_MAX;
+}
+
+bool pressurePatmCompensationConfigured() {
+  return FMTData.pressurePatmCompensation && isValidPressurePatm(FMTData.pressure0Patm);
+}
+
+static float pointBPatm() {
+  return isValidPressurePatm(FMTData.pressure1Patm) ? FMTData.pressure1Patm : FMTData.pressure0Patm;
+}
+
+// mbar per mA: point B taken to the temperature and Patm of point A. With a sealed reference point B
+// read pB + (Patm_B - Patm_A) on the sensor's own scale.
+float pressureLineMbarPerMilliamp() {
+  const float span = FMTData.pressure1Current + pressureThermalShiftMilliamp(FMTData.pressure1Celsius, FMTData.pressure0Celsius) -
+                     FMTData.pressure0Current;
+  const float mbar = 1000.0f * FMTData.pressure1Bar +
+                     (pressurePatmCompensationConfigured() ? pointBPatm() - FMTData.pressure0Patm : 0.0f);
+  return span > 0.0f && FMTData.pressure1Bar > 0.0f && mbar > 0.0f ? mbar / span : NAN;
+}
+
+// The zero moves by 1 mbar per hPa: a current at the gain of the line.
+float pressurePatmShiftMilliamp(float fromHpa, float toHpa) {
+  if (!pressurePatmCompensationConfigured() || !isfinite(toHpa)) return 0.0f;
+  const float from = isValidPressurePatm(fromHpa) ? fromHpa : FMTData.pressure0Patm;
+  const float gain = pressureLineMbarPerMilliamp();
+  return isfinite(gain) ? (toHpa - from) / gain : 0.0f;
+}
+
+float pressureDriftMbarPerC() {
+  return FMTData.pressureDriftMicroamp / 1000.0f * pressureLineMbarPerMilliamp();
+}
+
+float pressureDriftErrorMbarPerC() {
+  return FMTData.pressureDriftMicroampError / 1000.0f * pressureLineMbarPerMilliamp();
+}
+
+float convertCurrentToPressureAt(float current, float celsius, float patmHpa) {
+  // Straight line through point A (0 bar) and point B, each moved from its temperature to celsius and
+  // from its Patm to patmHpa.
+  const float zero = FMTData.pressure0Current + pressureThermalShiftMilliamp(FMTData.pressure0Celsius, celsius) +
+                     pressurePatmShiftMilliamp(FMTData.pressure0Patm, patmHpa);
+  const float pointB = FMTData.pressure1Current + pressureThermalShiftMilliamp(FMTData.pressure1Celsius, celsius) +
+                       pressurePatmShiftMilliamp(pointBPatm(), patmHpa);
   const float denom = pointB - zero;
   return fabsf(denom) > 0.000001f ? (current - zero) / denom * FMTData.pressure1Bar : 0.0f;
 }
 
 float convertCurrentToPressureUnclipped(float current) {
-  return convertCurrentToPressureAt(current, compensationCelsius);
+  return convertCurrentToPressureAt(current, compensationCelsius, compensationPatm);
 }
 
 float convertCurrentToPressure(float current) {
@@ -2377,6 +2433,7 @@ void readPressure() {
 
       if (!simulatedPressure && !(debugging && currentReading == 0.0f)) {
         updateCompensationCelsius();
+        updateCompensationPatm();
         ControlData.pressure = convertCurrentToPressure(currentReading);
         pressureAcquiredMillis = lastCurrentMedianSampleMillis;
         pressureAcquisitionValid = isfinite(ControlData.pressure);
@@ -3176,11 +3233,13 @@ void processPressure(bool afterRelief) {
     reliefLog.flowCurveK = FMTData.ventCurve.k;
     reliefLog.flowCurveBeta = FMTData.ventCurve.beta;
     const bool compensated = pressureCompensationConfigured();
-    reliefLog.zeroDriftSlope = compensated ? FMTData.pressureDriftSlope : NAN;
+    const bool patmCompensated = pressurePatmCompensationConfigured();
+    reliefLog.zeroDriftSlope = compensated ? pressureDriftMbarPerC() : NAN; // mbar/C at the stored gain
     reliefLog.zeroCompTemperature = compensated ? compensationCelsiusOnRelief : NAN;
-    reliefLog.zeroShiftBar = compensated
-        ? convertCurrentToPressureAt(currentOnReliefMeasured, compensationCelsiusOnRelief) -
-          convertCurrentToPressureAt(currentOnReliefMeasured, NAN)
+    reliefLog.zeroCompPatm = patmCompensated ? compensationPatmOnRelief : NAN;
+    reliefLog.zeroShiftBar = compensated || patmCompensated
+        ? convertCurrentToPressureAt(currentOnReliefMeasured, compensationCelsiusOnRelief, compensationPatmOnRelief) -
+          convertCurrentToPressureAt(currentOnReliefMeasured, NAN, NAN)
         : NAN;
     // The recovery of the vent of the Polytropic* columns; the collection was already stopped by the
     // opening of this vent.
@@ -3238,6 +3297,7 @@ bool processReliefCycle() {
         pressureOnReliefMeasuredMillis = pressureAcquiredMillis;
         currentOnReliefMeasured = currentReading;
         compensationCelsiusOnRelief = compensationCelsius; // log only
+        compensationPatmOnRelief = compensationPatm;       // log only
         planVent(pressureOnReliefMeas);
         digitalWrite(PINVENTINGLED, LOW);
         digitalWrite(PINTRANSFERVALVE, HIGH); ventOpenMicros = esp_timer_get_time();
@@ -3648,6 +3708,20 @@ char *getPressureControlStatus(char *st) {
              currentReading, readCurrentFromINA226mA(), ina226.getShuntVoltage_mV(),
              convertCurrentToPressureUnclipped(currentReading));
     strnncat(st, tmp, PRESSURE_STATUS_SIZE);
+    // Zero compensation (docs/pressure-sensor-zero.md): what each part takes off the reading.
+    {
+      const float t = compensationCelsius, pa = compensationPatm;
+      const float driftMbar = pressureCompensationConfigured() && isfinite(t)
+          ? pressureDriftMbarPerC() * (t - FMTData.pressure0Celsius) : NAN;
+      const float patmMbar = pressurePatmCompensationConfigured() && isfinite(pa) ? pa - FMTData.pressure0Patm : NAN;
+      const unsigned long paAge = pressureCompensationPatmAgeMs();
+      snprintf(tmp, sizeof(tmp),
+               "Zero compensation: drift %s%.1f mbar (%.2f C, ref %.2f C); Patm %s%.1f mbar (%.2f hPa %lu s, ref %.2f hPa)<br>",
+               pressureCompensationConfigured() ? "" : "off ", driftMbar, t, FMTData.pressure0Celsius,
+               FMTData.pressurePatmCompensation ? (pressurePatmCompensationConfigured() ? "" : "no ref ") : "off ",
+               patmMbar, pa, paAge == ULONG_MAX ? 0UL : paAge / 1000UL, FMTData.pressure0Patm);
+      strnncat(st, tmp, PRESSURE_STATUS_SIZE);
+    }
 
     const unsigned long criteriaElapsedMs = co2DissolvedCriteriaElapsedMillis(now);
     snprintf(tmp, sizeof(tmp),

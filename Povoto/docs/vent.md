@@ -368,7 +368,9 @@ calibração as lê; servem à análise de volume por trecho.
 - Compensação do zero pela temperatura ambiente: `ZeroShiftBar` = pressão compensada − sem compensação na
   corrente de P_on (bar; não é um offset puro, porque o zero e o ponto B se deslocam), `ZeroDriftSlope`
   (mbar/°C) e `ZeroCompTemperature` (a Tc guardada em P_on). As três ficam vazias sem compensação
-  configurada; configurada mas sem Tc válida, `ZeroShiftBar` = 0 e a Tc fica vazia.
+  configurada; configurada mas sem Tc válida, `ZeroShiftBar` = 0 e a Tc fica vazia. Desde 10/12/2026
+  `ZeroShiftBar` inclui a compensação da Patm (referência selada) e `ZeroCompPatm` é a Patm usada em P_on (hPa;
+  vazia com essa compensação desligada).
 - `PostVentP_2s` … `PostVentP_180s`: pressão filtrada a 2, 5, 10, 20, 30, 45, 60, 90, 120, 150 e 180 s do
   fechamento da válvula do vent de `PolytropicSourceRelief`, escrita na linha do vent seguinte. Cada instante
   recebe a primeira aquisição feita nele ou depois dele (`pressureAcquiredMillis`; depois de um loop travado,

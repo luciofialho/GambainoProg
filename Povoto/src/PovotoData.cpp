@@ -108,8 +108,11 @@ FMTData_t FMTData = {
   .pressure1Current = 8.5,
   .pressure0Celsius = NAN,
   .pressure1Celsius = NAN,
-  .pressureDriftSlope = 0.0f,
-  .pressureDriftSlopeError = NAN,
+  .pressureDriftMicroamp = 0.0f,
+  .pressureDriftMicroampError = NAN,
+  .pressurePatmCompensation = false,
+  .pressure0Patm = NAN,
+  .pressure1Patm = NAN,
   .pressureSensorDisabled = false,
   .maximumPressure = 2.3f,
   .maxSetPointPressure = 2.0f,
@@ -233,10 +236,16 @@ bool readFMTDataFromEEPROM() {
   if (!isValidPressureCelsius(FMTData.pressure0Celsius)) FMTData.pressure0Celsius = NAN;
   FMTData.pressure1Celsius = store.getFloat("p1Celsius", NAN);
   if (!isValidPressureCelsius(FMTData.pressure1Celsius)) FMTData.pressure1Celsius = NAN;
-  FMTData.pressureDriftSlope = store.getFloat("driftSlope", 0.0f);
-  if (!isValidPressureDriftSlope(FMTData.pressureDriftSlope)) FMTData.pressureDriftSlope = 0.0f;
-  FMTData.pressureDriftSlopeError = store.getFloat("driftSlopeSe", NAN);
-  if (!(FMTData.pressureDriftSlopeError >= 0.0f)) FMTData.pressureDriftSlopeError = NAN;
+  // uA/C since 2026-12-09 (the mbar/C keys driftSlope/driftSlopeSe of before are not read: compensation off).
+  FMTData.pressureDriftMicroamp = store.getFloat("driftUa", 0.0f);
+  if (!isValidPressureDriftMicroamp(FMTData.pressureDriftMicroamp)) FMTData.pressureDriftMicroamp = 0.0f;
+  FMTData.pressureDriftMicroampError = store.getFloat("driftUaSe", NAN);
+  if (!(FMTData.pressureDriftMicroampError >= 0.0f)) FMTData.pressureDriftMicroampError = NAN;
+  FMTData.pressurePatmCompensation = store.getBool("patmComp", false);
+  FMTData.pressure0Patm = store.getFloat("p0Patm", NAN);
+  if (!isValidPressurePatm(FMTData.pressure0Patm)) FMTData.pressure0Patm = NAN;
+  FMTData.pressure1Patm = store.getFloat("p1Patm", NAN);
+  if (!isValidPressurePatm(FMTData.pressure1Patm)) FMTData.pressure1Patm = NAN;
   FMTData.pressureSensorDisabled = store.getBool("pressDisabled", false);
   FMTData.maximumPressure = store.getFloat("maxPressure", defaultFMTData.maximumPressure);
   if (!isValidMaximumPressure(FMTData.maximumPressure)) FMTData.maximumPressure = defaultFMTData.maximumPressure;
@@ -340,8 +349,11 @@ bool writeFMTDataToNIV() {
   saved = (store.putFloat("p1Current", FMTData.pressure1Current) == sizeof(FMTData.pressure1Current)) && saved;
   saved = (store.putFloat("p0Celsius", FMTData.pressure0Celsius) == sizeof(FMTData.pressure0Celsius)) && saved;
   saved = (store.putFloat("p1Celsius", FMTData.pressure1Celsius) == sizeof(FMTData.pressure1Celsius)) && saved;
-  saved = (store.putFloat("driftSlope", FMTData.pressureDriftSlope) == sizeof(FMTData.pressureDriftSlope)) && saved;
-  saved = (store.putFloat("driftSlopeSe", FMTData.pressureDriftSlopeError) == sizeof(FMTData.pressureDriftSlopeError)) && saved;
+  saved = (store.putFloat("driftUa", FMTData.pressureDriftMicroamp) == sizeof(FMTData.pressureDriftMicroamp)) && saved;
+  saved = (store.putFloat("driftUaSe", FMTData.pressureDriftMicroampError) == sizeof(FMTData.pressureDriftMicroampError)) && saved;
+  saved = (store.putBool("patmComp", FMTData.pressurePatmCompensation) == sizeof(uint8_t)) && saved;
+  saved = (store.putFloat("p0Patm", FMTData.pressure0Patm) == sizeof(FMTData.pressure0Patm)) && saved;
+  saved = (store.putFloat("p1Patm", FMTData.pressure1Patm) == sizeof(FMTData.pressure1Patm)) && saved;
   saved = (store.putBool("pressDisabled", FMTData.pressureSensorDisabled) == sizeof(uint8_t)) && saved;
   saved = (store.putFloat("maxPressure", FMTData.maximumPressure) == sizeof(FMTData.maximumPressure)) && saved;
   saved = (store.putFloat("maxSetPress", FMTData.maxSetPointPressure) == sizeof(FMTData.maxSetPointPressure)) && saved;

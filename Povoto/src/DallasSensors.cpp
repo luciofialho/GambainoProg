@@ -191,7 +191,7 @@ bool dallasIdentifyResult(char *out, size_t size) {
 }
 
 static void identifyProcess() {
-  if (identifyState != IDENTIFY_REQUESTED) return;
+  if (identifyState != IDENTIFY_REQUESTED || !dallasMgrBusIdle()) return;
   uint8_t address[8];
   portENTER_CRITICAL(&dallasMux);
   memcpy(address, identifyAddress, 8);
@@ -279,7 +279,7 @@ static void fermenterFaultProcess(unsigned long now) {
     ++fault.events;
     fault.startEpoch = NTPEpoch();
   }
-  if (now - fault.since >= FAULT_RECOVER_AFTER_MS &&
+  if (now - fault.since >= FAULT_RECOVER_AFTER_MS && dallasMgrBusIdle() &&
       (!fault.attempted || now - fault.lastAttempt >= FAULT_RECOVER_EVERY_MS))
     diagnoseFermenterThermometer(now);
 }
@@ -309,7 +309,8 @@ size_t dallasFaultStatus(char *out, size_t outSize) {
 }
 
 void dallasSensorsProcess() {
-  if (scanRequested) {
+  // Bus traffic of this file waits for the end of the conversion (parasite sensors, IOTK_DallasMgr.h).
+  if (scanRequested && dallasMgrBusIdle()) {
     scanRequested = false;
     rolesChanged = false;
     scanBus();

@@ -182,8 +182,16 @@ debug-only setting, outside the schema rewrite, factory reset and
 
 The pressure conversion is a straight line through points A and B.
 The zero drift compensation adds `p0Celsius` and `p1Celsius` (reference
-temperatures of points A and B, NAN = unknown) and `driftSlope` (mbar/C, 0 =
-off); missing keys read as unknown and off (docs/pressure-sensor-zero.md).
+temperatures of points A and B, NAN = unknown), `driftUa` (zero drift of the
+sensor current, uA/C, 0 = off) and `driftUaSe` (its standard error, NAN =
+unknown); missing keys read as unknown and off (docs/pressure-sensor-zero.md).
+The mbar/C keys `driftSlope`/`driftSlopeSe` of before 2026-12-09 are not read
+(compensation off until the slope is entered again); a JSON backup with
+`pressureDriftSlope` is rejected.
+The sealed-reference compensation (2026-12-10) adds `patmComp` (bool, default
+false) and `p0Patm`/`p1Patm` (Patm of points A and B, hPa, NAN = unknown; B
+unknown = that of A); JSON keys `pressurePatmCompensation`, `pressure0Patm`,
+`pressure1Patm` (the Patm keys only when known).
 `FMTData.pressureSensorDisabled` is the boolean key `pressDisabled` (default
 false; docs/pressure-sensor-disabled.md). It is not in the JSON backup: a
 restore keeps the current state.

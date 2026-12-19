@@ -1309,8 +1309,15 @@ static String ventSettingsHtml() {
 
 // Reference temperature of a calibration point (empty = unknown).
 static String pointCelsiusFieldHtml(const char *id, float celsius, bool readOnly) {
-  return String("<div class='form-group'><label for='") + id + "'>Ref. temp (&deg;C):</label><input type='number' id='" + id +
+  return String("<div class='form-group'><label for='") + id + "'>Temp (&deg;C):</label><input type='number' id='" + id +
     "' name='" + id + "' form='calForm' value='" + (isfinite(celsius) ? String(celsius, 2) : String()) + "' step='0.01'" +
+    (readOnly ? " readonly" : "") + "></div>";
+}
+
+// Atmospheric pressure of a calibration point (empty = unknown).
+static String pointPatmFieldHtml(const char *id, float hPa, bool readOnly) {
+  return String("<div class='form-group'><label for='") + id + "'>Patm (hPa):</label><input type='number' id='" + id +
+    "' name='" + id + "' form='calForm' value='" + (isfinite(hPa) ? String(hPa, 2) : String()) + "' step='0.01'" +
     (readOnly ? " readonly" : "") + "></div>";
 }
 
@@ -1347,7 +1354,8 @@ static String pressureSensorSectionHtml(float pageCurrentReading, bool usingAver
     "<input type='number' id='pressure0Current' name='pressure0Current' form='calForm' value='%.3f' step='0.001'%s>",
     FMTData.pressure0Current, ro);
   html += buffer + useActual("pressure0Current") + "</div></div>";
-  html += pointCelsiusFieldHtml("pressure0Celsius", FMTData.pressure0Celsius, disabled) + "</div>";
+  html += pointCelsiusFieldHtml("pressure0Celsius", FMTData.pressure0Celsius, disabled) +
+          pointPatmFieldHtml("pressure0Patm", FMTData.pressure0Patm, disabled) + "</div>";
   snprintf(buffer, sizeof(buffer),
     "<div class='point-row'><div class='point-caption'>Point B</div><div class='form-group'>"
     "<label for='pressure1Bar'>Pressure (bar):</label>"
@@ -1359,7 +1367,8 @@ static String pressureSensorSectionHtml(float pageCurrentReading, bool usingAver
     "<input type='number' id='pressure1Current' name='pressure1Current' form='calForm' value='%.3f' step='0.001'%s>",
     FMTData.pressure1Current, ro);
   html += buffer + useActual("pressure1Current") + "</div></div>";
-  html += pointCelsiusFieldHtml("pressure1Celsius", FMTData.pressure1Celsius, disabled) + "</div>";
+  html += pointCelsiusFieldHtml("pressure1Celsius", FMTData.pressure1Celsius, disabled) +
+          pointPatmFieldHtml("pressure1Patm", FMTData.pressure1Patm, disabled) + "</div>";
   html += driftCompensationSectionHtml();
   if (disabled) return html;
 
@@ -1380,9 +1389,10 @@ static String pressureSensorSectionHtml(float pageCurrentReading, bool usingAver
   }
   if (r.available) {
     html += "<p>Mean current " + num(r.meanCurrent, 4) + " mA over " + num(r.minutes, 1) + " min (" + String(r.samples) +
-      " samples), ambient " + num(r.celsius, 2) + " &deg;C; sd " + num(r.sdCurrent * r.barPerMilliamp * 1000.0f, 2) + " mbar; range of 10-s means " +
+      " samples), ambient " + num(r.celsius, 2) + " &deg;C, Patm " + num(r.patm, 2) + " hPa; sd " + num(r.sdCurrent * r.barPerMilliamp * 1000.0f, 2) + " mbar; range of 10-s means " +
       num(r.blockAmplitude * r.barPerMilliamp * 1000.0f, 2) + " mbar; trend " + num(r.trend * r.barPerMilliamp * 1000.0f, 2) +
-      " mbar.<br>Stored zero " + num(r.storedCurrent, 4) + " mA" + (pressureCompensationConfigured() ? " (drift compensated)" : "") +
+      " mbar.<br>Stored zero " + num(r.storedCurrent, 4) + " mA" +
+      (pressureCompensationConfigured() || pressurePatmCompensationConfigured() ? " (compensated)" : "") +
       "; difference <b>" + (r.difference >= 0 ? "+" : "") +
       num(r.difference, 4) + " mA = " + (r.difference >= 0 ? "+" : "") + num(r.difference * r.barPerMilliamp * 1000.0f, 2) +
       " mbar</b> (no clipping).</p>";
@@ -1391,7 +1401,7 @@ static String pressureSensorSectionHtml(float pageCurrentReading, bool usingAver
     if (r.saved) html += "<p>Saved.</p>";
     if (r.canSave)
       html += "<form action='/calibration/zero/save' method='POST'><button>Save zero</button> "
-        "(point A takes the mean current and the temperature; point B moves by the difference; the gain is kept)</form>";
+        "(point A takes the mean current, the temperature and the Patm; point B moves by the difference; the gain is kept)</form>";
   }
 
   // Point B: the current at a steady pressure read on the reference manometer.
@@ -1414,11 +1424,12 @@ static String pressureSensorSectionHtml(float pageCurrentReading, bool usingAver
   if (b.available) {
     const float mbar = b.barPerMilliamp * 1000.0f;
     html += "<p>Mean current " + num(b.meanCurrent, 4) + " mA over " + num(b.minutes, 1) + " min (" + String(b.samples) +
-      " samples), ambient " + num(b.celsius, 2) + " &deg;C; sd " + num(b.sdCurrent * mbar, 2) + " mbar; range of 10-s means " + num(b.blockAmplitude * mbar, 2) +
+      " samples), ambient " + num(b.celsius, 2) + " &deg;C, Patm " + num(b.patm, 2) + " hPa; sd " + num(b.sdCurrent * mbar, 2) + " mbar; range of 10-s means " + num(b.blockAmplitude * mbar, 2) +
       " mbar; trend " + num(b.trend * mbar, 2) + " mbar.<br>Reference " + num(b.referenceBar, 3) +
       " bar; the stored line reads <b>" + num(b.readingBar, 3) + " bar</b> at this current (" +
       (b.readingBar >= b.referenceBar ? "+" : "") + num((b.readingBar - b.referenceBar) * 1000.0f, 1) +
-      " mbar).<br>Stored point B " + num(b.storedCurrent, 4) + " mA" + (pressureCompensationConfigured() ? " (drift compensated)" : "") +
+      " mbar).<br>Stored point B " + num(b.storedCurrent, 4) + " mA" +
+      (pressureCompensationConfigured() || pressurePatmCompensationConfigured() ? " (compensated)" : "") +
       "; difference " + (b.difference >= 0 ? "+" : "") +
       num(b.difference, 4) + " mA.</p>";
     if (!b.stable)
@@ -1426,7 +1437,7 @@ static String pressureSensorSectionHtml(float pageCurrentReading, bool usingAver
     if (b.saved) html += "<p>Saved.</p>";
     if (b.canSave)
       html += "<form action='/calibration/pointb/save' method='POST'><button>Save point B</button> "
-        "(point B becomes the reference pressure, the mean current and the temperature)</form>";
+        "(point B becomes the reference pressure, the mean current, the temperature and the Patm)</form>";
   }
   return html;
 }
@@ -1702,27 +1713,46 @@ static String holdTestSectionHtml() {
 static String driftCompensationSectionHtml() {
   const ZeroDriftResult r = getZeroDriftResult();
   auto num = [](float v, int d) { return isfinite(v) ? String(v, d) : String("n/a"); };
-  String html = "<hr><h2>Temperature drift compensation</h2><div class='form-group'><label for='pressureDriftSlope'>"
-    "Zero drift (mbar/&deg;C, 0 = off):</label><div class='input-row'><input type='number' id='pressureDriftSlope' "
-    "name='pressureDriftSlope' form='calForm' value='" + String(FMTData.pressureDriftSlope, 2) + "' step='0.01'" +
+  String html = "<hr><h2>Zero compensation</h2><div class='form-group'><label for='pressureDriftMicroamp'>"
+    "Zero drift (&micro;A/&deg;C, 0 = off):</label><div class='input-row'><input type='number' id='pressureDriftMicroamp' "
+    "name='pressureDriftMicroamp' form='calForm' value='" + String(FMTData.pressureDriftMicroamp, 2) + "' step='0.01'" +
     (FMTData.pressureSensorDisabled ? " readonly>" : ">");
   if (FMTData.pressureSensorDisabled) return html + "</div></div>"; // no test while the sensor is disabled
   const char *why = nullptr;
   if (zeroDriftSlopeUsable(r, why))
-    html += "<button type='button' class='btn-use' onclick=\"document.getElementById('pressureDriftSlope').value='" +
-      String(r.byAmbient.slope, 2) + "'\">Use test slope</button>";
+    html += "<button type='button' class='btn-use' onclick=\"document.getElementById('pressureDriftMicroamp').value='" +
+      String(r.byAmbient.slopeMicroamp, 2) + "'\">Use test slope</button>";
   html += "</div></div>";
+  if (FMTData.pressureDriftMicroamp != 0.0f)
+    html += "<p>" + num(pressureDriftMbarPerC(), 2) + " mbar/&deg;C at the gain of points A and B.</p>";
   if (r.available && why) html += "<p>Test slope not usable: " + String(why) + ".</p>";
   const float t = pressureCompensationCelsius();
-  if (FMTData.pressureDriftSlope == 0.0f) {
+  if (FMTData.pressureDriftMicroamp == 0.0f) {
     html += "<p>Off.</p>";
   } else if (!pressureCompensationConfigured()) {
     html += "<p><b>Off: points A and B need their reference temperatures.</b></p>";
   } else if (!isfinite(t)) {
     html += "<p><b>No ambient temperature: no compensation.</b></p>";
   } else {
-    html += "<p>Ambient " + num(t, 2) + " &deg;C: " + num(FMTData.pressureDriftSlope * (t - FMTData.pressure0Celsius), 1) +
+    html += "<p>Ambient " + num(t, 2) + " &deg;C: " + num(pressureDriftMbarPerC() * (t - FMTData.pressure0Celsius), 1) +
       " mbar of zero drift taken off the reading.</p>";
+  }
+  // Sealed reference: the reading follows the atmospheric pressure 1:1.
+  html += String("<input type='hidden' name='pressurePatmCompensationShown' value='1' form='calForm'>"
+    "<p><label><input type='checkbox' name='pressurePatmCompensation' value='1' form='calForm'") +
+    (FMTData.pressurePatmCompensation ? " checked" : "") +
+    "> Sealed reference: compensate the atmospheric pressure (1 mbar/hPa)</label></p>";
+  const float pa = pressureCompensationPatm();
+  const unsigned long paAge = pressureCompensationPatmAgeMs();
+  if (!FMTData.pressurePatmCompensation) {
+    html += "<p>Off.</p>";
+  } else if (!pressurePatmCompensationConfigured()) {
+    html += "<p><b>Off: point A needs its Patm.</b></p>";
+  } else if (!isfinite(pa)) {
+    html += "<p><b>No atmospheric pressure measured since the boot: no compensation.</b></p>";
+  } else {
+    html += "<p>Patm " + num(pa, 2) + " hPa (" + String(paAge / 60000UL) + " min ago): " + num(pa - FMTData.pressure0Patm, 1) +
+      " mbar taken off the reading.</p>";
   }
   return html;
 }
@@ -1736,7 +1766,8 @@ static String zeroDriftTestSectionHtml() {
     "<li>With the fermenter open to the atmosphere the real pressure is zero: the change of the reading is the sensor.</li>"
     "<li>Open the fermenter (mode OFF) and press Start. It logs once a minute until Stop (at least 1 day, 2 &deg;C of "
     "ambient range), and fits the current against the ambient temperature, after the first 30 min.</li>"
-    "<li>It gives the slope and the zero: \"Use test zero and slope\" saves both.</li></ul>";
+    "<li>The atmospheric pressure tells a vented sensor from a sealed one (it needs a 2 hPa swing).</li>"
+    "<li>It gives the slope and the zero: \"Use test zero and slope\" saves both, with the Patm compensation.</li></ul>";
   if (zeroDriftActive()) {
     html += "<form action='/calibration/zerodrift/stop' method='POST'><button>Stop</button></form>";
   } else {
@@ -1752,26 +1783,45 @@ static String zeroDriftTestSectionHtml() {
   const ZeroDriftFit &f = r.byAmbient;
   html += "<p>" + String(e / 3600UL) + " h " + String((e / 60UL) % 60UL) + " min logged, " + String(r.samples) +
     " samples (one every " + String(r.intervalSeconds) + " s). Ambient " + num(r.ambient, 2) + " &deg;C (" +
-    num(r.ambientMin, 2) + " to " + num(r.ambientMax, 2) + "); current " + num(r.current, 4) + " mA, chip " +
-    num(r.chip, 1) + " &deg;C (" + num(r.chipMin, 1) + " to " + num(r.chipMax, 1) + "), reading " +
-    num(r.pressure, 1) + " mbar (not clipped).</p>";
+    num(r.ambientMin, 2) + " to " + num(r.ambientMax, 2) + "); current " + num(r.current, 4) + " mA, reading " +
+    num(r.pressure, 1) + " mbar (not clipped). Atmospheric pressure " + num(r.patm, 1) + " hPa (" + num(r.patmMin, 1) +
+    " to " + num(r.patmMax, 1) + ").</p>";
   if (!f.valid) return html + "<p>The fit needs 10 samples and a 0.5 &deg;C span.</p>";
-  html += "<table class='grid'><tr><th>n</th><th>range &deg;C</th><th>mbar/&deg;C</th><th>&plusmn;</th>"
+  html += "<table class='grid'><tr><th>n</th><th>range &deg;C</th><th>&micro;A/&deg;C</th><th>&plusmn;</th><th>mbar/&deg;C</th>"
     "<th>R&sup2;</th><th>sd mbar</th><th>over range mbar</th><th>residuals mbar/day</th></tr><tr><td>" + String(f.samples) +
-    "</td><td>" + num(f.tMin, 1) + " to " + num(f.tMax, 1) + "</td><td>" + num(f.slope, 2) + "</td><td>" + num(f.slopeError, 2) +
-    "</td><td>" + num(f.r2, 3) + "</td><td>" + num(f.residual, 2) + "</td><td>" + num(f.spread, 1) + "</td><td>" +
-    num(f.residualPerDay, 2) + "</td></tr></table>";
+    "</td><td>" + num(f.tMin, 1) + " to " + num(f.tMax, 1) + "</td><td>" + num(f.slopeMicroamp, 2) + "</td><td>" +
+    num(f.slopeErrorMicroamp, 2) + "</td><td>" + num(f.slope, 2) + "</td><td>" + num(f.r2, 3) + "</td><td>" +
+    num(f.residual, 2) + "</td><td>" + num(f.spread, 1) + "</td><td>" + num(f.residualPerDay, 2) + "</td></tr></table>";
+  html += String("<p>Fit above: ") + (f.sealed ? "sealed reference (each reading taken to the mean Patm at 1 mbar/hPa)" :
+    "vented (no Patm)") + ".</p>";
+  // Sensor type from the atmospheric pressure: vented (0 mbar/hPa) against sealed (1 mbar/hPa).
+  const ZeroDriftFit &fv = r.fitVented, &fs = r.fitSealed;
+  if (fv.valid && fs.valid)
+    html += "<table class='grid'><tr><th>Patm</th><th>n</th><th>&micro;A/&deg;C</th><th>mbar/&deg;C</th><th>sd mbar</th></tr>"
+      "<tr><td>vented (0 mbar/hPa)</td><td>" + String(fv.samples) + "</td><td>" + num(fv.slopeMicroamp, 2) + "</td><td>" +
+      num(fv.slope, 2) + "</td><td>" + num(fv.residual, 2) + "</td></tr><tr><td>sealed (1 mbar/hPa)</td><td>" +
+      String(fs.samples) + "</td><td>" + num(fs.slopeMicroamp, 2) + "</td><td>" + num(fs.slope, 2) + "</td><td>" +
+      num(fs.residual, 2) + "</td></tr></table>";
+  html += "<p>Sensor type: <b>" + String(r.patmVerdict == PATM_VERDICT_SEALED ? "sealed reference" :
+    r.patmVerdict == PATM_VERDICT_VENTED ? "vented" : "undecided") + "</b>" +
+    (r.patmWhy ? " (" + String(r.patmWhy) + "; the zero follows the checkbox)" : String()) + ". Patm " +
+    num(r.patmMin, 1) + " to " + num(r.patmMax, 1) + " hPa, correlation with the ambient " + num(r.patmCorrelation, 2) + ".</p>";
+  const ZeroDriftPatmFit &pf = r.withPatm;
+  if (pf.valid)
+    html += "<p>Pressure coefficient free (information only): " + num(pf.slopeMicroamp, 2) + " &micro;A/&deg;C, " +
+      num(pf.patmMbar, 2) + " &plusmn; " + num(pf.patmMbarError, 2) + " mbar/hPa, sd " + num(pf.residual, 2) + " mbar.</p>";
   const auto sign = [](float v) { return v >= 0.0f ? "+" : ""; };
   html += "<p>" + String(f.samples) + " samples after the first 30 min. Zero: " + num(f.meanCurrent, 4) + " mA at " +
-    num(f.meanCelsius, 2) + " &deg;C; stored zero at that temperature (test slope): difference " + sign(r.zeroDifference) +
-    num(r.zeroDifference, 4) + " mA = " + sign(r.zeroDifferenceMbar) + num(r.zeroDifferenceMbar, 2) + " mbar.</p>";
+    num(f.meanCelsius, 2) + " &deg;C, " + num(f.meanPatm, 2) + " hPa; stored zero there (test slope): difference " +
+    sign(r.zeroDifference) + num(r.zeroDifference, 4) + " mA = " + sign(r.zeroDifferenceMbar) + num(r.zeroDifferenceMbar, 2) +
+    " mbar.</p>";
   if (r.zeroSaved) {
     html += "<p>Zero and slope saved.</p>";
   } else if (zeroDriftZeroUsable(r, why)) {
     html += "<form action='/calibration/zerodrift/save' method='POST' onsubmit=\"return confirm('Save the test zero (" +
-      num(f.meanCurrent, 4) + " mA at " + num(f.meanCelsius, 2) + " C) and slope (" + num(f.slope, 2) +
-      " mbar/C)? Point B moves by " + sign(r.zeroDifference) + num(r.zeroDifference, 4) +
-      " mA.')\"><button>Use test zero and slope</button></form>";
+      num(f.meanCurrent, 4) + " mA at " + num(f.meanCelsius, 2) + " C, " + num(f.meanPatm, 2) + " hPa) and slope (" +
+      num(f.slopeMicroamp, 2) + " uA/C), Patm compensation " + (f.sealed ? "ON" : "OFF") + "? Point B moves by " +
+      sign(r.zeroDifference) + num(r.zeroDifference, 4) + " mA.')\"><button>Use test zero and slope</button></form>";
   } else {
     html += "<p>Test zero not usable: " + String(why) + ".</p>";
   }
@@ -2002,8 +2052,12 @@ void handleCalibrationDataPage(AsyncWebServerRequest *request) {
     ".form-group { margin-bottom: 15px; }"
     "label { display: block; margin-bottom: 5px; color: #666; font-weight: bold; }"
     ".input-row { display: flex; gap: 8px; align-items: center; }"
-    ".point-row { display: grid; grid-template-columns: 64px 0.9fr 1.35fr 0.8fr; gap: 10px; align-items: end; }"
-    ".point-row > .form-group { margin-bottom: 15px; } .point-caption { font-weight: bold; padding-bottom: 24px; }"
+    ".point-row { display: grid; grid-template-columns: 50px 0.8fr 1.6fr 0.75fr 0.9fr; gap: 6px; align-items: end; }"
+    ".point-row > .form-group { margin-bottom: 15px; } .point-caption { font-weight: bold; padding-bottom: 22px; font-size: 13px; }"
+    ".point-row label { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .point-row .input-row { gap: 4px; }"
+    ".point-row > * { min-width: 0; } @media (max-width: 560px) { .point-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }"
+    " .point-row .point-caption { grid-column: 1 / -1; padding-bottom: 0; } }"
+    ".point-row .form-group input[type='number'] { padding: 6px 4px; min-width: 0; } .point-row .btn-use { padding: 6px; font-size: 12px; margin: 0; }"
     ".input-row input { flex: 1; padding: 8px; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box; }"
     "input[type='number']:not(.input-row input) { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box; }"
     "input[type='checkbox'] { width: auto; } label > input[type='checkbox'] { margin-right: 6px; }"
@@ -2128,16 +2182,29 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
   };
   const float t0 = postedCelsius("pressure0Celsius", FMTData.pressure0Celsius);
   const float t1 = postedCelsius("pressure1Celsius", FMTData.pressure1Celsius);
-  float driftSlope = sensorValue("pressureDriftSlope", FMTData.pressureDriftSlope);
-  if (fabsf(driftSlope - FMTData.pressureDriftSlope) <= 6e-3f) driftSlope = FMTData.pressureDriftSlope;
+  float driftSlope = sensorValue("pressureDriftMicroamp", FMTData.pressureDriftMicroamp);
+  if (fabsf(driftSlope - FMTData.pressureDriftMicroamp) <= 6e-3f) driftSlope = FMTData.pressureDriftMicroamp;
   if (!sensorLocked && ((!isnan(t0) && !isValidPressureCelsius(t0)) || (!isnan(t1) && !isValidPressureCelsius(t1)) ||
-      !isValidPressureDriftSlope(driftSlope))) {
+      !isValidPressureDriftMicroamp(driftSlope))) {
     request->send(400, "text/plain", "Invalid drift compensation: reference temperatures from -10 to 50 C (or empty), "
-                  "zero drift from -50 to 50 mbar/C.");
+                  "zero drift from -500 to 500 uA/C.");
     return;
   }
   if (!sensorLocked && driftSlope != 0.0f && (isnan(t0) || isnan(t1))) {
     request->send(400, "text/plain", "The drift compensation needs the reference temperatures of points A and B.");
+    return;
+  }
+  // Sealed reference: the checkbox and the Patm of points A and B (empty = unknown; B unknown = that of A).
+  const float pa0 = postedCelsius("pressure0Patm", FMTData.pressure0Patm);
+  const float pa1 = postedCelsius("pressure1Patm", FMTData.pressure1Patm);
+  const bool patmCompensation = !sensorLocked && request->hasParam("pressurePatmCompensationShown", true)
+      ? request->hasParam("pressurePatmCompensation", true) : FMTData.pressurePatmCompensation;
+  if (!sensorLocked && ((!isnan(pa0) && !isValidPressurePatm(pa0)) || (!isnan(pa1) && !isValidPressurePatm(pa1)))) {
+    request->send(400, "text/plain", "Invalid Patm of point A or B: 700 to 1100 hPa (or empty).");
+    return;
+  }
+  if (!sensorLocked && patmCompensation && isnan(pa0)) {
+    request->send(400, "text/plain", "The Patm compensation needs the Patm of point A.");
     return;
   }
   // Flow curve typed on the page (or taken from the last venting test). The page shows the
@@ -2234,16 +2301,27 @@ void handleCalibrationDataUpdate(AsyncWebServerRequest *request) {
   FMTData.pressure1Current = keepIfRounded(FMTData.pressure1Current, c1);
   const bool sameCelsius = (isnan(t0) ? isnan(FMTData.pressure0Celsius) : t0 == FMTData.pressure0Celsius) &&
                            (isnan(t1) ? isnan(FMTData.pressure1Celsius) : t1 == FMTData.pressure1Celsius);
-  if (driftSlope != FMTData.pressureDriftSlope || !sameCelsius) {
+  if (driftSlope != FMTData.pressureDriftMicroamp || !sameCelsius) {
     char details[120];
-    snprintf(details, sizeof(details), "typed on the page: %.2f mbar/C, point A %.2f C, point B %.2f C", driftSlope, t0, t1);
+    snprintf(details, sizeof(details), "typed on the page: %.2f uA/C, point A %.2f C, point B %.2f C", driftSlope, t0, t1);
     calibrationEventAppend("drift-compensation-edited", details);
   }
   FMTData.pressure0Celsius = t0;
   FMTData.pressure1Celsius = t1;
+  const bool samePatm = (isnan(pa0) ? isnan(FMTData.pressure0Patm) : pa0 == FMTData.pressure0Patm) &&
+                        (isnan(pa1) ? isnan(FMTData.pressure1Patm) : pa1 == FMTData.pressure1Patm);
+  if (patmCompensation != FMTData.pressurePatmCompensation || !samePatm) {
+    char details[120];
+    snprintf(details, sizeof(details), "typed on the page: Patm compensation %s, point A %.2f hPa, point B %.2f hPa",
+             patmCompensation ? "on" : "off", pa0, pa1);
+    calibrationEventAppend("patm-compensation-edited", details);
+  }
+  FMTData.pressurePatmCompensation = patmCompensation;
+  FMTData.pressure0Patm = pa0;
+  FMTData.pressure1Patm = pa1;
   // A typed slope has no known standard error; the same form also edits the reference temperatures.
-  if (driftSlope != FMTData.pressureDriftSlope) FMTData.pressureDriftSlopeError = NAN;
-  FMTData.pressureDriftSlope = driftSlope;
+  if (driftSlope != FMTData.pressureDriftMicroamp) FMTData.pressureDriftMicroampError = NAN;
+  FMTData.pressureDriftMicroamp = driftSlope;
   FMTData.flowLevelFactor = level;
   FMTData.FMTEffectiveVentingExponent = exponent;
   if (curveChanged) {

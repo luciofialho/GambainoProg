@@ -184,10 +184,11 @@ bool pressureReadingValid();
 unsigned long pressureAcquisitionMillis();
 float convertCurrentToPressure(float current);          // clipped at zero
 float convertCurrentToPressureUnclipped(float current); // negative below the zero current
-// Thermal compensation of the zero (docs/pressure-sensor-zero.md): the line of points A and B
-// moved to the ambient temperature celsius; NAN gives the line as stored (no compensation).
-// The two functions above use pressureCompensationCelsius().
-float convertCurrentToPressureAt(float current, float celsius);
+// Compensation of the zero (docs/pressure-sensor-zero.md): the line of points A and B moved to the
+// ambient temperature celsius (thermal drift) and to the atmospheric pressure patmHpa (sealed reference);
+// NAN leaves that part as stored. The two functions above use pressureCompensationCelsius() and
+// pressureCompensationPatm().
+float convertCurrentToPressureAt(float current, float celsius, float patmHpa);
 // The slope and the reference temperatures of points A and B are set.
 bool pressureCompensationConfigured();
 // Ambient temperature of the compensation: the last valid reading, held 10 min; NAN = none.
@@ -196,6 +197,22 @@ float pressureCompensationCelsius();
 unsigned long pressureCompensationAgeMs();
 // Change of a calibration current from fromCelsius to toCelsius, mA (0 without compensation).
 float pressureThermalShiftMilliamp(float fromCelsius, float toCelsius);
+// Sealed reference: the checkbox is on and point A has its Patm.
+bool pressurePatmCompensationConfigured();
+// Patm of the compensation, hPa: the last SideKick (measured) value, held without limit (its age below);
+// NAN = none measured since the boot (no Patm compensation then).
+float pressureCompensationPatm();
+unsigned long pressureCompensationPatmAgeMs(); // ULONG_MAX = none
+// Change of a calibration current from fromHpa to toHpa, mA (0 without the Patm compensation). A point
+// without its Patm (NAN) takes that of point A.
+float pressurePatmShiftMilliamp(float fromHpa, float toHpa);
+// Gain of the line, mbar/mA: point B moved to the temperature (and Patm) of point A. NAN = invalid line.
+float pressureLineMbarPerMilliamp();
+// The stored drift (uA/C) in mbar/C at the gain of the stored line: NAN when the line is not valid
+// (0 without a slope). Display, logs and the venting test; the compensation itself works in mA.
+float pressureDriftMbarPerC();
+// Same scale for the standard error of the slope (NAN = unknown).
+float pressureDriftErrorMbarPerC();
 void markPressureSetpointChanged(bool slow);
 const char *getPressStateLabel();
 extern float currentReading;

@@ -20,7 +20,8 @@ struct SensorZeroResult {
   float blockAmplitude;  // mA, range of the 10-s block means
   float trend;           // mA over the measurement (least-squares slope x duration)
   float celsius;         // mean ambient temperature, NAN when fewer than half of the samples have it
-  float storedCurrent;   // stored point A (zero) or B current at the end, moved to celsius by the drift compensation
+  float patm;            // mean SideKick Patm, hPa, NAN when fewer than half of the samples have it
+  float storedCurrent;   // stored point A (zero) or B current at the end, moved to celsius and patm by the compensations
   float difference;      // mean - stored current, mA (what the drift compensation does not explain)
   float barPerMilliamp;  // slope of the calibration line
   float referenceBar;    // point B: pressure on the reference manometer
@@ -40,9 +41,9 @@ void processSensorZero();           // main loop, from pressureControl()
 float sensorZeroProgressMinutes();  // elapsed while running
 SensorZeroResult getSensorZeroResult();
 SensorZeroResult getSensorPointBResult();
-// Point A := the mean current and temperature; point B moves by the difference (gain kept).
+// Point A := the mean current, temperature and Patm; point B moves by the difference (gain kept).
 bool saveSensorZero(char *reason, size_t reasonSize);
-// Point B := the reference pressure, the mean current and the temperature.
+// Point B := the reference pressure, the mean current, the temperature and the Patm.
 bool saveSensorPointB(char *reason, size_t reasonSize);
 
 #endif

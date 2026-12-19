@@ -548,6 +548,7 @@ void doReliefDataLog(const ReliefLogData &data) {
     column("ZeroShiftBar");        // zero compensation at the P_on current, bar
     column("ZeroDriftSlope");      // mbar/C
     column("ZeroCompTemperature"); // Tc at P_on
+    column("ZeroCompPatm");        // Patm (hPa) of the sealed-reference compensation at P_on
     for (uint8_t i = 0; i < RELIEF_POST_VENT_SAMPLES; ++i) {
       char name[20];
       snprintf(name, sizeof(name), "PostVentP_%us", (unsigned)RELIEF_POST_VENT_SECONDS[i]);
@@ -642,6 +643,7 @@ void doReliefDataLog(const ReliefLogData &data) {
   GLogAddData(data.zeroShiftBar, 6);
   GLogAddData(data.zeroDriftSlope, 4);
   GLogAddData(data.zeroCompTemperature, 2);
+  GLogAddData(data.zeroCompPatm, 2);
   for (uint8_t i = 0; i < RELIEF_POST_VENT_SAMPLES; ++i) GLogAddData(data.postVentPressure[i], 6);
   if (data.postVentMaxLateMs >= 0) GLogAddData(data.postVentMaxLateMs);
   else GLogAddData("");

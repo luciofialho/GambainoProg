@@ -488,8 +488,10 @@ void processExpansionTank() {
     k.calBCurrent = FMTData.pressure1Current;
     k.calBBar = FMTData.pressure1Bar;
     const float driftCelsius = pressureCompensationCelsius();
-    k.calDriftMbar = pressureCompensationConfigured() && isfinite(driftCelsius)
-        ? FMTData.pressureDriftSlope * (driftCelsius - FMTData.pressure0Celsius) : 0.0f;
+    const float patmNow = pressureCompensationPatm();
+    k.calDriftMbar = (pressureCompensationConfigured() && isfinite(driftCelsius)
+        ? pressureDriftMbarPerC() * (driftCelsius - FMTData.pressure0Celsius) : 0.0f) +
+        (pressurePatmCompensationConfigured() && isfinite(patmNow) ? patmNow - FMTData.pressure0Patm : 0.0f);
     k.p2Fit = k.tail = k.tau = k.slope = k.rms = NAN;
     k.epoch = NTPEpoch();
     k.p1 = wait->mean(TANK_AVERAGE_MS);

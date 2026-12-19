@@ -173,8 +173,8 @@ ruidosa; por isso σ_assent é uma constante.
   e a do P2 (fim desta espera), σ_zero = σ_inclinação · |ΔT_amb|. A T_amb é a que a conversão compensada aplicou
   (`pressureCompensationCelsius`), gravada no fim de cada espera (`Tamb_end_C`) com a idade da leitura
   (`Tamb_age_s`). σ_inclinação é o erro padrão gravado com a inclinação por "Use test zero and slope"
-  (`FMTData.pressureDriftSlopeError`); sem ele (inclinação digitada, ou gravada antes de 03/11/2026), 10% da
-  inclinação (`zero_slope_se_source` = `stored` / `10pct`; as duas origens sem erro padrão não se distinguem).
+  (`FMTData.pressureDriftMicroampError`, µA/°C, levado a mbar/°C pelo ganho da reta, como a própria inclinação);
+  sem ele (inclinação digitada), 10% da inclinação (`zero_slope_se_source` = `stored` / `10pct`; as duas origens sem erro padrão não se distinguem).
   **Sem a compensação o termo é 0** (`zero_comp` = `off`, aviso "zero not compensated" no evento): o qui-quadrado
   inclui a deriva não compensada, e um valor alto pede refazer o ensaio com a compensação. Sem T_amb válida o termo
   também é 0 (coluna vazia).

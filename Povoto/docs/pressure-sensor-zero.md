@@ -51,6 +51,8 @@ mesma curva de calibração sem o corte.
 
 ## Ponto B (ganho)
 
+O ponto B grava também a Patm medida (`pressure1Patm`; ver a seção da referência selada).
+
 A conversão é uma reta pelos pontos A (0 bar) e B (página Calibration). A corrente filtrada e a
 pressão sem corte ficam no `/getstatus`. O ponto B se mede com a rotina "Point B reading"
 (`startSensorPointB`, mesmo motor do zero):
@@ -74,18 +76,20 @@ pressão sem corte ficam no `/getstatus`. O ponto B se mede com a rotina "Point 
 
 ## Compensação da deriva térmica do zero
 
-Aba Pressure, logo depois dos pontos A e B (o ensaio de deriva é a primeira das rotinas, abaixo). O zero do sensor deriva com a temperatura ambiente (FMT1, 27/10: −7,5 mbar/°C,
-desvio dos resíduos 0,8 mbar, sem atraso mensurável: deslocar ou filtrar a temperatura só piora o ajuste).
-O ganho não é compensado.
+Aba Pressure, logo depois dos pontos A e B (o ensaio de deriva é a primeira das rotinas, abaixo). O zero do sensor deriva com a temperatura ambiente (FMT1, 27/10: −45,9 µA/°C
+= −7,3 mbar/°C). O atraso está em aberto: no ensaio de 27/10 a temperatura atrasada ~10 min melhora o ajuste
+(desvio 1,49 → 1,32 mbar), e o ensaio de ventilação de 08/12 também pede um atraso; nos ensaios cruzados de
+08–09/12 o melhor ajuste é sem atraso. O ganho não é compensado.
 
 - Campos: temperatura de referência dos pontos A e B (`pressure0Celsius`, `pressure1Celsius`; vazio =
-  desconhecida), na terceira coluna ao lado da corrente, e a deriva `pressureDriftSlope` (mbar/°C, 0 = sem
-  compensação). Os três são editáveis; as rotinas de zero e de ponto B gravam as temperaturas, e o botão
-  "Use test slope" copia a inclinação do ensaio de deriva (`docs/zero-drift.md`) para o campo (grava com Save).
+  desconhecida), na terceira coluna ao lado da corrente, e a deriva `pressureDriftMicroamp` (µA/°C, 0 = sem
+  compensação; abaixo do campo, o equivalente em mbar/°C pelo ganho da reta). Os três são editáveis; as rotinas
+  de zero e de ponto B gravam as temperaturas, e o botão "Use test slope" copia a inclinação do ensaio de deriva
+  (`docs/zero-drift.md`) para o campo (grava com Save).
 - Conversão (`convertCurrentToPressureAt`): cada ponto é levado da sua temperatura de referência à
-  temperatura ambiente T, deslocando a corrente em `s / 1000 × (I_B − I_A) / P_B × (T − T_ponto)` mA; a
-  reta passa pelos dois pontos deslocados. Com os pontos em temperaturas diferentes o ganho sai dos dois
-  levados à mesma temperatura.
+  temperatura ambiente T, deslocando a corrente em `s / 1000 × (T − T_ponto)` mA (s em µA/°C: não depende do
+  ganho); a reta passa pelos dois pontos deslocados. Com os pontos em temperaturas diferentes o ganho sai dos
+  dois levados à mesma temperatura.
 - Ativa só com a deriva diferente de 0 e as duas temperaturas de referência. O Save recusa deriva sem as duas.
 - T é a temperatura ambiente (Dallas, SideKick ou BrewCore); a última válida vale por 10 min e depois disso a
   conversão usa a reta gravada (sem compensação) e a página avisa.
@@ -93,8 +97,33 @@ O ganho não é compensado.
 - "Use test slope" só aparece com o ensaio parado, faixa de temperatura ≥ 2 °C, R² ≥ 0,8 e |inclinação| ≥ 3
   erros-padrão. O erro-padrão supõe resíduos independentes, e as amostras de 1 min são correlacionadas: a
   faixa e o R² são os critérios que pesam. "Use test zero and slope" grava também o zero (desvio dos resíduos
-  ≤ 2 mbar; evento `zero-from-drift-test`; `docs/zero-drift.md`).
+  ≤ 4 mbar; evento `zero-from-drift-test`; `docs/zero-drift.md`).
 - Mudanças digitadas entram nos eventos (`drift-compensation-edited`).
+
+## Compensação da pressão atmosférica (referência selada)
+
+Os sensores do FMT1 e do FMT2 (wzyddz YD6080, manométricos) leem a pressão atmosférica 1:1: no ensaio de deriva de
+09–10/12/2026 (2,9 hPa de variação, correlação −0,2 com a temperatura) o coeficiente fixo em +1 mbar/hPa deixou o
+desvio dos resíduos do FMT1 em 1,16 mbar contra 1,60 com 0, e o coeficiente livre deu +0,99 ± 0,06 com a temperatura
+atrasada 10 min. É a assinatura de uma referência selada: a leitura é a pressão absoluta menos a de uma câmara
+fechada. Não há meio-termo (0 = respiro livre, 1 = selado), por isso é uma caixa de seleção e não um coeficiente.
+
+- Campos: caixa "Sealed reference: compensate the atmospheric pressure (1 mbar/hPa)"
+  (`pressurePatmCompensation`) e a Patm de referência dos pontos A e B (`pressure0Patm`, `pressure1Patm`, hPa;
+  vazio = desconhecida), editáveis. As rotinas de zero, de ponto B e o "Use test zero and slope" gravam a Patm
+  medida pelo SideKick (média das amostras; ela precisa existir em pelo menos metade delas).
+- Conversão (`convertCurrentToPressureAt`): além da temperatura, cada ponto é levado da sua Patm à Patm atual,
+  deslocando a corrente em `(Patm − Patm_ponto) / g` mA, com `g` o ganho da reta em mbar/mA. O ganho sai do ponto B
+  levado à temperatura e à Patm do ponto A: `g = (1000·pB + Patm_B − Patm_A) / (I_B + s·(T_A − T_B) − I_A)`. Um
+  ponto B sem Patm usa a do ponto A (os pontos B anteriores a 10/12/2026; o erro de ganho fica abaixo de ~0,5%).
+- Ativa só com a caixa marcada e a Patm do ponto A. O Save recusa a caixa sem ela. As rotinas recusam gravar com a
+  caixa marcada e sem Patm medida durante a medição.
+- Patm atual: só a medida do SideKick (a estimativa pela altitude é constante). A última medida vale sem limite de
+  tempo; o `/getstatus` mostra a idade dela. Antes da primeira medida depois do boot não há compensação da Patm.
+- `/getstatus`, linha "Zero compensation": quanto cada parte tira da leitura (mbar), a temperatura e a Patm usadas
+  e as de referência.
+- A pressão absoluta dos cálculos de CO2 continua sendo a manométrica + Patm.
+- Mudanças digitadas entram nos eventos (`patm-compensation-edited`).
 
 ## Casas decimais
 
