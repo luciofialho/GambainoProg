@@ -7,8 +7,9 @@
 **/.vscode/launch.json
 **/.vscode/ipch
 
-# Generated build id (Povoto/scripts/build_id.py)
+# Generated build id (Povoto/scripts/build_id.py, SideKick/scripts/build_id.py)
 Povoto/src/BuildId.cpp
+SideKick/src/BuildId.cpp
 
 # Windows
 desktop.ini

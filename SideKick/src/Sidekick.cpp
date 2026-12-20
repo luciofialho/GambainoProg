@@ -12,6 +12,7 @@
 #include "Sidekick-health.h"
 #include "Sidekick-heapwatch.h"
 #include "HealthProtocol.h"
+#include "BuildId.h"
 #include "IOTK_DallasMgr.h"
 #include "IOTK.h"
 #include <RCSwitch.h>
@@ -283,6 +284,9 @@ static bool setDebugModeSetting(const char *value) {
 static size_t longestStatus = 0;
 
 char *getSideKickStatus(char *st) {
+  strcat(st, "Build: ");
+  strcat(st, BUILD_ID);
+  strcat(st, "<br>");
   // Same text as the BrewCore status (the SideKick mode is configured, see the Connection settings).
   strcat(st, debugging ? "DEBUG mode<BR>" : "Operational mode<BR>");
   char buf1[2048];
@@ -372,6 +376,7 @@ void setup() {
   Serial.begin(115200);
   heapWatchBegin();
   delay(500);
+  Serial.printf("[BUILD] %s (%s)\n", BUILD_ID, BUILD_INFO);
 
   // Initialize all storage before web callbacks, LogSend or ESP-NOW can run.
   healthBegin();
