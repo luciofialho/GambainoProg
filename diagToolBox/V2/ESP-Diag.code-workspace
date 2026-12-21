@@ -4,16 +4,16 @@
 			"path": "."
 		},
 		{
-			"path": "../../../Nuvem/Arduino/Sketches/libraries/__IOTK"
+			"path": "../../../../Arduino/Sketches/libraries/__IOTK"
 		},
 		{
-			"path": "../../../Nuvem/Arduino/Sketches/libraries/__IOTK_ESP32"
+			"path": "../../../../Arduino/Sketches/libraries/__IOTK_ESPAsyncServer"
 		},
 		{
-			"path": "../../../Nuvem/Arduino/Sketches/libraries/__IOTK_ESP8266"
+			"path": "../../../../Arduino/Sketches/libraries/__IOTK_WifiConfig"
 		},
 		{
-			"path": "../../../Nuvem/Arduino/Sketches/libraries/__IOTK_Dallas"
+			"path": "../../../../Arduino/Sketches/libraries/__IOTK_Dallas"
 		}
 	],
   "settings": {}
