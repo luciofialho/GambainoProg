@@ -90,6 +90,11 @@ uint8_t atmosphericPressureSource() {
   return selectedSource;
 }
 
+unsigned long sidekickPatmAgeMs() {
+  const PatmSourceState &state = sourceState[PATM_SOURCE_SIDEKICK];
+  return isfinite(state.hPa) ? state.ageMs : ULONG_MAX;
+}
+
 // Re-evaluates the sources and sets Patm (bar).
 static void selectAtmosphericPressure(unsigned long now) {
   PatmSample newest;

@@ -19,6 +19,7 @@ void atmosphericPressureProcess(); // main loop
 // ESP-NOW callback: payload "hPa".
 void setAtmosphericPressureFromPacket(const char *payload);
 uint8_t atmosphericPressureSource();
+unsigned long sidekickPatmAgeMs(); // age of the newest SideKick packet; ULONG_MAX = none received
 const char *atmosphericPressureSourceLabel(uint8_t source);
 const char *atmosphericPressureSourceLabel(); // of the source in use
 // Status lines (HTML) for /getstatus.

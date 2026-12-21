@@ -19,7 +19,8 @@ temperatura ambiente em 20,9, 20,5, 19,6 e 16,8 °C (cerca de 9 mbar/°C), e os 
 ## Como usar
 
 1. Abra o fermentador à atmosfera (a pressão real tem de ser zero).
-2. Modo OFF, sem tarefa em andamento. Marque a confirmação e pressione **Start**.
+2. Modo OFF, sem tarefa em andamento, com temperatura ambiente e Patm medida (SideKick) chegando. Marque a confirmação
+   e pressione **Start**.
 3. Deixe rodar pelo menos 1 dia. Acompanhe na página o tempo registrado e o mínimo e o máximo das temperaturas; pare
    com **Stop** quando a faixa de temperatura passar de 2 °C. Para sozinho quando a memória enche (7 dias).
 4. Baixe o CSV. Os dados ficam só na PSRAM: não reinicie a placa nem faça OTA antes de baixar (nem antes de gravar
@@ -28,6 +29,13 @@ temperatura ambiente em 20,9, 20,5, 19,6 e 16,8 °C (cerca de 9 mbar/°C), e os 
 
 A válvula fica desenergizada. O protetor de tela pode entrar. Se o modo deixar de ser OFF ou uma tarefa começar, o ensaio
 termina e guarda o que registrou.
+
+Temperatura ambiente e Patm são obrigatórias (desde 20/12/2026; o ensaio do Aimbere de 20/12 seguiu sem as duas desde
+~19:43, e nenhuma dessas amostras entrava no ajuste). Sem as duas o **Start** recusa ("No ambient temperature", "No
+measured Patm (SideKick)"). Durante o ensaio, uma leitura com mais de 2 min (`DRIFT_SOURCE_MAX_AGE_MS`; o SideKick manda
+as duas a cada 10 s) não conta, e um intervalo inteiro sem uma delas termina o ensaio ("Stopped (ambient temperature
+lost)" / "Stopped (Patm lost)"), sem esse intervalo e com o resto guardado: a perda aparece em até ~3 min, e não depois
+dos 10 min em que as fontes expiram. O ambiente de um Dallas próprio da placa conta sempre como novo.
 
 ## O que é registrado
 
@@ -40,7 +48,7 @@ Uma amostra por minuto, média das leituras de 1 s do intervalo:
 | T_amb_C | Temperatura ambiente (Dallas, SideKick ou BrewCore: a fonte usada pelo ensaio de volume) |
 | T_ferm_C | Termômetro do fermentador (o do controle, do líquido), com o offset. Desde 14/12/2026 |
 | T_gas_C | Temperatura do gás do fermentador (com o fermentador vazio é o ar): o termômetro do headspace; sem ele, o do líquido (igual a T_ferm_C) |
-| Patm_hPa | Pressão atmosférica medida (SideKick, BMP581), média do intervalo; vazia sem pressão medida (o valor da altitude é constante e não entra). Desde 09/12/2026 |
+| Patm_hPa | Pressão atmosférica medida (SideKick, BMP581), média do intervalo das leituras com até 2 min (o valor da altitude é constante e não entra). Desde 09/12/2026 |
 | I_mA, I_min_mA, I_max_mA | Corrente filtrada do INA226: média, mínimo e máximo das leituras do intervalo |
 | P_bar | Leitura sem corte (negativa abaixo do zero calibrado), a partir da corrente média, pela reta do início do ensaio |
 | p0_mA, pB_mA, pB_bar | A reta do sensor no início do ensaio |
@@ -138,7 +146,7 @@ temperatura que o sensor realmente sente.
 ## Limites
 
 - A faixa de temperatura do ensaio é o que limita a conclusão: um dia comum varia 3–5 °C.
-- A temperatura ambiente pode vir de outro equipamento (ESP-NOW); se faltar, a coluna fica vazia e o ajuste correspondente
-  não aparece.
+- A temperatura ambiente e a Patm vêm de outro equipamento (ESP-NOW); se uma delas faltar o ensaio termina (seção
+  "Como usar").
 - O ensaio só muda a calibração pelos botões. A leitura ao vivo do ensaio na página é a da reta gravada, sem a
   compensação; a do CSV, a da reta do início do ensaio.

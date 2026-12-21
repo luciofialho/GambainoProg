@@ -35,6 +35,9 @@ static constexpr float DRIFT_ZERO_MAX_RESIDUAL_MBAR = 4.0f;
 static constexpr float DRIFT_PATM_MIN_RANGE_HPA = 2.0f;
 static constexpr float DRIFT_PATM_MAX_CORRELATION = 0.7f;
 static constexpr float DRIFT_PATM_MIN_RATIO = 1.15f;
+// Ambient temperature and measured Patm are required: a reading older than this does not count, and an interval
+// without one of them stops the test (the SideKick sends both every 10 s; the sources themselves expire at 10 min).
+static constexpr unsigned long DRIFT_SOURCE_MAX_AGE_MS = 2UL * 60000UL;
 static unsigned long sampleMs() { return debugging ? 5000UL : 60000UL; }
 
 struct DriftSample {
@@ -62,7 +65,15 @@ bool zeroDriftActive() { return running; }
 bool zeroDriftHasData() { return sampleCount > 0; }
 
 static float environmentCelsius() {
+  if (environmentTempAgeMs() > DRIFT_SOURCE_MAX_AGE_MS) return NAN;
   return isfinite(environmentTemp) && environmentTemp != NOTaTEMP && environmentTemp > -20.0f && environmentTemp < 60.0f ? environmentTemp : NAN;
+}
+
+// hPa, only a fresh SideKick reading (the altitude default is a constant).
+static float measuredPatmHpa() {
+  if (atmosphericPressureSource() != PATM_SOURCE_SIDEKICK || sidekickPatmAgeMs() > DRIFT_SOURCE_MAX_AGE_MS) return NAN;
+  const float hPa = Patm * 1000.0f;
+  return isValidPressurePatm(hPa) ? hPa : NAN;
 }
 
 static float gasCelsius() {
@@ -417,6 +428,8 @@ bool startZeroDrift(char *reason, size_t reasonSize) {
   if (SetPointData.mode != MODE_OFF) blocked = "Mode must be OFF";
   else if (taskWindowType != 0 || calibrationRoutineActive() || inTheMiddleOfRelief()) blocked = "Process in progress";
   else if (FMTData.pressureSensorDisabled) blocked = "Pressure sensor disabled";
+  else if (!isfinite(environmentCelsius())) blocked = "No ambient temperature";
+  else if (!isfinite(measuredPatmHpa())) blocked = "No measured Patm (SideKick)";
   if (!blocked && !samples) {
     samples = static_cast<DriftSample *>(heap_caps_malloc(sizeof(DriftSample) * DRIFT_MAX_SAMPLES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!samples) blocked = "Not enough PSRAM";
@@ -471,12 +484,17 @@ void processZeroDrift() {
     if (isfinite(ta)) { accTa += ta; ++accA; }
     if (isfinite(tf)) { accTf += tf; ++accF; }
     if (isfinite(tg)) { accTg += tg; ++accG; }
-    // Only a measured pressure: the altitude default is a constant.
-    if (atmosphericPressureSource() == PATM_SOURCE_SIDEKICK && isfinite(Patm)) { accPa += Patm * 1000.0; ++accP; }
+    const float pa = measuredPatmHpa();
+    if (isfinite(pa)) { accPa += pa; ++accP; }
   }
   const unsigned long elapsed = now - startMillis;
   if (elapsed >= (intervalIndex + 1) * sampleMs()) {
     ++intervalIndex;
+    // A whole interval without a fresh ambient or Patm: the source was lost; this interval is not kept.
+    if (accA == 0 || accP == 0) {
+      finish(accA == 0 ? "Stopped (ambient temperature lost)" : "Stopped (Patm lost)");
+      return;
+    }
     if (accN > 0) {
       DriftSample s;
       s.seconds = (uint32_t)(intervalIndex * sampleMs() / 1000UL);
